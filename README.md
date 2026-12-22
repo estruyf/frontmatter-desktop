@@ -88,7 +88,9 @@ To add containers later, follow the steps above from the second domain on. The a
 
 ## How it works
 
-- **The app stores nothing.** The GitHub tokens are in one encrypted cookie that scripts in the page can't read. Content only exists in GitHub, in the open browser tab, and in the running copy of your site.
+- **The app stores nothing.** The GitHub tokens are in one encrypted cookie that scripts in the page can't read. Content only exists in GitHub, in your browser, and in the running copy of your site.
+- **Your browser remembers the last five sites**: their settings, the front matter of their pages and the names of their files, not the texts. So a site shows right away, while the app asks GitHub what changed and reads only that. Signing out clears it.
+- **Lists show small versions of photos,** made by Cloudflare Images. On its free plan, 5,000 photos a month cost nothing and after that the lists show the originals. A paid Images plan charges for more.
 - **The running copy never gets a GitHub token.** It receives download links that work for a few minutes. What a script changes there only reaches GitHub when you choose to save it.
 - **You decide who gets in,** with `ALLOWED_USERS`. The server checks it on every request.
 - **GitHub decides on access.** Every request uses the signed-in person's own token, limited to repositories where the app is installed.
@@ -99,6 +101,7 @@ To add containers later, follow the steps above from the second domain on. The a
 - **Astro's collections are read, not run.** The app parses `src/content.config.ts` and the local files it imports, and makes fields from the Zod schemas. What has no counterpart in a form is listed.
 - **A draft is a branch.** "Save draft" puts the page and its new images on a branch of their own, `frontmatter-drafts/<page>-<code>`, in the repository the page is in. Everyone who can open the site sees it as "Unpublished changes". Publishing commits the page to the site's branch and removes the draft. Draft commits say `[skip ci]`, so a GitHub workflow that runs on every push doesn't deploy them. Some hosts make a preview of every branch and may ignore that.
 - **Images go in the way your site wants.** Adding an image or video offers the snippets marked with `isMediaSnippet`, filled in with the caption the extension saved. As in the extension, `[[caption]]` is escaped for HTML and `[[&mediaUrl]]` is not.
+- **New folders for images** are kept in your browser until the first upload, because Git has no empty folders.
 - **Submodules work.** Changes are committed to the submodule's own repository, and the site's repository then points at that commit. The app needs access to both.
 - **Variables for your site** (API keys and the like) are set under Site → Start settings. The server encrypts them and your browser keeps the result.
 

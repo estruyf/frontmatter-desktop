@@ -19,7 +19,8 @@ import { checkUpload, type Images, ImagesContext, type Picked, toBase64 } from '
 import { MarkdownEditor } from './MarkdownEditor';
 import { MediaDialog } from './MediaDialog';
 import { combine, dropDraft, filesFor, NAME_TAKEN } from './publish';
-import { type Draft, freshDraft as fresh, isDirty, isUnsaved, openPage, type SetDraft, type Saved } from './site';
+import { type Draft, freshDraft as fresh, isDirty, isUnsaved, openPage, type SetDraft, type Saved, stored } from './site';
+import { foldersKey } from './remember';
 import { SiteFrame } from './SiteFrame';
 import { MediaInsert, SnippetDialog } from './SnippetsView';
 import type { Workspace } from './workspace';
@@ -32,6 +33,8 @@ interface Clash {
 interface Props {
   site: Site;
   page: PageFile;
+  /** Whether the site's list of drafts is up to date. */
+  checked: boolean;
   draft: Draft | undefined;
   setDraft: SetDraft;
   /** Keep the site's list of drafts up to date. */
@@ -44,7 +47,7 @@ interface Props {
   onGone: () => void;
 }
 
-export function Editor({ site, page, draft, setDraft, setStored, onSaved, nonce, workspace, onRun, onGone }: Props) {
+export function Editor({ site, page, checked, draft, setDraft, setStored, onSaved, nonce, workspace, onRun, onGone }: Props) {
   const { config } = site;
   const { path } = page;
   const [error, setError] = useState<ApiError | null>(null);
@@ -71,14 +74,15 @@ export function Editor({ site, page, draft, setDraft, setStored, onSaved, nonce,
       return;
     }
     let current = true;
-    openPage(site, path).then(
+    // Without an up-to-date list, a draft can only be found by asking for it.
+    openPage(site, path, !checked || undefined).then(
       (p) => current && setDraft(path, (d) => d ?? p),
       (e) => current && setError(e as ApiError),
     );
     return () => {
       current = false;
     };
-  }, [loaded, site, path, setDraft]);
+  }, [loaded, site, path, checked, setDraft]);
 
 
   const parsed = useMemo(() => (draft ? parseFile(draft.original) : null), [draft?.original]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -463,7 +467,7 @@ export function Editor({ site, page, draft, setDraft, setStored, onSaved, nonce,
           <MediaDialog
             images={[...pending.keys(), ...shas.keys()].filter((p) => choosing.videos || !isVideo(p)).map((p) => ({ path: p, url: urlOf(p) }))}
             videos={choosing.videos}
-            folders={folders.folders}
+            folders={[...new Set([...folders.folders, ...stored<string[]>(foldersKey(site), [])])]}
             preferred={folders.preferred}
             onClose={() => setChoosing(null)}
             onPick={(p) => {

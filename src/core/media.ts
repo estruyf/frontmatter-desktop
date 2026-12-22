@@ -1,20 +1,20 @@
 // Image paths: from what's written in a file to the file in the repo, and back.
 
 import type { ContentType, MediaMeta, SiteConfig } from './types';
-import { basename, dirname, extname, isInside, isMedia, join, relative } from './paths';
+import { basename, dirname, extname, isInside, isMedia, isSafePath, join, relative } from './paths';
 
 /** The repo path an image value points at, or null when it's a URL or doesn't exist. */
 export function resolveImage(value: string, filePath: string, config: SiteConfig, exists: (path: string) => boolean): string | null {
   if (!value || /^([a-z][a-z\d+.-]*:|\/\/)/i.test(value)) {
     return null;
   }
-  let clean = value.split(/[?#]/)[0];
+  let path = value.split(/[?#]/)[0];
   try {
-    clean = decodeURIComponent(clean);
+    path = decodeURIComponent(path);
   } catch {
     // A literal % in a file name.
   }
-  const candidates = [join(config.staticFolder, clean), join(dirname(filePath), clean), join(config.root, clean)];
+  const candidates = [join(config.staticFolder, path), join(dirname(filePath), path), join(config.root, path)];
   return candidates.find((c): c is string => c !== null && exists(c)) ?? null;
 }
 
@@ -43,16 +43,89 @@ export function mediaFolders(images: string[], filePath: string, type: ContentTy
   return { folders: folders.sort((a, b) => a.localeCompare(b)), preferred: bundle ? here : (busiest ?? config.staticFolder) };
 }
 
+/** The folder that holds all of these. */
+function common(folders: string[]): string {
+  const [first = '', ...rest] = folders;
+  const parts = first ? first.split('/') : [];
+  const same = rest.reduce((n, f) => {
+    const other = f.split('/');
+    const differs = parts.findIndex((p, i) => i < n && p !== other[i]);
+    return differs < 0 ? n : differs;
+  }, parts.length);
+  return parts.slice(0, same).join('/');
+}
+
+/** Where browsing starts: usually the public folder, and higher when pages have images next to them. */
+export const mediaTop = (media: string[], config: SiteConfig) => common([config.staticFolder, ...new Set(media.map(dirname))]);
+
+/** Whether images belong in a folder: below the public folder, or next to the content. */
+export const holdsMedia = (folder: string, config: SiteConfig) =>
+  [config.staticFolder, ...config.folders.map((f) => f.path).filter((p) => !p.includes('*'))].some((f) => f === folder || isInside(f, folder));
+
+export interface MediaFolder {
+  path: string;
+  /** Relative to the folder it is shown in. Folders with nothing but one folder are skipped. */
+  name: string;
+  /** Files in it, also deeper. */
+  count: number;
+}
+
+/** What is directly in a folder. `empty` are folders that have no files yet. */
+export function listFolder(media: string[], folder: string, empty: string[] = []): { folders: MediaFolder[]; files: string[] } {
+  const files: string[] = [];
+  const groups = new Map<string, { inside: string[]; count: number }>();
+  const add = (inner: string, count: number) => {
+    const name = inner.slice(folder ? folder.length + 1 : 0).split('/')[0];
+    const group = groups.get(name) ?? { inside: [], count: 0 };
+    group.inside.push(inner);
+    group.count += count;
+    groups.set(name, group);
+  };
+  for (const path of media) {
+    if (dirname(path) === folder) {
+      files.push(path);
+    } else if (isInside(folder, path)) {
+      add(dirname(path), 1);
+    }
+  }
+  empty.filter((f) => f !== folder && isInside(folder, f)).forEach((f) => add(f, 0));
+  const folders = [...groups.values()].map(({ inside, count }) => {
+    const path = common(inside);
+    return { path, name: path.slice(folder ? folder.length + 1 : 0), count };
+  });
+  // Years and months: the latest first.
+  const dated = (f: MediaFolder) => /^\d/.test(f.name);
+  folders.sort((a, b) => Number(dated(b)) - Number(dated(a)) || a.name.localeCompare(b.name, undefined, { numeric: true }) * (dated(a) ? -1 : 1));
+  return { folders, files };
+}
+
+/** The path of a new folder; the name may have a `/` for a folder in a folder. */
+export function newFolder(parent: string, name: string, existing: string[]): string {
+  const parts = name.split('/').map((p) => p.trim()).filter(Boolean).map(clean);
+  const path = join(parent, ...parts);
+  if (parts.length === 0 || parts.some((p) => !p) || path === null || !isSafePath(path)) {
+    throw new Error('Use letters and numbers for the name.');
+  }
+  // Two names that only differ in capitals are one folder on a Mac or Windows computer.
+  const taken = path.toLowerCase();
+  if (existing.some((f) => f.toLowerCase() === taken || isInside(taken, f.toLowerCase()))) {
+    throw new Error('There already is a folder with this name.');
+  }
+  return path;
+}
+
+/** A name that works in any address. */
+const clean = (name: string) =>
+  name
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^\w.-]+/g, '-')
+    .replace(/^[-.]+|[-.]+$/g, '');
+
 /** A clean, unused path for an upload. */
 export function uploadPath(folder: string, name: string, exists: (path: string) => boolean): string {
   const ext = extname(name) || 'png';
-  const stem =
-    basename(name)
-      .replace(/\.[^.]+$/, '')
-      .normalize('NFKD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .replace(/[^\w.-]+/g, '-')
-      .replace(/^[-.]+|[-.]+$/g, '') || 'image';
+  const stem = clean(basename(name).replace(/\.[^.]+$/, '')) || 'image';
   for (let i = 0; ; i++) {
     const path = join(folder, `${stem}${i ? `-${i}` : ''}.${ext}`) as string;
     if (!exists(path)) {

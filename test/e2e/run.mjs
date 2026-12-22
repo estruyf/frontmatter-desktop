@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { createGitHub, serve } from './fake-github.mjs';
 import { startApp } from '../../scripts/app.mjs';
-import { files, newSite } from './site.mjs';
+import { bigSite, files, newSite } from './site.mjs';
 
 const OUT = new URL('./output/', import.meta.url).pathname;
 mkdirSync(OUT, { recursive: true });
@@ -54,6 +54,17 @@ const append = async ({ page }, text) => {
 };
 
 const tab = ({ page }, name) => page.getByRole('navigation', { name: 'Dashboards' }).getByRole('button', { name }).click();
+/** The site as it is on GitHub now, and not as this browser remembers it. */
+const checked = ({ page }) => page.waitForFunction(() => document.querySelector('.views') && !document.querySelector('.checking'));
+const openFolder = ({ page }, name) => page.getByRole('list', { name: 'Folders' }).getByRole('button', { name }).click();
+const status = ({ page }, name) => page.getByRole('group', { name: 'Status' }).getByRole('button', { name }).click();
+/** The titles in the list, in order. */
+const titles = ({ page }) => page.locator('.pages .page-title').allInnerTexts();
+const posts = (from, to) => Array.from({ length: from - to + 1 }, (_, i) => `Post number ${from - i}`);
+const openBig = async ({ page }) => {
+  await page.goto(new URL('/app?repo=demo/big-site', page.url()).href);
+  await page.locator('.pages li').first().waitFor();
+};
 const site = (page) => page.frameLocator('iframe[title="Your site"]');
 /** Start the site through the same requests the button makes, and wait until it runs. */
 const start = async (t) => {
@@ -219,11 +230,14 @@ const scenarios = {
     await page.screenshot({ path: `${OUT}list.png` });
     assert.equal(await page.locator('.pages li').count(), 5);
     assert.match(await page.locator('.pages li').first().innerText(), /Our country loaf/);
-    await page.getByRole('button', { name: /^Pages/ }).click();
+    await page.getByLabel('Folder').selectOption('Pages');
     assert.equal(await page.locator('.pages li').count(), 2);
     await page.getByRole('button', { name: /Terms/ }).click();
     await page.getByText('This file has TOML front matter.').waitFor();
     await page.goBack();
+    // The list is as it was.
+    assert.equal(await page.locator('.pages li').count(), 2);
+    await page.getByLabel('Folder').selectOption('All folders');
     await page.getByLabel('Search content').fill('starter');
     assert.equal(await page.locator('.pages li').count(), 1);
     await page.locator('.pages button').click();
@@ -525,7 +539,7 @@ const scenarios = {
     t.github.push('config/shared.json', '{ "frontMatter.content.pageFolders": [{ "title": "Shared folder", "path": "[[workspace]]/content/journal" }] }');
     t.github.push('frontmatter.json', '{ "frontMatter.extends": ["./config/shared.json"], "frontMatter.taxonomy.dateFormat": "yyyy-MM-dd" }');
     await page.reload();
-    await page.locator('.pages li').first().waitFor();
+    await checked(t);
     assert.equal(await page.locator('.pages li').count(), 3);
     assert.equal(await page.locator('.notice').count(), 0);
   },
@@ -537,7 +551,8 @@ const scenarios = {
     github.addSubmodule('shared', content.head());
     github.push('frontmatter.json', '{ "frontMatter.content.pageFolders": [{ "title": "Journal", "path": "[[workspace]]/content/journal" }, { "title": "News", "path": "[[workspace]]/shared/posts" }] }');
     await page.reload();
-    await page.getByRole('button', { name: /^News/ }).click();
+    await checked(t);
+    await page.getByLabel('Folder').selectOption('News');
     await page.getByRole('button', { name: /A second oven/ }).click();
     await append(t, ' At last.');
     const before = github.history().length;
@@ -654,6 +669,7 @@ const scenarios = {
     await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click();
     const copy = async () => {
       await tab(t, 'Media');
+      await openFolder(t, /^images/);
       await page.getByRole('button', { name: 'photo.png' }).click();
       await page.getByRole('button', { name: 'Copy image' }).click();
       await page.getByText('Add public/images/photo-copy.png').waitFor();
@@ -797,6 +813,87 @@ const scenarios = {
     assert.equal(github.history().length, 3);
   },
 
+  async 'media: browse folders, page by page'(t) {
+    const { page } = t;
+    await openBig(t);
+    await tab(t, 'Media');
+    const grid = page.locator('.grid button');
+    const crumbs = page.getByRole('navigation', { name: 'Folder' });
+    const pager = page.getByRole('navigation', { name: 'Pages of the list' });
+    // Only what is in the public folder itself.
+    assert.deepEqual(await grid.allInnerTexts(), ['photo.png']);
+    await openFolder(t, /^shots 71$/);
+    assert.deepEqual(await page.locator('.folders button').allInnerTexts(), ['2025/12\n70', '2024\n1']);
+    assert.equal(await grid.count(), 0);
+    await openFolder(t, /^2025/);
+    await pager.getByText('1–60 of 70').waitFor();
+    assert.equal(await grid.count(), 60);
+    assert.equal(await grid.first().innerText(), 'shot-70.svg');
+    await page.screenshot({ path: `${OUT}media-folder.png` });
+    await pager.getByRole('button', { name: 'Page 2' }).click();
+    await pager.getByText('61–70 of 70').waitFor();
+    assert.equal(await grid.count(), 10);
+    await page.reload();
+    await pager.getByText('61–70 of 70').waitFor();
+    assert.deepEqual(await crumbs.getByRole('button').allInnerTexts(), ['public', 'shots', '2025', '12']);
+    await crumbs.getByRole('button', { name: 'shots' }).click();
+    await page.locator('.folders button').first().waitFor();
+    await page.goBack();
+    await pager.getByText('61–70 of 70').waitFor();
+    // A search looks in deeper folders too.
+    await crumbs.getByRole('button', { name: 'public' }).click();
+    await page.getByLabel('Search media').fill('old');
+    assert.deepEqual(await grid.allInnerTexts(), ['old.svg\nshots/2024']);
+  },
+
+  async 'media: a new folder, saved with the first image'(t) {
+    const { page, github } = t;
+    const create = async (name) => {
+      await page.getByRole('button', { name: 'New folder' }).click();
+      await page.getByRole('dialog').getByLabel('Name').fill(name);
+    };
+    await tab(t, 'Media');
+    await openFolder(t, /^images/);
+    await create('LOAF.svg');
+    await page.getByRole('dialog').getByText('There already is a folder').waitFor();
+    await page.getByLabel('Name').fill('../../.github');
+    await page.getByRole('dialog').getByText('Use letters and numbers').waitFor();
+    await page.getByLabel('Name').fill('Été 2026');
+    await page.getByRole('dialog').getByText('public/images/Ete-2026').waitFor();
+    await page.waitForTimeout(200);
+    await page.screenshot({ path: `${OUT}new-folder.png` });
+    await page.getByRole('button', { name: 'Create' }).click();
+    await page.getByText('This folder is empty. It is saved to GitHub with the first file').waitFor();
+    assert.equal(github.history().length, 1);
+
+    // Still there after a reload, and to choose in a page.
+    await page.reload();
+    await page.getByText('This folder is empty.').waitFor();
+    await page.getByRole('navigation', { name: 'Folder' }).getByRole('button', { name: 'images' }).click();
+    await openFolder(t, /^Ete-2026 Empty$/);
+    await tab(t, 'Content');
+    await openLoaf(t);
+    await page.getByRole('button', { name: 'Replace' }).click();
+    assert.ok((await page.getByRole('dialog').locator('select option').allInnerTexts()).includes('public/images/Ete-2026'));
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'All content' }).click();
+
+    await tab(t, 'Media');
+    await openFolder(t, /^images/);
+    await openFolder(t, /^Ete-2026/);
+    await page.locator('input[type=file]').setInputFiles({ name: 'one.png', mimeType: 'image/png', buffer: PNG });
+    await page.getByRole('button', { name: 'one.png' }).waitFor();
+    assert.deepEqual(github.history()[0].files, ['public/images/Ete-2026/one.png']);
+
+    // One that isn't needed after all.
+    await create('mistake');
+    await page.getByRole('button', { name: 'Create' }).click();
+    await page.getByRole('button', { name: 'Remove folder' }).click();
+    await page.getByRole('button', { name: 'one.png' }).waitFor();
+    assert.equal(await page.locator('.folders button').count(), 0);
+    assert.equal(github.history().length, 2);
+  },
+
   async 'data: JSON and YAML, with only the changed lines'(t) {
     const { page, github } = t;
     await tab(t, 'Data');
@@ -895,6 +992,7 @@ const scenarios = {
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
     await page.getByRole('button', { name: 'All content' }).click();
     await tab(t, 'Media');
+    await openFolder(t, /^videos/);
     await page.getByRole('button', { name: 'oven.mp4' }).click();
     await page.getByRole('button', { name: 'Copy as snippet' }).click();
     await page.getByRole('button', { name: 'Copy', exact: true }).click();
@@ -1103,7 +1201,7 @@ const scenarios = {
     assert.equal(await page.getByLabel('Title *').inputValue(), 'Not yet');
     await page.getByRole('status').filter({ hasText: 'Draft, not published yet' }).waitFor();
     await page.getByRole('button', { name: 'All content' }).click();
-    await page.getByLabel('Status').selectOption('Unpublished changes');
+    await status(t, /^Unpublished changes 1$/);
     await page.locator('.pages li', { hasText: 'Unpublished changes' }).waitFor();
     assert.equal(await page.locator('.pages li').count(), 1);
     await page.screenshot({ path: `${OUT}draft-list.png` });
@@ -1256,6 +1354,167 @@ const scenarios = {
     assert.equal(await page.locator('.pages li').count(), 4);
   },
 
+  async 'many posts: pages, and going back to the same place'(t) {
+    const { page } = t;
+    await openBig(t);
+    assert.deepEqual(await titles(t), posts(130, 107));
+    await page.screenshot({ path: `${OUT}dashboard.png` });
+    const pager = page.getByRole('navigation', { name: 'Pages of the list' });
+    await pager.getByText('1–24 of 130').waitFor();
+    assert.equal(await pager.getByRole('button', { name: 'Previous page' }).isDisabled(), true);
+    await pager.getByRole('button', { name: 'Next page' }).click();
+    await pager.getByText('25–48 of 130').waitFor();
+    assert.deepEqual(await titles(t), posts(106, 83));
+    await pager.getByRole('button', { name: 'Page 6' }).click();
+    await pager.getByText('121–130 of 130').waitFor();
+    assert.equal(await pager.getByRole('button', { name: 'Next page' }).isDisabled(), true);
+    // Each page is a step to go back from.
+    await page.goBack();
+    await pager.getByText('25–48 of 130').waitFor();
+
+    // A search starts at the first page, and survives opening a post and reloading.
+    await page.getByLabel('Search content').pressSequentially('number even');
+    await pager.getByText('1–24 of 65').waitFor();
+    await page.getByLabel('Folder').selectOption('Blog');
+    await pager.getByRole('button', { name: 'Page 2' }).click();
+    const [there, address] = [await titles(t), page.url()];
+    assert.deepEqual([...new URL(address).searchParams].sort(), [['folder', 'Blog'], ['page', '2'], ['q', 'number even'], ['repo', 'demo/big-site']]);
+    await page.locator('.pages button').nth(3).click();
+    await page.getByLabel('Title', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'All content' }).click();
+    assert.deepEqual(await titles(t), there);
+    assert.equal(page.url(), address);
+    await page.reload();
+    await page.locator('.pages li').first().waitFor();
+    assert.deepEqual(await titles(t), there);
+    assert.equal(await page.getByLabel('Search content').inputValue(), 'number even');
+
+    // The tab starts over, with the post that was open in reach.
+    await tab(t, 'Content');
+    assert.deepEqual(await titles(t), posts(130, 107));
+    assert.deepEqual(await page.locator('.go-on .page-title').allInnerTexts(), [there[3]]);
+
+    // A page number that no longer exists is the last one.
+    await page.goto(`${t.url}/app?repo=demo/big-site&page=99`);
+    await pager.getByText('121–130 of 130').waitFor();
+    await page.getByLabel('Sort').selectOption('oldest');
+    await pager.getByText('1–24 of 130').waitFor();
+    assert.equal((await titles(t))[0], 'Post number 1');
+  },
+
+  async 'many posts: drafts, scheduled posts and unpublished changes'(t) {
+    const { page } = t;
+    await openBig(t);
+    const group = page.getByRole('group', { name: 'Status' });
+    assert.deepEqual(await group.getByRole('button').allInnerTexts(), ['All 130', 'Published 125', 'Drafts 3', 'Scheduled 2']);
+    await status(t, 'Scheduled');
+    assert.deepEqual(await titles(t), ['Post number 130', 'Post number 129']);
+    await status(t, 'Drafts');
+    assert.deepEqual(await titles(t), ['Post number 100', 'Post number 50', 'Post number 5']);
+    // The counts follow the other filters.
+    await page.getByLabel('Tag').selectOption('odd');
+    assert.deepEqual(await group.getByRole('button').allInnerTexts(), ['All 65', 'Published 63', 'Drafts 1', 'Scheduled 1']);
+    await page.getByRole('button', { name: /Post number 5\b/ }).click();
+    await page.getByLabel('Title', { exact: true }).fill('Changed');
+    await page.getByRole('button', { name: 'All content' }).click();
+    await status(t, 'Unpublished changes 1');
+    assert.deepEqual(await titles(t), ['Post number 5']);
+  },
+
+  async 'a site shows right away on the next visit, and only what changed is read'(t) {
+    const { page, github } = t;
+    const big = github.others['big-site'];
+    await openBig(t);
+    await checked(t);
+    assert.ok(github.texts.length >= 130);
+    await page.waitForTimeout(300);
+
+    big.push('content/blog/post-128.md', bigSite['content/blog/post-128.md'].replace('Post number 128', 'Renamed elsewhere'));
+    github.texts.length = 0;
+    let go;
+    github.hold = new Promise((resolve) => (go = resolve));
+    await page.reload();
+    // GitHub hasn't answered yet.
+    await page.getByText('Checking for changes…').waitFor();
+    assert.equal((await titles(t))[2], 'Post number 128');
+    go();
+    await page.locator('.pages .page-title').getByText('Renamed elsewhere').waitFor();
+    await checked(t);
+    // The settings, and the one page.
+    assert.equal(github.texts.length, 2);
+    assert.equal((await titles(t)).length, 24);
+
+    // A post opened before the answer has the draft that was saved elsewhere.
+    github.hold = new Promise((resolve) => (go = resolve));
+    await page.reload();
+    await page.getByRole('button', { name: /Post number 127/ }).click();
+    await page.getByLabel('Title', { exact: true }).fill('x').catch(() => {});
+    go();
+    await page.getByLabel('Title', { exact: true }).fill('Typed early');
+    await checked(t);
+    assert.equal(await page.getByLabel('Title', { exact: true }).inputValue(), 'Typed early');
+    page.once('dialog', (d) => d.accept());
+
+    // GitHub is away: the site stays, and says how old it is.
+    t.expected = /status of 5/;
+    await page.route('**/api/site', (r) => r.fulfill({ status: 502, json: { error: 'GitHub is having problems.' } }));
+    await page.goto(`${t.url}/app?repo=demo/big-site`);
+    await page.getByRole('alert').filter({ hasText: 'as this browser last saw it. GitHub is having problems.' }).waitFor();
+    assert.equal((await titles(t)).length, 24);
+    await page.unroute('**/api/site');
+    await page.getByRole('button', { name: 'Try again' }).click();
+    await page.getByRole('alert').waitFor({ state: 'detached' });
+
+    // Signing out takes it along.
+    const kept = () => page.evaluate(() => new Promise((resolve) => {
+      const open = indexedDB.open('frontmatter');
+      open.onsuccess = () => {
+        const count = open.result.transaction('sites').objectStore('sites').count();
+        count.onsuccess = () => (open.result.close(), resolve([count.result, Object.keys(localStorage).filter((k) => k.startsWith('recent:')).length]));
+      };
+    }));
+    assert.deepEqual(await kept(), [2, 1]);
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await page.getByRole('link', { name: 'Sign in with GitHub' }).waitFor();
+    assert.deepEqual(await kept(), [0, 0]);
+  },
+
+  async 'a site that can no longer be opened is not shown from memory'(t) {
+    const { page } = t;
+    await openBig(t);
+    await page.waitForTimeout(300);
+    await page.route('**/api/site', (r) => r.fulfill({ status: 404, json: { error: 'GitHub could not find this.' } }));
+    await page.reload();
+    await page.getByRole('heading', { name: 'This site can’t be opened' }).waitFor();
+    assert.equal(await page.locator('.pages li').count(), 0);
+    await page.unroute('**/api/site');
+    let go;
+    t.github.hold = new Promise((resolve) => (go = resolve));
+    await page.reload();
+    await page.getByText('Loading demo/big-site…').waitFor();
+    await page.waitForTimeout(300);
+    assert.equal(await page.locator('.pages li').count(), 0);
+    go();
+    await page.locator('.pages li').first().waitFor();
+  },
+
+  async 'lists show small versions of photos'(t) {
+    const { page } = t;
+    await openBig(t);
+    const original = bigSite['public/photo.png'].length;
+    const image = page.locator('.cards img');
+    assert.equal(await image.evaluate((i) => i.decode().then(() => i.naturalWidth)), 640);
+    const small = await page.request.get(new URL(await image.getAttribute('src'), t.url).href);
+    assert.equal(small.headers()['content-type'], 'image/webp');
+    assert.ok((await small.body()).length < original / 10, `${(await small.body()).length} of ${original}`);
+    assert.match(small.headers()['cache-control'], /private, max-age=31536000/);
+    await tab(t, 'Media');
+    assert.equal(await page.locator('.grid img').evaluate((i) => i.decode().then(() => i.naturalWidth)), 640);
+    // Opened, it is the real one.
+    await page.locator('.grid button').click();
+    await page.getByText('1000 × 600').waitFor();
+  },
+
   async 'taxonomy: counts, and the pages behind a tag'(t) {
     const { page } = t;
     await tab(t, 'Taxonomy');
@@ -1265,7 +1524,7 @@ const scenarios = {
     await page.getByRole('heading', { name: 'Content' }).waitFor();
     assert.equal(await page.locator('.pages li').count(), 1);
     await page.getByLabel('Tag').selectOption('');
-    await page.getByLabel('Status').selectOption('Draft');
+    await status(t, /^Drafts 1$/);
     assert.equal(await page.locator('.pages li').count(), 1);
     await page.getByRole('button', { name: 'List', exact: true }).click();
     await page.getByText('content/journal/summer-hours.md').waitFor();
@@ -1356,7 +1615,7 @@ const scenarios = {
     const { ALLOWED_USERS: _, ...open } = vars;
     const online = await startApp({ vars: { ...open, RUNNER_URL: '' }, folder: join(folder, 'online') });
     try {
-      for (const path of ['repos', 'site?owner=demo&repo=my-site', 'workspace/status?owner=demo&repo=my-site&branch=main']) {
+      for (const path of ['repos', 'page?owner=demo&repo=my-site&branch=main&path=x.md', 'workspace/status?owner=demo&repo=my-site&branch=main']) {
         assert.equal((await fetch(`${online.url}/api/${path}`, { headers: { cookie } })).status, 403, path);
       }
       const login = await fetch(`${online.url}/api/auth/login`, { redirect: 'manual' });
@@ -1387,7 +1646,7 @@ const scenarios = {
 
 const wanted = process.argv[2] ?? '';
 const chosen = Object.entries(scenarios).filter(([name]) => wanted.split('|').some((w) => name.includes(w)));
-const accounts = chosen.map((_, i) => createGitHub({ files, id: `s${i}`, others: { 'new-site': newSite, 'bakery-content': { 'posts/oven.md': '---\ntitle: A second oven\ndate: 2026-03-01\n---\n\nIt arrives in May.' } } }));
+const accounts = chosen.map((_, i) => createGitHub({ files, id: `s${i}`, others: { 'new-site': newSite, 'big-site': bigSite, 'bakery-content': { 'posts/oven.md': '---\ntitle: A second oven\ndate: 2026-03-01\n---\n\nIt arrives in May.' } } }));
 const started = Date.now();
 const github = await serve(accounts);
 // E2E_DEV=1 uses the dev server: no build, and readable errors.

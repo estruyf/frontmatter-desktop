@@ -6,6 +6,8 @@
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],
   "observability": { "enabled": true },
+  // Small versions of photos for the lists; see wrangler.jsonc.
+  "images": { "binding": "IMAGES" },
   // The app's own address, and a wildcard on a domain of its own for running sites. A
   // separate domain keeps a site's code away from the app's cookies.
   // "routes": [

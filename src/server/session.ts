@@ -75,7 +75,7 @@ export async function secretName(text: string, length: number): Promise<string> 
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('').slice(0, length);
 }
 
-export async function readSession(context: APIContext): Promise<Session | null> {
+export async function readSession(context: Pick<APIContext, 'cookies'>): Promise<Session | null> {
   const value = context.cookies.get(SESSION_COOKIE)?.value;
   const session = value ? await decrypt<Session>(value) : null;
   return session?.user ? session : null;

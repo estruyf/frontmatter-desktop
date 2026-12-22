@@ -1,6 +1,8 @@
 // The sample site behind `npm run demo` and the browser tests: a small bakery blog that
 // uses most field types.
 
+import { crc32, deflateSync } from 'node:zlib';
+
 const svg = (a, b, shape) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360"><rect width="640" height="360" fill="${a}"/>${shape(b)}</svg>`;
 const loaf = (c) => `<path d="M120 250q0-120 200-120t200 120q0 30-40 30H160q-40 0-40-30z" fill="${c}"/><path d="M230 160l40 60M310 150l40 70M390 160l40 60" stroke="#fff8" stroke-width="12" stroke-linecap="round"/>`;
 const jar = (c) => `<rect x="240" y="90" width="160" height="200" rx="24" fill="${c}"/><rect x="230" y="70" width="180" height="34" rx="8" fill="#fff9"/><circle cx="290" cy="210" r="10" fill="#fff8"/><circle cx="340" cy="180" r="14" fill="#fff8"/><circle cx="350" cy="240" r="8" fill="#fff8"/>`;
@@ -279,4 +281,56 @@ export const collections = { guides };
   'src/content/guides/first.md': post('title: Your first loaf\nsummary: Start here.\npubDate: 2026-04-01\ncover: ../../assets/oven.svg\nlevel: Easy\n', 'Flour first.'),
   'src/content/guides/second.md': post('title: Your second loaf\nsummary: Go on.\npubDate: 2026-05-01\nlevel: Hard\n', 'More flour.'),
   'notes/ideas.md': 'Not a page of the site.\n',
+};
+
+/** A photo that can't be packed small. */
+function photo(width, height) {
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const [size, sum] = [Buffer.alloc(4), Buffer.alloc(4)];
+    size.writeUInt32BE(data.length);
+    sum.writeUInt32BE(crc32(body));
+    return Buffer.concat([size, body, sum]);
+  };
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(width, 0);
+  head.writeUInt32BE(height, 4);
+  head.set([8, 2], 8);
+  let seed = 7;
+  const rows = Buffer.alloc(height * (width * 3 + 1));
+  for (let y = 0; y < height; y++) {
+    for (let x = 1; x <= width * 3; x++) {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      rows[y * (width * 3 + 1) + x] = ((x / 12 + y / 4) % 200) + (seed >> 16) % 48;
+    }
+  }
+  return Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), chunk('IHDR', head), chunk('IDAT', deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]);
+}
+
+/** A blog with many posts: one every ten days up to the end of 2025, three drafts, and two
+ *  that wait for their date. */
+export const bigSite = {
+  'frontmatter.json': `{
+  "frontMatter.content.publicFolder": "public",
+  "frontMatter.content.pageFolders": [
+    { "title": "Blog", "path": "[[workspace]]/content/blog" },
+    { "title": "Notes", "path": "[[workspace]]/content/notes" }
+  ],
+  "frontMatter.taxonomy.contentTypes": [{ "name": "default", "fields": [
+    { "title": "Title", "name": "title", "type": "string" },
+    { "title": "Date", "name": "date", "type": "datetime", "isPublishDate": true },
+    { "title": "Cover", "name": "cover", "type": "image", "isPreviewImage": true },
+    { "title": "Draft", "name": "draft", "type": "draft" },
+    { "title": "Tags", "name": "tags", "type": "tags" }
+  ] }]
+}
+`,
+  'public/photo.png': photo(1000, 600),
+  'public/shots/2024/old.svg': svg('#fff', '#a8622a', loaf),
+  ...Object.fromEntries(Array.from({ length: 70 }, (_, i) => [`public/shots/2025/12/shot-${i + 1}.svg`, svg(`hsl(${i * 5} 60% 80%)`, '#a8622a', loaf)])),
+  ...Object.fromEntries(Array.from({ length: 130 }, (_, i) => {
+    const n = i + 1;
+    const date = n > 128 ? `2099-01-0${n - 127}` : new Date(Date.UTC(2025, 11, 31) - (128 - n) * 864e6).toISOString().slice(0, 10);
+    return [`content/${n % 10 ? 'blog' : 'notes'}/post-${n}.md`, post(`title: Post number ${n}\ndate: ${date}\n${n === 128 ? 'cover: /photo.png\n' : ''}draft: ${[5, 50, 100].includes(n)}\ntags: [${n % 2 ? 'odd' : 'even'}]\n`, `Text ${n}.`)];
+  })),
 };

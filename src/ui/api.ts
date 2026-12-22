@@ -1,5 +1,6 @@
 import { basename, isInside } from '../core/paths';
-import type { FileChange, SettingsInfo, Site } from '../core/types';
+import type { FileChange, PageFile, SettingsInfo, Site, SiteAnswer } from '../core/types';
+import { forgetAll } from './remember';
 
 export interface Repo {
   owner: string;
@@ -64,7 +65,18 @@ export const post = <T>(url: string, body: unknown) =>
   call<T>(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
 export const getRepos = () => call<RepoList>('/api/repos');
-export const getSite = (ref: Ref) => call<Site>(`/api/site?${query(ref)}`);
+/** Read a site from GitHub. Pages that are the same as in `kept` are taken from there, as the
+ *  same objects, so that nothing is read or drawn again for them. */
+export async function getSite(ref: Ref, kept: Site | null = null): Promise<Site> {
+  const before = new Map((kept?.pages ?? []).map((p) => [p.sha, p]));
+  const next = await post<SiteAnswer>('/api/site', { ...place(ref), known: [...before.keys()] });
+  const pages = next.pages.map(({ path, sha, head }): PageFile => {
+    const same = before.get(sha);
+    return same?.path === path ? same : { path, sha, head: head ?? same!.head };
+  });
+  const config = kept && JSON.stringify(kept.config) === JSON.stringify(next.config) ? kept.config : next.config;
+  return { ...next, config, pages };
+}
 export function getPage(site: Site, path: string) {
   const at = locate(site, path);
   return call<{ sha: string; text: string }>(`/api/page?${query(at, { path: at.path })}`);
@@ -113,6 +125,8 @@ export function removeDraft(site: Site, path: string, known: string) {
   const at = locate(site, path);
   return call('/api/draft', { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...at, known }) });
 }
+/** The same picture for in a list, where the original would be too heavy. */
+export const smallUrl = (url: string) => (url.startsWith('/api/asset?') ? `${url}&size=small` : url);
 export async function getAsset(site: Site, path: string, sha: string): Promise<Blob> {
   const res = await fetch(assetUrl(site, path, sha));
   if (!res.ok) {
@@ -123,7 +137,8 @@ export async function getAsset(site: Site, path: string, sha: string): Promise<B
 export const getSettings = (ref: Ref) => call<SettingsInfo>(`/api/settings?${query(ref)}`);
 export const saveSettings = (ref: Ref, file: Pick<SettingsInfo, 'path' | 'sha'>, text: string, message: string) =>
   post<{ sha: string }>('/api/settings', { ...place(ref), path: file.path, baseSha: file.sha, text, message });
-export const signOut = () => fetch('/api/auth/logout', { method: 'POST' }).then(() => location.assign('/'));
+/** Also takes what this browser remembers of the sites with it. */
+export const signOut = () => Promise.all([fetch('/api/auth/logout', { method: 'POST' }), forgetAll()]).then(() => location.assign('/'));
 
 export const workspaceGet = <T>(site: Site, action: string, more: Record<string, string> = {}) => call<T>(`/api/workspace/${action}?${query(place(site), more)}`);
 export const workspacePost = <T>(site: Site, action: string, body: object = {}) => post<T>(`/api/workspace/${action}`, { ...body, ...place(site) });

@@ -1,17 +1,18 @@
 import { ArrowLeft, CloudUpload, Database, FileText, Image, LogOut, MonitorPlay, Puzzle, Settings, Tags } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { frontMatterHead } from '../core/frontmatter';
 import type { DraftFile, FrontMatterData, PageFile, Script, Site } from '../core/types';
-import { ApiError, getSite, signOut } from './api';
-import { ContentList } from './ContentList';
+import { ApiError, getSite, type Ref, signOut } from './api';
+import { ContentList, type ListQuery, type OnQuery } from './ContentList';
 import { DataView } from './DataView';
 import { Editor } from './Editor';
 import { MediaView } from './MediaView';
 import type { Published } from './publish';
 import { PublishDialog } from './PublishDialog';
+import { forget, recall, recentKey, remember } from './remember';
 import { RepoPicker } from './RepoPicker';
 import { ScriptRun } from './ScriptRun';
-import { afterSave, type Draft, freshDraft, isDirty, isUnsaved, openPage, type Saved, withText } from './site';
+import { afterSave, type Draft, freshDraft, isDirty, isUnsaved, openPage, type Saved, store, stored, withText } from './site';
 import { type OpenSettings, SettingsView } from './SettingsView';
 import { SetupView } from './SetupView';
 import { SiteView } from './SiteView';
@@ -20,14 +21,19 @@ import { TaxonomyView } from './TaxonomyView';
 import type { Upload } from './images';
 import { type Target, useWorkspace } from './workspace';
 
-interface Route {
+interface Route extends ListQuery {
   repo?: string;
   branch?: string;
   view?: string;
   file?: string;
-  tag?: string;
 }
 const readRoute = (): Route => Object.fromEntries(new URLSearchParams(location.search));
+const address = (route: Route) => {
+  const search = new URLSearchParams(Object.entries(route).filter(([, v]) => v) as string[][]).toString();
+  return search ? `/app?${search}` : '/app';
+};
+const refOf = (repo: string, branch?: string): Ref => ({ owner: repo.split('/')[0], repo: repo.split('/')[1], branch });
+const RECENT = 8;
 
 const VIEWS = [
   ['content', 'Content', FileText],
@@ -44,11 +50,14 @@ export interface PendingRun {
   targets: Target[];
 }
 
-export function App({ nonce }: { nonce: string }) {
+export function App({ nonce, user }: { nonce: string; user: string }) {
   const [route, setRoute] = useState(readRoute);
   const [site, setSite] = useState<Site | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const [attempt, setAttempt] = useState(0);
+  // The place the site was read from GitHub for. Until then it is how this browser last saw it.
+  const [checked, setChecked] = useState('');
+  const [stale, setStale] = useState('');
   // Kept per file, so moving between files never loses work.
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [dataDirty, setDataDirty] = useState(false);
@@ -60,15 +69,20 @@ export function App({ nonce }: { nonce: string }) {
   const unsavedPages = site ? Object.keys(drafts).filter((p) => isUnsaved(drafts[p], site)) : [];
   const unsaved = dataDirty || (!!settings && settings.text !== settings.info.text) || unsavedPages.length > 0;
 
+  /** Write the address of a list that is still being changed. */
+  const settle = useRef(() => {});
   const go = useCallback((next: Route) => {
-    const search = new URLSearchParams(Object.entries(next).filter(([, v]) => v) as string[][]).toString();
-    history.pushState(null, '', search ? `/app?${search}` : '/app');
+    settle.current();
+    history.pushState(null, '', address(next));
     setRoute(next);
     scrollTo(0, 0);
   }, []);
 
   useEffect(() => {
-    const onPop = () => setRoute(readRoute());
+    const onPop = () => {
+      settle.current = () => {};
+      setRoute(readRoute());
+    };
     addEventListener('popstate', onPop);
     return () => removeEventListener('popstate', onPop);
   }, []);
@@ -83,9 +97,77 @@ export function App({ nonce }: { nonce: string }) {
   }, [unsaved]);
 
   const { repo, branch, file, view = 'content' } = route;
+  /** `step` is for something to go back from, like another page. A search or a filter is not. */
+  const onQuery: OnQuery = (change, step = false) => {
+    const next = { ...route, ...change };
+    if (step) {
+      return go(next);
+    }
+    setRoute(next);
+    // Browsers refuse an address that changes with every letter.
+    const write = () => {
+      clearTimeout(timer);
+      settle.current = () => {};
+      history.replaceState(null, '', address(next));
+    };
+    const timer = setTimeout(() => settle.current === write && write(), 300);
+    settle.current = write;
+  };
+  // Where "All content" goes back to.
+  const list = useRef<Route>({});
   useEffect(() => {
-    let current = true;
+    if (!file && view === 'content') {
+      list.current = route;
+    }
+  }, [route, file, view]);
+  const backToList = () => go(list.current.repo === repo && list.current.branch === branch ? list.current : { repo, branch });
+
+  const place = `${repo ?? ''}@${branch ?? ''}`;
+  /** Raised by every change to the site from here, and by every other site that is opened. */
+  const changes = useRef(0);
+  const visit = useRef(0);
+  const working = useRef(false);
+  useEffect(() => {
+    working.current = unsaved;
+  }, [unsaved]);
+  const check = useCallback(async (at: string, ref: Ref, kept: Site | null) => {
+    const mine = visit.current;
+    setStale('');
+    try {
+      let next: Site;
+      let before: number;
+      do {
+        before = changes.current;
+        next = await getSite(ref, kept);
+        if (visit.current !== mine) {
+          return;
+        }
+        // After a save in the meantime, this answer can be from before it.
+      } while (before !== changes.current);
+      setSite(next);
+      setChecked(at);
+    } catch (e) {
+      if (visit.current !== mine) {
+        return;
+      }
+      const failed = e as ApiError;
+      const gone = failed.setup || [401, 403, 404].includes(failed.status);
+      if (gone) {
+        void forget(user, ref);
+      }
+      if (!kept || (gone && !working.current)) {
+        setSite(null);
+        setError(failed);
+      } else {
+        setStale(failed.message);
+      }
+    }
+  }, [user]);
+  useEffect(() => {
+    const mine = ++visit.current;
     setSite(null);
+    setChecked('');
+    setStale('');
     setError(null);
     setDrafts({});
     setDataDirty(false);
@@ -95,15 +177,21 @@ export function App({ nonce }: { nonce: string }) {
     setRun(null);
     const [owner, name] = (repo ?? '').split('/');
     if (owner && name) {
-      getSite({ owner, repo: name, branch }).then(
-        (s) => current && setSite(s),
-        (e) => current && setError(e as ApiError),
-      );
+      const ref = { owner, repo: name, branch };
+      void recall(user, ref).then((kept) => {
+        if (visit.current === mine) {
+          setSite(kept);
+          void check(`${repo}@${branch ?? ''}`, ref, kept);
+        }
+      });
     }
-    return () => {
-      current = false;
-    };
-  }, [repo, branch, attempt]);
+  }, [repo, branch, attempt, user, check]);
+
+  useEffect(() => {
+    if (site && repo && checked === place) {
+      void remember(user, refOf(repo, branch), site);
+    }
+  }, [site, checked, place, user, repo, branch]);
 
   const setDraft = useCallback(
     (path: string, change: (d: Draft | undefined) => Draft | undefined) =>
@@ -115,7 +203,10 @@ export function App({ nonce }: { nonce: string }) {
     [],
   );
 
-  const setStored = useCallback((path: string, stored: DraftFile | null) => setSite((s) => s && { ...s, drafts: [...s.drafts.filter((d) => d.path !== path), ...(stored ? [stored] : [])] }), []);
+  const setStored = useCallback((path: string, stored: DraftFile | null) => {
+    changes.current++;
+    setSite((s) => s && { ...s, drafts: [...s.drafts.filter((d) => d.path !== path), ...(stored ? [stored] : [])] });
+  }, []);
 
   // Published pages, and new ones: in this tab, or saved as a draft.
   const pages = useMemo(() => {
@@ -129,7 +220,17 @@ export function App({ nonce }: { nonce: string }) {
     ];
   }, [site, drafts]);
 
+  const open = pages.find((p) => p.path === file);
+  const opened = open?.path;
+  useEffect(() => {
+    if (opened && repo) {
+      const key = recentKey(user, repo);
+      store(key, [opened, ...stored<string[]>(key, []).filter((p) => p !== opened)].slice(0, RECENT));
+    }
+  }, [opened, repo, user]);
+
   const onSaved: Saved = (files, shas = {}) => {
+    changes.current++;
     setSite((s) => s && afterSave(s, files, shas));
     // An open page without edits is read again; one with edits is combined when it is saved.
     setDrafts((all) => Object.fromEntries(Object.entries(all).filter(([p, d]) => isDirty(d) || !files.some((f) => f.path === p))));
@@ -139,7 +240,8 @@ export function App({ nonce }: { nonce: string }) {
   /** Settings decide what is a page and what an image is, so the whole site is read again. */
   const onSettings = async (path: string, text: string) => {
     workspace.put([{ path, baseSha: null, content: text }]);
-    const next = await getSite(site!);
+    changes.current++;
+    const next = await getSite(site!, site);
     setSite((s) => (s?.owner === next.owner && s.repo === next.repo && s.branch === next.branch ? next : s));
   };
 
@@ -176,7 +278,6 @@ export function App({ nonce }: { nonce: string }) {
     return <RepoPicker onPick={(r) => go({ repo: `${r.owner}/${r.name}` })} />;
   }
 
-  const open = pages.find((p) => p.path === file);
   // Edited in this tab, or saved as a draft on GitHub.
   const changed = !site?.canPush ? [] : [
     ...Object.keys(drafts).filter((p) => isDirty(drafts[p])).map((path) => ({ path, draft: drafts[path] })),
@@ -196,6 +297,7 @@ export function App({ nonce }: { nonce: string }) {
           <span>{repo}</span>
         </button>
         {site && <span className="pill" title="Saves go to this branch">{site.branch}</span>}
+        {site && checked !== place && !stale && <span className="muted text checking" role="status">Checking for changes…</span>}
         <span className="grow" />
         {site && workspace.available && workspace.state !== 'off' && (
           <button className="ghost running" onClick={() => go({ repo, branch, view: 'site' })} title="Show the running site">
@@ -216,7 +318,7 @@ export function App({ nonce }: { nonce: string }) {
       {site && (
         <nav className="views" aria-label="Dashboards">
           {file ? (
-            <button className="back" onClick={() => go({ repo, branch })}><ArrowLeft size={16} /> All content</button>
+            <button className="back" onClick={backToList}><ArrowLeft size={16} /> All content</button>
           ) : (
             VIEWS.filter(([id]) => id !== 'site' || workspace.available).map(([id, label, Icon]) => (
               <button key={id} aria-current={view === id ? 'page' : undefined} onClick={() => go({ repo, branch, view: id === 'content' ? undefined : id })}>
@@ -227,6 +329,12 @@ export function App({ nonce }: { nonce: string }) {
         </nav>
       )}
       </div>
+      {site && stale && (
+        <div className="notice bad old" role="alert">
+          <span>This is the site as this browser last saw it. {stale}</span>
+          <button className="button" onClick={() => void check(place, refOf(repo, branch), site)}>Try again</button>
+        </div>
+      )}
       {error?.setup ? (
         <SetupView place={{ owner: repo.split('/')[0], repo: repo.split('/')[1], branch }} onDone={() => setAttempt((n) => n + 1)} onLeave={() => go({})} />
       ) : error ? (
@@ -239,7 +347,9 @@ export function App({ nonce }: { nonce: string }) {
           </div>
         </div>
       ) : !site ? (
-        <div className="empty" role="status"><p>Loading {repo}…</p></div>
+        <div className="empty" role="status"><p>Loading {repo}…</p><p className="hint">The first time takes a few seconds, because every page is read once.</p></div>
+      ) : file && !open && checked !== place && !stale ? (
+        <div className="empty" role="status"><p>Opening…</p></div>
       ) : file && !open ? (
         <div className="empty">
           <h1>This file isn’t here</h1>
@@ -247,9 +357,9 @@ export function App({ nonce }: { nonce: string }) {
           <button className="button" onClick={() => go({ repo, branch })}>All content</button>
         </div>
       ) : open ? (
-        <Editor key={open.path} site={site} page={open} draft={drafts[open.path]} setDraft={setDraft} setStored={setStored} onSaved={onSaved} nonce={nonce} workspace={workspace} onRun={setRun} onGone={() => go({ repo, branch })} />
+        <Editor key={open.path} site={site} checked={checked === place} page={open} draft={drafts[open.path]} setDraft={setDraft} setStored={setStored} onSaved={onSaved} nonce={nonce} workspace={workspace} onRun={setRun} onGone={() => go({ repo, branch })} />
       ) : view === 'media' ? (
-        <MediaView site={site} onSaved={onSaved} canRun={workspace.available} onRun={setRun} />
+        <MediaView site={site} query={route} onQuery={onQuery} onSaved={onSaved} canRun={workspace.available} onRun={setRun} />
       ) : view === 'snippets' ? (
         <SnippetsView site={site} />
       ) : view === 'data' ? (
@@ -262,11 +372,12 @@ export function App({ nonce }: { nonce: string }) {
         <SiteView site={site} pages={pages} workspace={workspace} onRun={setRun} />
       ) : (
         <ContentList
-          key={route.tag ?? ''}
           site={site}
           pages={pages}
-          tag={route.tag}
+          query={route}
+          onQuery={onQuery}
           unsaved={unsavedPages}
+          recent={stored(recentKey(user, repo), [])}
           onOpen={openFile}
           onCreate={(path, text) => {
             setDraft(path, () => freshDraft(null, text));

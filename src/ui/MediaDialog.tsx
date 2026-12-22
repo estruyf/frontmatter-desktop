@@ -1,7 +1,9 @@
 import { Upload as UploadIcon, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { pageOf } from '../core/list';
 import { basename } from '../core/paths';
 import { ACCEPT } from './images';
+import { Pager } from './Pager';
 import { Thumb } from './Thumb';
 
 interface Props {
@@ -19,11 +21,13 @@ export function MediaDialog({ images, videos, folders, preferred, onPick, onUplo
   const title = videos ? 'Choose an image or video' : 'Choose an image';
   const [folder, setFolder] = useState(preferred);
   const [search, setSearch] = useState('');
-  const [limit, setLimit] = useState(60);
+  const [page, setPage] = useState(1);
+  const grid = useRef<HTMLDivElement>(null);
   const [error, setError] = useState('');
 
   useEffect(() => ref.current?.showModal(), []);
   const shown = images.filter((i) => i.path.toLowerCase().includes(search.toLowerCase()));
+  const { items, ...pager } = pageOf(shown, 60, page);
 
   return (
     <dialog ref={ref} className="media" onClose={onClose} aria-label={title}>
@@ -50,16 +54,16 @@ export function MediaDialog({ images, videos, folders, preferred, onPick, onUplo
         <label className="row">to <select value={folder} onChange={(e) => setFolder(e.target.value)}>{folders.map((f) => <option key={f} value={f}>{f || '/'}</option>)}</select></label>
       </div>
       {error && <p className="notice bad" role="alert">{error}</p>}
-      <input type="search" aria-label="Search images" placeholder="Search images" value={search} onChange={(e) => { setSearch(e.target.value); setLimit(60); }} />
-      <div className="grid">
-        {shown.slice(0, limit).map((i) => (
+      <input type="search" aria-label="Search images" placeholder="Search images" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
+      <div className="grid" ref={grid}>
+        {items.map((i) => (
           <button key={i.path} title={i.path} onClick={() => onPick(i.path)}>
             <Thumb path={i.path} url={i.url} />
             <span>{basename(i.path)}</span>
           </button>
         ))}
       </div>
-      {shown.length > limit && <button className="button" onClick={() => setLimit((n) => n + 60)}>Show more ({shown.length - limit})</button>}
+      <Pager of={pager} onPage={(n) => (setPage(n), grid.current?.scrollIntoView())} />
       {shown.length === 0 && <p className="hint">{images.length ? 'No image matches.' : 'This site has no images yet.'}</p>}
     </dialog>
   );

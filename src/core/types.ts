@@ -215,6 +215,11 @@ export interface Site {
   drafts: DraftFile[];
 }
 
+/** The site as the server sends it: without the text of pages the browser still has. */
+export interface SiteAnswer extends Omit<Site, 'pages'> {
+  pages: Array<Omit<PageFile, 'head'> & { head?: string }>;
+}
+
 /** The settings file, and what is in the repository to fill it with. */
 export interface SettingsInfo {
   branch: string;

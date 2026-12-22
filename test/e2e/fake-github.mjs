@@ -91,8 +91,11 @@ function createRepo({ files, owner, repo, push = true }) {
     ['GET', new RegExp(`^${root}$`), () => info],
     ['GET', new RegExp(`^${root}/git/ref/heads/(.+)$`), ([b]) => refs.has(b) && { object: { sha: refs.get(b) } }],
     ['GET', new RegExp(`^${root}/git/commits/(\\w+)$`), ([sha]) => commits.has(sha) && { tree: { sha: commits.get(sha).tree }, message: commits.get(sha).message }],
-    ['GET', new RegExp(`^${root}/git/trees/(\\w+)$`), ([sha]) =>
-      trees.has(sha) && { truncated: false, tree: [...trees.get(sha)].map(([path, s]) => (blobs.has(s) ? { path, type: 'blob', mode: '100644', sha: s, size: blobs.get(s).length } : { path, type: 'commit', mode: '160000', sha: s })) }],
+    ['GET', new RegExp(`^${root}/git/trees/(\\w+)$`), ([rev]) => {
+      // As on GitHub, a commit stands for its tree.
+      const sha = commits.get(rev)?.tree ?? rev;
+      return trees.has(sha) && { truncated: false, tree: [...trees.get(sha)].map(([path, s]) => (blobs.has(s) ? { path, type: 'blob', mode: '100644', sha: s, size: blobs.get(s).length } : { path, type: 'commit', mode: '160000', sha: s })) };
+    }],
     ['GET', new RegExp(`^${root}/git/blobs/(\\w+)$`), ([sha]) => blobs.get(sha)],
     ['POST', new RegExp(`^${root}/git/blobs$`), (_, b) => ({ sha: addBlob(Buffer.from(b.content, b.encoding)) })],
     ['POST', new RegExp(`^${root}/git/trees$`), (_, b) => {
@@ -146,7 +149,7 @@ export function createGitHub({ files, id = 'demo', owner = 'demo', repo = 'my-si
   const refreshTokens = new Set();
   const main = createRepo({ files, owner, repo, push });
   const repos = [main, ...Object.entries(others).map(([name, f]) => createRepo({ files: f, owner, repo: name }))];
-  const state = Object.assign(main, { log, login: owner, tokenLife: 28800, installed: true, others: Object.fromEntries(repos.slice(1).map((r) => [r.repo, r])) });
+  const state = Object.assign(main, { log, login: owner, tokenLife: 28800, texts: [], hold: null, installed: true, others: Object.fromEntries(repos.slice(1).map((r) => [r.repo, r])) });
   let serial = 0;
   state.expireTokens = () => tokens.clear();
   state.revoke = () => (tokens.clear(), refreshTokens.clear());
@@ -178,6 +181,7 @@ export function createGitHub({ files, id = 'demo', owner = 'demo', repo = 'my-si
       for (const [, alias, kind, name] of query.matchAll(/(b\d+): object\((oid|expression): \$(s\d+)\)/g)) {
         const value = variables[name];
         if (kind === 'oid') {
+          state.texts.push(value);
           repository[alias] = blobs.has(value) ? { text: blobs.get(value).toString('utf8').replace(/^\uFEFF/, ''), isTruncated: false } : null;
         } else {
           const at = value.indexOf(':');
@@ -264,7 +268,10 @@ export async function serve(accounts) {
     const body = form ? Object.fromEntries(new URLSearchParams(text)) : text ? JSON.parse(text) : undefined;
     const marked = /^\/app-manifests\/(.*)\//.exec(url.pathname)?.[1] ?? body?.code ?? body?.refresh_token ?? req.headers.authorization ?? '';
     const id = /(?:code|gh[ur])_([^_]+)_/.exec(marked)?.[1] ?? url.searchParams.get('account') ?? req.headers['x-account'];
-    (accounts.find((a) => a.id === id) ?? accounts[0]).handle(req, res, url, body);
+    const account = accounts.find((a) => a.id === id) ?? accounts[0];
+    // A test can make GitHub slow.
+    await account.hold;
+    account.handle(req, res, url, body);
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   return {

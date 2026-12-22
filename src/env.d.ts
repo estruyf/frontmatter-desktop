@@ -16,10 +16,19 @@ declare module 'cloudflare:workers' {
     RUNNER?: import('@cloudflare/workers-types').DurableObjectNamespace;
     RUNNER_URL?: string;
     RUNNER_KEY?: string;
+    /** Makes images smaller for the lists. Without it, they show the originals. */
+    IMAGES?: {
+      input(bytes: ReadableStream): {
+        transform(to: { width: number; fit: 'scale-down' }): { output(as: { format: 'image/webp'; quality: number; anim: boolean }): Promise<{ response(): Response }> };
+      };
+    };
     /** Sites are shown on `<name>.<PREVIEW_HOST>`, away from the app's own address. */
     PREVIEW_HOST?: string;
   };
 }
+
+/** Changes with every build. */
+declare const __BUILD__: string;
 
 declare namespace App {
   interface Locals {

@@ -9,16 +9,16 @@ import { allDataFiles, buildConfig, configFiles, findConfigFile, folderFor, loca
 import { frontMatterHead } from '../core/frontmatter';
 import { mediaMeta } from '../core/media';
 import { dirname, isInside, isMedia, isWritablePath } from '../core/paths';
-import type { DraftFile, FileChange, Mount, Site, SiteConfig } from '../core/types';
+import type { DraftFile, FileChange, Mount, SiteAnswer, SiteConfig } from '../core/types';
 import { listDrafts } from './drafts';
 
 const api = () => env.GITHUB_API_URL?.replace(/\/$/, '') || 'https://api.github.com';
 
 /** Files per GraphQL query, and queries at a time. */
 const BATCH = 100;
-const PARALLEL = 4;
+const PARALLEL = 6;
 /** Above this the list would be slow to load; say so rather than fail halfway. */
-const MAX_PAGES = 3000;
+export const MAX_PAGES = 3000;
 const MAX_PAGE_BYTES = 1_000_000;
 
 export class GitHubError extends Error {
@@ -66,13 +66,17 @@ export async function raw(token: string, path: string, init?: RequestInit): Prom
     } catch {
       // Not JSON; keep the text.
     }
-    throw new GitHubError(friendly(res, detail), res.status, detail);
+    // GitHub also uses 403 for this, which otherwise means no access.
+    throw new GitHubError(friendly(res, detail), isLimited(res, detail) ? 429 : res.status, detail);
   }
   return res;
 }
 
+const isLimited = (res: Response, detail: string) =>
+  res.status === 429 || (res.status === 403 && (res.headers.get('x-ratelimit-remaining') === '0' || /rate limit/i.test(detail)));
+
 function friendly(res: Response, detail: string): string {
-  if (res.status === 429 || (res.status === 403 && (res.headers.get('x-ratelimit-remaining') === '0' || /rate limit/i.test(detail)))) {
+  if (isLimited(res, detail)) {
     return 'GitHub is limiting requests for your account. Try again in a few minutes.';
   }
   if (res.status === 404) {
@@ -131,10 +135,9 @@ export async function branchHead(token: string, owner: string, repo: string, bra
 
 export async function readTree(token: string, owner: string, repo: string, branch: string): Promise<Tree> {
   const head = await branchHead(token, owner, repo, branch);
-  const commit = await gh<{ tree: { sha: string } }>(token, `${base(owner, repo)}/git/commits/${head}`);
   const { tree, truncated } = await gh<{ truncated: boolean; tree: Array<{ path: string; type: string; mode: string; sha: string; size?: number }> }>(
     token,
-    `${base(owner, repo)}/git/trees/${commit.tree.sha}?recursive=1`,
+    `${base(owner, repo)}/git/trees/${head}?recursive=1`,
   );
   if (truncated) {
     throw new GitHubError(`${owner}/${repo} has too many files to open here.`, 422);
@@ -225,7 +228,8 @@ export async function openSite(token: string, owner: string, repo: string, branc
   return { info, branch, mounts, files, texts, read, config };
 }
 
-export async function loadSite(token: string, owner: string, repo: string, branchArg?: string): Promise<Omit<Site, 'runner'>> {
+/** `known` are versions of pages the browser still has. Those are not read again. */
+export async function loadSite(token: string, owner: string, repo: string, branchArg?: string, known = new Set<string>()): Promise<Omit<SiteAnswer, 'runner'>> {
   const { info, branch, mounts, files, texts, read, config } = await openSite(token, owner, repo, branchArg);
   const all = [...files.values()];
   let pages = all.filter((f) => isWritablePath(f.path) && folderFor(f.path, config) && (f.size ?? 0) <= MAX_PAGE_BYTES);
@@ -234,7 +238,7 @@ export async function loadSite(token: string, owner: string, repo: string, branc
     pages = pages.slice(0, MAX_PAGES);
   }
   const database = `${config.root ? `${config.root}/` : ''}.frontmatter/database/mediaDb.json`;
-  const [drafts] = await Promise.all([siteDrafts(token, { owner, repo, branch }, mounts, files, config), read([...pages.map((p) => p.path), database])]);
+  const [drafts] = await Promise.all([siteDrafts(token, { owner, repo, branch }, mounts, files, config), read([...pages.filter((p) => !known.has(p.sha)).map((p) => p.path), database])]);
   const meta = mediaMeta(texts[database], config.root);
   const data = new Set(config.dataFiles.map((d) => d.file));
 
@@ -246,7 +250,7 @@ export async function loadSite(token: string, owner: string, repo: string, branc
     private: info.private,
     canPush: !!info.permissions?.push,
     config,
-    pages: pages.map(({ path, sha }) => ({ path, sha, head: frontMatterHead(texts[path]) })),
+    pages: pages.map(({ path, sha }) => (known.has(sha) ? { path, sha } : { path, sha, head: frontMatterHead(texts[path]) })),
     media: all
       .filter((f) => isMedia(f.path) && (isInside(config.staticFolder, f.path) || config.folders.some((d) => !d.path.includes('*') && isInside(d.path, f.path))))
       .map(({ path, sha }) => ({ path, sha, meta: meta(path) })),

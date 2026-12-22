@@ -1,14 +1,18 @@
-import { Copy, Play, Puzzle, Trash2, Upload as UploadIcon } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { Copy, Folder, FolderPlus, Play, Puzzle, Trash2, Upload as UploadIcon } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_CONTENT_TYPE } from '../core/config';
-import { imageValue, mediaFolders, uploadPath } from '../core/media';
-import { basename, dirname, isInside, isVideo } from '../core/paths';
+import { holdsMedia, imageValue, listFolder, mediaTop, newFolder, uploadPath } from '../core/media';
+import { pageOf } from '../core/list';
+import { basename, dirname, isInside, isVideo, join } from '../core/paths';
 import type { FileChange, Site } from '../core/types';
 import { assetUrl, saveFiles } from './api';
 import type { PendingRun } from './App';
+import type { ListQuery, OnQuery } from './ContentList';
 import { Confirm } from './Confirm';
 import { ACCEPT, checkUpload, toBase64 } from './images';
-import { mediaIndex, type Saved } from './site';
+import { Pager } from './Pager';
+import { foldersKey } from './remember';
+import { mediaIndex, type Saved, store, stored } from './site';
 import { MediaInsert } from './SnippetsView';
 import { Thumb } from './Thumb';
 
@@ -19,25 +23,40 @@ interface Props {
   onRun: (run: PendingRun) => void;
 }
 
-export function MediaView({ site, onSaved, canRun, onRun }: Props) {
+export function MediaView({ site, query, onQuery, onSaved, canRun, onRun }: Props & { query: ListQuery; onQuery: OnQuery }) {
   const { config } = site;
-  const [folder, setFolder] = useState<string | null>(null);
-  const [search, setSearch] = useState('');
-  const [limit, setLimit] = useState(60);
+  const { q: search = '' } = query;
   const [open, setOpen] = useState<string | null>(null);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
+  const [naming, setNaming] = useState(false);
+  const [added, setAdded] = useState(() => stored<string[]>(foldersKey(site), []));
   const index = mediaIndex(site);
-  const { folders, preferred } = mediaFolders([...index.keys()], '', DEFAULT_CONTENT_TYPE, config);
-  const all = [...new Set([...folders, ...site.media.map((m) => dirname(m.path))])].sort((a, b) => a.localeCompare(b));
+  const { top, empty } = useMemo(() => {
+    const paths = [...index.keys()];
+    return { top: mediaTop([...paths, ...added.map((f) => `${f}/`)], config), empty: added.filter((f) => !paths.some((p) => isInside(f, p))) };
+  }, [index, added, config]);
+  const folder = query.folder || top;
   const words = search.toLowerCase().trim();
-  const shown = site.media
-    .filter((m) => folder === null || dirname(m.path) === folder || isInside(folder, m.path))
-    .filter((m) => m.path.toLowerCase().includes(words))
-    // Upload folders are usually named after the date, so this puts recent images first.
-    .sort((a, b) => b.path.localeCompare(a.path, undefined, { numeric: true }));
-  const label = (f: string) => (isInside(config.staticFolder, f) && config.staticFolder ? f.slice(config.staticFolder.length + 1) : f) || '/';
-  const target = folder ?? preferred;
+  const { folders, shown } = useMemo(() => {
+    const paths = [...index.keys()];
+    const here = words ? { folders: [], files: paths.filter((p) => isInside(folder, p) && p.toLowerCase().includes(words)) } : listFolder(paths, folder, empty);
+    // Names often have a date or a number, so this puts recent images first.
+    return { folders: here.folders, shown: here.files.sort((a, b) => b.localeCompare(a, undefined, { numeric: true })) };
+  }, [index, folder, words, empty]);
+  const { items, ...pager } = pageOf(shown, 60, query.page);
+  // Above the public folder an image would not be on the site.
+  const target = holdsMedia(folder, config) ? folder : config.staticFolder;
+  const inTop = (f: string) => f.slice(top ? top.length + 1 : 0);
+  const crumbs = [top, ...inTop(folder).split('/').filter(Boolean).map((_, i, all) => join(top, ...all.slice(0, i + 1))!)];
+  const openFolder = (f: string) => {
+    setStatus('');
+    onQuery({ folder: f === top ? '' : f, q: '', page: '' }, true);
+  };
+  const keepFolders = (list: string[]) => {
+    setAdded(list);
+    store(foldersKey(site), list);
+  };
 
   const upload = async (files: File[]) => {
     setError('');
@@ -64,7 +83,8 @@ export function MediaView({ site, onSaved, canRun, onRun }: Props) {
     <main className="list">
       <div className="list-head">
         <h1>Media</h1>
-        <input type="search" aria-label="Search media" placeholder="Search by name or folder" value={search} onChange={(e) => (setSearch(e.target.value), setLimit(60))} />
+        <input type="search" aria-label="Search media" placeholder={folder === top ? 'Search by name or folder' : `Search in ${basename(folder)}`} value={search} onChange={(e) => onQuery({ q: e.target.value, page: '' })} />
+        {site.canPush && <button className="button" onClick={() => setNaming(true)}><FolderPlus size={16} /> New folder</button>}
         {site.canPush && (
           <label className="button primary">
             <UploadIcon size={16} /> Upload
@@ -85,11 +105,12 @@ export function MediaView({ site, onSaved, canRun, onRun }: Props) {
         )}
       </div>
       <div className="filters">
-        <select aria-label="Folder" value={folder ?? '*'} onChange={(e) => (setFolder(e.target.value === '*' ? null : e.target.value), setLimit(60))}>
-          <option value="*">All folders</option>
-          {all.map((f) => <option key={f} value={f}>{label(f)}</option>)}
-        </select>
-        <span className="hint">{site.canPush && <>Uploads go to {label(target)}.</>}</span>
+        <nav className="crumbs" aria-label="Folder">
+          {crumbs.map((f, i) => (
+            <button key={f} aria-current={f === folder ? 'location' : undefined} onClick={() => openFolder(f)}>{i ? basename(f) : f || 'All folders'}</button>
+          ))}
+        </nav>
+        <span className="hint">{site.canPush && target !== folder && <>Uploads go to {target}.</>}</span>
         <span className="grow" />
         <span role="status" className="saved">{status}</span>
         {canRun && folderScripts.map((s) => (
@@ -97,18 +118,75 @@ export function MediaView({ site, onSaved, canRun, onRun }: Props) {
         ))}
       </div>
       {error && <p className="notice bad" role="alert">{error}</p>}
+      {folders.length > 0 && pager.page === 1 && (
+        <ul className="folders" aria-label="Folders">
+          {folders.map((f) => (
+            <li key={f.path}>
+              <button onClick={() => openFolder(f.path)}><Folder size={18} /> <span className="page-title">{f.name}</span> <span className="muted">{f.count || 'Empty'}</span></button>
+            </li>
+          ))}
+        </ul>
+      )}
       <div className="grid large">
-        {shown.slice(0, limit).map((m) => (
-          <button key={m.path} title={m.path} onClick={() => setOpen(m.path)}>
-            <Thumb path={m.path} url={assetUrl(site, m.path, m.sha)} />
-            <span>{basename(m.path)}</span>
+        {items.map((path) => (
+          <button key={path} title={path} onClick={() => setOpen(path)}>
+            <Thumb path={path} url={assetUrl(site, path, index.get(path)!)} />
+            <span>{basename(path)}</span>
+            {words && <span className="page-path">{inTop(dirname(path)) || '/'}</span>}
           </button>
         ))}
       </div>
-      {shown.length > limit && <button className="button" onClick={() => setLimit((n) => n + 60)}>Show more ({shown.length - limit})</button>}
-      {shown.length === 0 && <p className="hint">{site.media.length ? 'Nothing matches.' : 'This site has no images or videos yet.'}</p>}
+      <Pager of={pager} onPage={(page) => onQuery({ page: page > 1 ? String(page) : '' }, true)} />
+      {shown.length === 0 && folders.length === 0 && (
+        words ? <p className="hint">Nothing matches.</p> : (
+          <div className="stack">
+            <p className="hint">{site.media.length ? 'This folder is empty.' : 'This site has no images or videos yet.'}{empty.includes(folder) && ' It is saved to GitHub with the first file you upload here, because Git doesn’t keep empty folders.'}</p>
+            {empty.includes(folder) && <div><button className="button" onClick={() => (keepFolders(added.filter((f) => f !== folder)), openFolder(crumbs.at(-2) ?? top))}><Trash2 size={14} /> Remove folder</button></div>}
+          </div>
+        )
+      )}
+      {naming && (
+        <FolderDialog
+          parent={target}
+          existing={[...index.keys(), ...added]}
+          onClose={() => setNaming(false)}
+          onCreate={(path) => {
+            keepFolders([...added.filter((f) => empty.includes(f)), path]);
+            openFolder(path);
+          }}
+        />
+      )}
       {open && index.has(open) && <ImageDialog site={site} path={open} onSaved={onSaved} onClose={() => setOpen(null)} canRun={canRun} onRun={onRun} />}
     </main>
+  );
+}
+
+function FolderDialog({ parent, existing, onCreate, onClose }: { parent: string; existing: string[]; onCreate: (path: string) => void; onClose: () => void }) {
+  const [name, setName] = useState('');
+  let path = '';
+  let problem = '';
+  if (name.trim()) {
+    try {
+      path = newFolder(parent, name, existing);
+    } catch (e) {
+      problem = (e as Error).message;
+    }
+  }
+  return (
+    <Confirm
+      title="New folder"
+      action="Create"
+      onClose={onClose}
+      onConfirm={async () => {
+        if (!path) {
+          throw new Error(problem ? 'Choose another name.' : 'Give the folder a name.');
+        }
+        onCreate(path);
+      }}
+    >
+      <label className="field">Name<input value={name} onChange={(e) => setName(e.target.value)} autoFocus /></label>
+      {problem ? <p className="hint bad" role="alert">{problem}</p> : <p className="page-path">{path || (parent ? `${parent}/` : '/')}</p>}
+    </Confirm>
   );
 }
 
