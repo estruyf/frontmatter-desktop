@@ -6,6 +6,8 @@ declare module 'cloudflare:workers' {
     GITHUB_CLIENT_SECRET: string;
     /** The app's name in its URL: github.com/apps/<slug>. */
     GITHUB_APP_SLUG: string;
+    /** Who may use the app; see src/core/access.ts. */
+    ALLOWED_USERS?: string;
     APP_BASE_URL?: string;
     /** Only for tests and GitHub Enterprise Server. */
     GITHUB_API_URL?: string;

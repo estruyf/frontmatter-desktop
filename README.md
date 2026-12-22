@@ -38,7 +38,7 @@ Try it on a test repository first: publishing commits straight to the branch.
 
 Online, every person and site gets its own Cloudflare container. You need the Workers Paid plan, and Docker running on your computer to build the container image.
 
-**Everyone with a GitHub account can sign in** once the app is installable on any account, and can start containers that you pay for. There is no list of allowed people yet. Until there is, keep the GitHub App on "Only on this account". GitHub says that keeps others from installing it, but not clearly whether they can still sign in when the app is on a personal account, so check that with a second account.
+Only the GitHub accounts you name in `ALLOWED_USERS` can use it. Without that list, nobody can sign in: anyone who gets in can start containers that you pay for.
 
 1. Create a second GitHub App for the online version at https://github.com/settings/apps/new, and generate a client secret for it:
 
@@ -50,7 +50,7 @@ Online, every person and site gets its own Cloudflare container. You need the Wo
    | Setup URL | `https://<your domain>/app`, with "Redirect on update" on |
    | Webhook → Active | Off |
    | Repository permissions → Contents | Read and write. "Metadata: read" is added by itself |
-   | Where can this app be installed | "Only on this account", see above |
+   | Where can this app be installed | "Any account" if other people will use it |
 
 1. Have two domains on Cloudflare: one for the app, and a **separate** one for running sites, so a site's code can't get at the app's cookies. Give the second one a proxied wildcard DNS record (`*`).
 1. Fill in `routes` and `PREVIEW_HOST` in `wrangler.production.jsonc`.
@@ -61,7 +61,10 @@ Online, every person and site gets its own Cloudflare container. You need the Wo
    npx wrangler secret put GITHUB_CLIENT_ID --config wrangler.production.jsonc
    npx wrangler secret put GITHUB_CLIENT_SECRET --config wrangler.production.jsonc
    npx wrangler secret put GITHUB_APP_SLUG --config wrangler.production.jsonc
+   npx wrangler secret put ALLOWED_USERS --config wrangler.production.jsonc
    ```
+
+   `ALLOWED_USERS` is a list of GitHub logins, such as `octocat, hubot`. Run that command again to change it; there is no need to deploy. Someone you take off the list is refused from their next click, but a site they have running only stops when nobody has used it for ten minutes. If someone renames their GitHub account, update the list, because their old name can be taken by somebody else. `*` lets everyone in.
 
 A container stops ten minutes after the last request, and at most ten run at once (`max_instances`). When it stops, its copy of the site is gone; the next start downloads it again. Changing the client secret signs everyone out and makes saved variables unreadable.
 
@@ -71,6 +74,7 @@ Without containers, `npm run build && npx wrangler deploy` gives you everything 
 
 - **The app stores nothing.** The GitHub tokens are in one encrypted cookie that scripts in the page can't read. Content only exists in GitHub, in the open browser tab, and in the running copy of your site.
 - **The running copy never gets a GitHub token.** It receives download links that work for a few minutes. What a script changes there only reaches GitHub when you choose to save it.
+- **You decide who gets in,** with `ALLOWED_USERS`. The server checks it on every request.
 - **GitHub decides on access.** Every request uses the signed-in person's own token, limited to repositories where the app is installed.
 - **Saving changes only what you changed.** Only the lines of an edited field are rewritten, so comments, order and quotes in the rest of the front matter stay. The text and new images go into the same commit.
 - **Nobody's work is overwritten.** If someone else changed the file, edits to different fields are combined. For the same field, or the text, you choose.

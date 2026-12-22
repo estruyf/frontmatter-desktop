@@ -35,7 +35,7 @@ export async function startApp({ vars, folder, production = false, port, show = 
   // Its own Wrangler config, so that the demo and the tests never see real credentials.
   writeFileSync(
     `${work}/wrangler.json`,
-    JSON.stringify({ name: 'frontmatter-web-local', compatibility_date: '2026-12-01', compatibility_flags: ['nodejs_compat'], vars: { ...vars, RUNNER_URL: runner.url, RUNNER_KEY: key } }),
+    JSON.stringify({ name: 'frontmatter-web-local', compatibility_date: '2026-12-01', compatibility_flags: ['nodejs_compat'], vars: { RUNNER_URL: runner.url, RUNNER_KEY: key, ...vars } }),
     { mode: 0o600 },
   );
   const env = { ...process.env, FM_WRANGLER_CONFIG: `${work}/wrangler.json`, FM_OUT_DIR: `${work}/dist`, ASTRO_TELEMETRY_DISABLED: '1' };

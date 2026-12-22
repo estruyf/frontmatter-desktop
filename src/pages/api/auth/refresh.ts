@@ -1,6 +1,6 @@
 import type { APIRoute } from 'astro';
 import { fail } from '../../../server/respond';
-import { clearSession, fingerprint, readSession, requestTokens, TokenError } from '../../../server/session';
+import { AccessError, clearSession, fingerprint, readSession, requestTokens, TokenError } from '../../../server/session';
 
 export const POST: APIRoute = async (context) => {
   const session = await readSession(context);
@@ -15,9 +15,13 @@ export const POST: APIRoute = async (context) => {
     return Response.json({ renewed: false });
   }
   try {
-    await requestTokens(context, { grant_type: 'refresh_token', refresh_token: session.refreshToken }, session.user);
+    await requestTokens(context, { grant_type: 'refresh_token', refresh_token: session.refreshToken }, session);
     return Response.json({ renewed: true });
   } catch (e) {
+    if (e instanceof AccessError) {
+      clearSession(context);
+      return fail(403, e.message);
+    }
     if (e instanceof TokenError) {
       clearSession(context);
       return fail(401, 'Sign in again to continue.');

@@ -5,5 +5,5 @@
   "compatibility_flags": ["nodejs_compat"],
   "observability": { "enabled": true }
   // Secrets, set with `npx wrangler secret put <NAME>`:
-  //   GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET, GITHUB_APP_SLUG, APP_BASE_URL
+  //   GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET, GITHUB_APP_SLUG, ALLOWED_USERS, APP_BASE_URL
 }

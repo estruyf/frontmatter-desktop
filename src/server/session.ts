@@ -7,6 +7,7 @@
 
 import type { APIContext } from 'astro';
 import { env } from 'cloudflare:workers';
+import { isAllowed } from '../core/access';
 import { getUser } from './github';
 
 const SESSION_COOKIE = 'fm_session';
@@ -19,6 +20,8 @@ export interface Session {
   refreshToken?: string;
   /** GitHub's id for the person: it stays the same when they change their login. */
   user: string;
+  /** Their login, as of the last sign-in or renewal. Missing in sessions from before it was kept. */
+  login?: string;
 }
 
 interface TokenResponse {
@@ -82,6 +85,12 @@ export async function writeSession(context: APIContext, session: Session, maxAge
   context.cookies.set(SESSION_COOKIE, await encrypt(session), cookieOptions(context, maxAge));
 }
 
+// Only a computer running the app for itself has a runner address; see scripts/app.mjs.
+const isLocal = () => !!env.RUNNER_URL;
+export const mayUse = (login: string) => isAllowed(env.ALLOWED_USERS, login, isLocal());
+/** Online without a list: nobody can get in, which the owner should hear about. */
+export const isClosed = () => !isLocal() && !env.ALLOWED_USERS?.trim();
+
 export const clearSession = (context: APIContext) => context.cookies.delete(SESSION_COOKIE, { path: '/' });
 export const hasSession = (context: Pick<APIContext, 'cookies'>) => context.cookies.has(SESSION_COOKIE);
 export const isExpired = (s: Session) => s.expiresAt !== undefined && s.expiresAt <= Date.now() + 5_000;
@@ -104,8 +113,9 @@ export const cookieOptions = (context: APIContext, maxAge: number) => ({
 export const appOrigin = (context: APIContext) => env.APP_BASE_URL?.replace(/\/$/, '') || new URL(context.request.url).origin;
 export const githubWeb = () => env.GITHUB_WEB_URL?.replace(/\/$/, '') || 'https://github.com';
 
-/** Exchange an OAuth code or a refresh token, and store the result. */
-export async function requestTokens(context: APIContext, grant: Record<string, string>, user?: string): Promise<Session> {
+/** Exchange an OAuth code or a refresh token, and store the result. `known` is the session
+ *  being renewed. */
+export async function requestTokens(context: APIContext, grant: Record<string, string>, known?: Session): Promise<Session> {
   const res = await fetch(`${githubWeb()}/login/oauth/access_token`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
@@ -118,14 +128,33 @@ export async function requestTokens(context: APIContext, grant: Record<string, s
   if (!data.access_token) {
     throw new TokenError(data.error_description ?? data.error ?? 'unknown error');
   }
+  // Asked again on every renewal, because a login can change hands. The old refresh token is
+  // used up by now, so when GitHub doesn't answer the session goes on with what it knew.
+  const person = await getUser(data.access_token).catch((e) => {
+    if (!known?.login) {
+      throw e;
+    }
+    return { id: known.user, login: known.login };
+  });
+  if (!mayUse(person.login)) {
+    throw new AccessError();
+  }
   const session: Session = {
-    user: user ?? (await getUser(data.access_token)).id,
+    user: person.id,
+    login: person.login,
     token: data.access_token,
     refreshToken: data.refresh_token,
     expiresAt: data.expires_in ? Date.now() + data.expires_in * 1000 : undefined,
   };
   await writeSession(context, session, data.refresh_token_expires_in ?? data.expires_in ?? 60 * 60 * 24 * 30);
   return session;
+}
+
+export const NO_ACCESS = 'This GitHub account is not on the list of people who can use this app.';
+export class AccessError extends Error {
+  constructor() {
+    super(NO_ACCESS);
+  }
 }
 
 /** GitHub refused the grant, so retrying is pointless. */

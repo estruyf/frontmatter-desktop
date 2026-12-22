@@ -1,5 +1,5 @@
 import type { APIRoute } from 'astro';
-import { appOrigin, requestTokens, STATE_COOKIE } from '../../../server/session';
+import { AccessError, appOrigin, clearSession, requestTokens, STATE_COOKIE } from '../../../server/session';
 
 export const GET: APIRoute = async (context) => {
   const query = new URL(context.request.url).searchParams;
@@ -13,6 +13,10 @@ export const GET: APIRoute = async (context) => {
   try {
     await requestTokens(context, { code, redirect_uri: `${appOrigin(context)}/api/auth/callback` });
   } catch (e) {
+    if (e instanceof AccessError) {
+      clearSession(context);
+      return context.redirect('/?error=access', 302);
+    }
     console.error('Sign-in failed:', e instanceof Error ? e.message : e);
     return context.redirect('/?error=signin', 302);
   }

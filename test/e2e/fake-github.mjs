@@ -146,7 +146,7 @@ export function createGitHub({ files, id = 'demo', owner = 'demo', repo = 'my-si
   const refreshTokens = new Set();
   const main = createRepo({ files, owner, repo, push });
   const repos = [main, ...Object.entries(others).map(([name, f]) => createRepo({ files: f, owner, repo: name }))];
-  const state = Object.assign(main, { log, tokenLife: 28800, installed: true, others: Object.fromEntries(repos.slice(1).map((r) => [r.repo, r])) });
+  const state = Object.assign(main, { log, login: owner, tokenLife: 28800, installed: true, others: Object.fromEntries(repos.slice(1).map((r) => [r.repo, r])) });
   let serial = 0;
   state.expireTokens = () => tokens.clear();
   state.revoke = () => (tokens.clear(), refreshTokens.clear());
@@ -159,7 +159,7 @@ export function createGitHub({ files, id = 'demo', owner = 'demo', repo = 'my-si
   };
   const { info } = main;
   const routes = [
-    ['GET', /^\/user$/, () => ({ id: 1000 + (Number(id.replace(/\D/g, '')) || 0), login: owner, name: 'Demo user', avatar_url: '' })],
+    ['GET', /^\/user$/, () => ({ id: 1000 + (Number(id.replace(/\D/g, '')) || 0), login: state.login, name: 'Demo user', avatar_url: '' })],
     ['GET', /^\/user\/installations$/, () => ({ installations: state.installed ? [{ id: 1 }] : [] })],
     ['GET', /^\/user\/installations\/1\/repositories$/, () => ({ repositories: [info, { ...info, name: 'no-config', pushed_at: '2026-01-01T00:00:00Z' }] })],
     ['GET', /^\/repos\/[^/]+\/no-config$/, () => ({ ...info, name: 'no-config' })],

@@ -2,14 +2,15 @@
 import Layout from '../layouts/Layout.astro';
 import { hasSession } from '../server/session';
 const signedIn = hasSession(Astro);
-const failed = Astro.url.searchParams.get('error') === 'signin';
+const error = Astro.url.searchParams.get('error');
 ---
 <Layout title="Front Matter CMS, in the browser" description="Edit your Front Matter CMS site without opening VS Code.">
   <main class="landing">
     <img src="/icon.svg" alt="" width="56" height="56" />
     <h1>Your site’s content, editable from any browser</h1>
     <p class="lead">Set the site up in VS Code with Front Matter CMS. Edit it here, with the same content types and fields. Every save is a commit in your own GitHub repository.</p>
-    {failed && <p class="notice bad" role="alert">GitHub didn’t complete the sign-in. Please try again.</p>}
+    {error === 'access' && <p class="notice bad" role="alert">This GitHub account is not on the list of people who can use this app. Ask the person who runs it to add you. To use another account, sign out on GitHub first.</p>}
+    {error === 'signin' && <p class="notice bad" role="alert">GitHub didn’t complete the sign-in. Please try again.</p>}
     <a class="button primary large" href={signedIn ? '/app' : '/api/auth/login'}>{signedIn ? 'Open the editor' : 'Sign in with GitHub'}</a>
     <p class="hint">You choose which repositories it may use.</p>
   </main>

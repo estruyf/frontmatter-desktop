@@ -898,6 +898,40 @@ const scenarios = {
     }
   },
 
+  async 'only people on the list get in'(t) {
+    const { page, github, context } = t;
+    const status = () => page.evaluate(() => fetch('/api/repos').then((r) => r.status));
+    const cookie = (await context.cookies()).filter((c) => c.name === 'fm_session').map((c) => `fm_session=${c.value}`)[0];
+    // The login now belongs to someone else: noticed when the token is renewed.
+    github.login = 'stranger';
+    github.expireTokens();
+    await page.reload();
+    await page.getByRole('alert').waitFor();
+    assert.equal(await status(), 401);
+    await page.goto(t.url);
+    await page.getByRole('link', { name: 'Sign in with GitHub' }).click();
+    await page.getByRole('alert').getByText('not on the list of people').waitFor();
+    await page.screenshot({ path: `${OUT}no-access.png` });
+    assert.equal(await status(), 401);
+    github.login = 'Someone-Else';
+    await page.getByRole('link', { name: 'Sign in with GitHub' }).click();
+    await page.getByRole('button', { name: /my-site/ }).waitFor();
+
+    // The same app online, before a list is set: closed, also for a session that was fine.
+    const { ALLOWED_USERS: _, ...open } = vars;
+    const online = await startApp({ vars: { ...open, RUNNER_URL: '' }, folder: join(folder, 'online') });
+    try {
+      for (const path of ['repos', 'site?owner=demo&repo=my-site', 'workspace/status?owner=demo&repo=my-site&branch=main']) {
+        assert.equal((await fetch(`${online.url}/api/${path}`, { headers: { cookie } })).status, 403, path);
+      }
+      const login = await fetch(`${online.url}/api/auth/login`, { redirect: 'manual' });
+      assert.equal(login.status, 500);
+      assert.match(await login.text(), /ALLOWED_USERS/);
+    } finally {
+      await online.stop();
+    }
+  },
+
   async 'phone'(t) {
     await t.page.setViewportSize({ width: 390, height: 844 });
     await t.page.screenshot({ path: `${OUT}phone-list.png` });
@@ -923,7 +957,7 @@ const started = Date.now();
 const github = await serve(accounts);
 // E2E_DEV=1 uses the dev server: no build, and readable errors.
 const folder = mkdtempSync(join(tmpdir(), 'frontmatter-web-'));
-const vars = { GITHUB_CLIENT_ID: 'demo', GITHUB_CLIENT_SECRET: 'not-a-secret', GITHUB_APP_SLUG: 'demo', GITHUB_API_URL: github.url, GITHUB_WEB_URL: github.url };
+const vars = { GITHUB_CLIENT_ID: 'demo', GITHUB_CLIENT_SECRET: 'not-a-secret', GITHUB_APP_SLUG: 'demo', ALLOWED_USERS: '@Demo, someone-else', GITHUB_API_URL: github.url, GITHUB_WEB_URL: github.url };
 const app = await startApp({ vars, folder, production: !process.env.E2E_DEV });
 const browser = await chromium.launch({ channel: 'chrome' });
 let failed = 0;

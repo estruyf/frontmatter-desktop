@@ -2,13 +2,18 @@ import type { APIContext } from 'astro';
 import { ConfigError } from '../core/config';
 import { NewerDraftError } from './drafts';
 import { ConflictError, GitHubError } from './github';
-import { fingerprint, isExpired, readSession, type Session } from './session';
+import { fingerprint, isExpired, mayUse, NO_ACCESS, readSession, type Session } from './session';
 
 /** Shared shell of the API routes: a valid token in, a JSON answer or a readable error out. */
 export async function withToken(context: APIContext, run: (token: string, query: URLSearchParams, user: string) => Promise<unknown>): Promise<Response> {
   const session = await readSession(context);
-  if (!session || isExpired(session)) {
+  // Without a login, renewing the session finds it out.
+  if (!session?.login || isExpired(session)) {
     return refused(session);
+  }
+  // On every request, so that taking someone off the list works right away.
+  if (!mayUse(session.login)) {
+    return fail(403, NO_ACCESS);
   }
   try {
     const result = await run(session.token, new URL(context.request.url).searchParams, session.user);

@@ -4,7 +4,6 @@ Not planned yet, most useful first.
 
 ## Before other people can use it
 
-- **Choose who may sign in.** Anyone with a GitHub account can sign in, and starting a site costs money. Needs a list of allowed accounts, checked on the server.
 - **A limit per person** on running sites and hours.
 - **Terms and a privacy page.**
 - **A first run on real Cloudflare.** The production version has only run locally.
