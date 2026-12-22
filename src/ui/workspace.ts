@@ -2,10 +2,10 @@
 // unsaved edits so that the preview shows them.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { isImage, isWritablePath } from '../core/paths';
+import { isMedia, isWritablePath } from '../core/paths';
 import type { FileChange, Script, Site } from '../core/types';
 import { ApiError, workspaceGet, workspacePost } from './api';
-import { type Draft, draftText, isDirty, store, stored } from './site';
+import { type Draft, draftText, store, stored } from './site';
 
 export interface Line {
   n: number;
@@ -203,7 +203,7 @@ export function useWorkspace(site: Site | null, drafts: Record<string, Draft>): 
       for (const f of fresh) {
         if (f.remove) {
           sent.current.delete(f.path);
-        } else if (f.content !== undefined && isWritablePath(f.path) && !isImage(f.path)) {
+        } else if (f.content !== undefined && isWritablePath(f.path) && !isMedia(f.path)) {
           sent.current.set(f.path, f.content);
         }
       }
@@ -254,6 +254,3 @@ export function useWorkspace(site: Site | null, drafts: Record<string, Draft>): 
     put,
   };
 }
-
-/** Whether a draft differs from what is on GitHub. */
-export const unsavedPaths = (drafts: Record<string, Draft>) => Object.keys(drafts).filter((p) => isDirty(drafts[p]));

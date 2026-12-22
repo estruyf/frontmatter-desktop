@@ -6,8 +6,7 @@ import { EditorView, keymap, placeholder } from '@codemirror/view';
 import { tags as t } from '@lezer/highlight';
 import { Bold, Code, Heading2, Image, Italic, Link, List, Puzzle, Quote } from 'lucide-react';
 import { useEffect, useRef } from 'react';
-import { imageMarkdown } from '../core/media';
-import { useImages } from './images';
+import { type Picked, useImages } from './images';
 
 const highlight = HighlightStyle.define([
   { tag: t.heading, fontWeight: '700', color: 'var(--ink)' },
@@ -58,32 +57,34 @@ interface Props {
   nonce: string;
   onChange: (value: string) => void;
   onError: (message: string) => void;
+  /** Put an image or video in the text, in the way the site wants it. */
+  onMedia: (picked: Picked, insert: (text: string) => void) => void;
   /** Absent when the site has no snippets. */
   onSnippet?: (selection: string, insert: (text: string) => void) => void;
 }
 
 /** `value` is the starting text; give the component a new key to replace it. */
-export function MarkdownEditor({ value, readOnly, nonce, onChange, onError, onSnippet }: Props) {
+export function MarkdownEditor({ value, readOnly, nonce, onChange, onError, onMedia, onSnippet }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const images = useImages();
   // The view outlives renders, so its handlers read the latest props from here.
-  const latest = useRef({ onChange, onError, images });
+  const latest = useRef({ onChange, onError, onMedia, images });
   useEffect(() => {
-    latest.current = { onChange, onError, images };
+    latest.current = { onChange, onError, onMedia, images };
   });
   const initial = useRef({ value, nonce, readOnly });
 
   useEffect(() => {
     const addImages = (target: EditorView, list: FileList | undefined | null) => {
-      const files = [...(list ?? [])].filter((f) => f.type.startsWith('image/'));
+      const files = [...(list ?? [])].filter((f) => /^(image|video)\//.test(f.type));
       if (files.length === 0 || initial.current.readOnly) {
         return false;
       }
       void (async () => {
         for (const file of files) {
           try {
-            insert(target, imageMarkdown(await latest.current.images.add(file)));
+            latest.current.onMedia(await latest.current.images.add(file), (text) => insert(target, text));
           } catch (e) {
             latest.current.onError((e as Error).message);
           }
@@ -146,7 +147,7 @@ export function MarkdownEditor({ value, readOnly, nonce, onChange, onError, onSn
         {tool('List', List, (v) => prefixLines(v, '- '))}
         {tool('Quote', Quote, (v) => prefixLines(v, '> '))}
         {tool('Code', Code, (v) => wrap(v, '`'))}
-        {tool('Insert image', Image, (v) => images.choose((path) => insert(v, imageMarkdown(path))))}
+        {tool('Insert image', Image, (v) => images.choose((picked) => onMedia(picked, (text) => insert(v, text)), true))}
         {onSnippet && tool('Insert snippet', Puzzle, (v) => onSnippet(v.state.sliceDoc(v.state.selection.main.from, v.state.selection.main.to), (text) => insert(v, text)))}
       </div>
       <div ref={host} className="markdown" />

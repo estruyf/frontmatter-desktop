@@ -1,5 +1,6 @@
 import type { APIContext } from 'astro';
 import { ConfigError } from '../core/config';
+import { NewerDraftError } from './drafts';
 import { ConflictError, GitHubError } from './github';
 import { fingerprint, isExpired, readSession, type Session } from './session';
 
@@ -15,6 +16,9 @@ export async function withToken(context: APIContext, run: (token: string, query:
   } catch (e) {
     if (e instanceof ConflictError) {
       return Response.json({ error: e.message, conflicts: e.paths }, { status: 409 });
+    }
+    if (e instanceof NewerDraftError) {
+      return Response.json({ error: e.message, draft: e.commit }, { status: 409 });
     }
     if (e instanceof BadRequest) {
       return fail(400, e.message);
@@ -36,6 +40,19 @@ const refused = async (session: Session | null) =>
 
 export class BadRequest extends Error {}
 export const fail = (status: number, error: string) => Response.json({ error }, { status });
+
+/** A Worker has 128 MB of memory, and a save is in there several times. */
+const MAX_BYTES = 25_000_000;
+export async function readBody(request: Request): Promise<Record<string, unknown>> {
+  if (Number(request.headers.get('content-length') ?? 0) > MAX_BYTES) {
+    throw new BadRequest('This save is too large. Upload fewer or smaller images.');
+  }
+  const body: unknown = await request.json().catch(() => null);
+  if (!body || typeof body !== 'object') {
+    throw new BadRequest('Invalid request.');
+  }
+  return body as Record<string, unknown>;
+}
 
 const NAME = /^[\w.-]{1,100}$/;
 export function repoFrom(get: (name: string) => unknown): { owner: string; repo: string } {

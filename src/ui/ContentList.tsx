@@ -73,19 +73,20 @@ export function ContentList({ site, pages: files, tag: startTag, unsaved, onOpen
   const pages = useMemo(() => files.map((p) => summarise(p, site)), [files, site]);
   const folders = useMemo(() => [...new Set(pages.map((p) => p.folder))], [pages]);
   const tags = useMemo(() => [...new Set([...pages.flatMap((p) => [...p.tags, ...p.categories]), ...(startTag ? [startTag] : [])])].sort((a, b) => a.localeCompare(b)), [pages, startTag]);
+  const waiting = useMemo(() => new Set(site.drafts.map((d) => d.path)), [site.drafts]);
   const states = useMemo(() => [...new Set(pages.map((p) => p.draft).filter((d): d is string => !!d))], [pages]);
   const shown = useMemo(() => {
     const words = search.toLowerCase().split(/\s+/).filter(Boolean);
     return pages
       .filter((p) => !folder || p.folder === folder)
       .filter((p) => !tag || p.tags.includes(tag) || p.categories.includes(tag))
-      .filter((p) => !state || (state === '-' ? !p.draft : p.draft === state))
+      .filter((p) => !state || (state === '*' ? waiting.has(p.path) : state === '-' ? !p.draft : p.draft === state))
       .filter((p) => {
         const text = `${p.title} ${p.path} ${p.tags.join(' ')}`.toLowerCase();
         return words.every((w) => text.includes(w));
       })
       .sort((a, b) => (sort === 'date' ? (b.date?.getTime() ?? 0) - (a.date?.getTime() ?? 0) : 0) || a.title.localeCompare(b.title));
-  }, [pages, search, folder, tag, state, sort]);
+  }, [pages, search, folder, tag, state, sort, waiting]);
   const change = <T,>(set: (v: T) => void) => (v: T) => {
     set(v);
     setLimit(STEP);
@@ -93,6 +94,7 @@ export function ContentList({ site, pages: files, tag: startTag, unsaved, onOpen
   const badges = (p: (typeof pages)[number]) => (
     <>
       {unsaved.includes(p.path) && <span className="pill warn">Unsaved</span>}
+      {waiting.has(p.path) && <span className="pill info">Unpublished changes</span>}
       {p.draft && <span className="pill">{p.draft}</span>}
     </>
   );
@@ -115,10 +117,11 @@ export function ContentList({ site, pages: files, tag: startTag, unsaved, onOpen
           </div>
         )}
         <span className="grow" />
-        {states.length > 0 && (
+        {(states.length > 0 || waiting.size > 0) && (
           <select aria-label="Status" value={state} onChange={(e) => change(setState)(e.target.value)}>
             <option value="">Any status</option>
             <option value="-">{site.config.draftField.type === 'choice' ? 'No status' : 'Published'}</option>
+            {waiting.size > 0 && <option value="*">Unpublished changes</option>}
             {states.map((s) => <option key={s} value={s}>{s}</option>)}
           </select>
         )}

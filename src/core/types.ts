@@ -170,9 +170,17 @@ export interface PageFile {
   head: string;
 }
 
+/** What the extension keeps about an image, in `.frontmatter/database/mediaDb.json`. */
+export interface MediaMeta {
+  title?: string;
+  alt?: string;
+  caption?: string;
+}
+
 export interface MediaFile {
   path: string;
   sha: string;
+  meta?: MediaMeta;
 }
 
 /** A Git submodule the site keeps content or settings in: a folder from another repository. */
@@ -181,6 +189,13 @@ export interface Mount {
   owner: string;
   repo: string;
   branch: string;
+}
+
+/** A page with a version that is saved but not published. */
+export interface DraftFile {
+  path: string;
+  commit: string;
+  head: string;
 }
 
 export interface Site {
@@ -197,6 +212,7 @@ export interface Site {
   config: SiteConfig;
   pages: PageFile[];
   media: MediaFile[];
+  drafts: DraftFile[];
 }
 
 /** One file in a save. `baseSha` is the version the edit started from; null = new file. */

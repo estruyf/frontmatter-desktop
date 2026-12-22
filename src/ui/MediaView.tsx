@@ -1,14 +1,16 @@
-import { Copy, Play, Trash2, Upload as UploadIcon } from 'lucide-react';
+import { Copy, Play, Puzzle, Trash2, Upload as UploadIcon } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { DEFAULT_CONTENT_TYPE } from '../core/config';
 import { imageValue, mediaFolders, uploadPath } from '../core/media';
-import { basename, dirname, isInside, isUploadable } from '../core/paths';
+import { basename, dirname, isInside, isVideo } from '../core/paths';
 import type { FileChange, Site } from '../core/types';
 import { assetUrl, saveFiles } from './api';
 import type { PendingRun } from './App';
 import { Confirm } from './Confirm';
-import { MAX_IMAGE, toBase64 } from './images';
+import { ACCEPT, checkUpload, toBase64 } from './images';
 import { mediaIndex, type Saved } from './site';
+import { MediaInsert } from './SnippetsView';
+import { Thumb } from './Thumb';
 
 interface Props {
   site: Site;
@@ -43,19 +45,14 @@ export function MediaView({ site, onSaved, canRun, onRun }: Props) {
     try {
       const changes: FileChange[] = [];
       for (const file of files) {
-        if (!isUploadable(file.name)) {
-          throw new Error(`“${file.name}” is not a PNG, JPEG, GIF, WebP or AVIF image.`);
-        }
-        if (file.size > MAX_IMAGE) {
-          throw new Error(`“${file.name}” is ${(file.size / 1e6).toFixed(1)} MB. The limit is ${MAX_IMAGE / 1e6} MB.`);
-        }
+        checkUpload(file.name, file.size);
         const path = uploadPath(target, file.name, (p) => index.has(p) || changes.some((c) => c.path === p));
         changes.push({ path, baseSha: null, base64: await toBase64(file) });
       }
       const names = changes.map((c) => basename(c.path));
-      const result = await saveFiles(site, changes, names.length === 1 ? `Add ${names[0]}` : `Add ${names.length} images`);
+      const result = await saveFiles(site, changes, names.length === 1 ? `Add ${names[0]}` : `Add ${names.length} files`);
       onSaved(changes, result.shas);
-      setStatus(names.length === 1 ? `Added ${names[0]}.` : `Added ${names.length} images.`);
+      setStatus(names.length === 1 ? `Added ${names[0]}.` : `Added ${names.length} files.`);
     } catch (e) {
       setStatus('');
       setError((e as Error).message);
@@ -67,14 +64,14 @@ export function MediaView({ site, onSaved, canRun, onRun }: Props) {
     <main className="list">
       <div className="list-head">
         <h1>Media</h1>
-        <input type="search" aria-label="Search images" placeholder="Search by name or folder" value={search} onChange={(e) => (setSearch(e.target.value), setLimit(60))} />
+        <input type="search" aria-label="Search media" placeholder="Search by name or folder" value={search} onChange={(e) => (setSearch(e.target.value), setLimit(60))} />
         {site.canPush && (
           <label className="button primary">
             <UploadIcon size={16} /> Upload
             <input
               type="file"
               multiple
-              accept="image/png,image/jpeg,image/gif,image/webp,image/avif"
+              accept={ACCEPT}
               className="visually-hidden"
               onChange={(e) => {
                 const files = [...(e.target.files ?? [])];
@@ -103,13 +100,13 @@ export function MediaView({ site, onSaved, canRun, onRun }: Props) {
       <div className="grid large">
         {shown.slice(0, limit).map((m) => (
           <button key={m.path} title={m.path} onClick={() => setOpen(m.path)}>
-            <img src={assetUrl(site, m.path, m.sha)} alt="" loading="lazy" />
+            <Thumb path={m.path} url={assetUrl(site, m.path, m.sha)} />
             <span>{basename(m.path)}</span>
           </button>
         ))}
       </div>
       {shown.length > limit && <button className="button" onClick={() => setLimit((n) => n + 60)}>Show more ({shown.length - limit})</button>}
-      {shown.length === 0 && <p className="hint">{site.media.length ? 'No image matches.' : 'This site has no images yet.'}</p>}
+      {shown.length === 0 && <p className="hint">{site.media.length ? 'Nothing matches.' : 'This site has no images or videos yet.'}</p>}
       {open && index.has(open) && <ImageDialog site={site} path={open} onSaved={onSaved} onClose={() => setOpen(null)} canRun={canRun} onRun={onRun} />}
     </main>
   );
@@ -120,21 +117,29 @@ function ImageDialog({ site, path, onSaved, onClose, canRun, onRun }: Props & { 
   const [size, setSize] = useState('');
   const [copied, setCopied] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [asSnippet, setAsSnippet] = useState(false);
   useEffect(() => ref.current?.showModal(), []);
   const sha = mediaIndex(site).get(path)!;
   const value = imageValue(path, '', DEFAULT_CONTENT_TYPE, { ...site.config, staticRelative: false });
+  const meta = site.media.find((m) => m.path === path)?.meta;
+  const snippets = site.config.snippets.filter((s) => s.isMediaSnippet);
   const scripts = canRun ? site.config.scripts.filter((s) => s.type === 'mediaFile') : [];
   return (
     <>
       <dialog ref={ref} className="media image" onClose={() => !deleting && onClose()} aria-label={basename(path)}>
-        <img src={assetUrl(site, path, sha)} alt="" onLoad={(e) => setSize(`${e.currentTarget.naturalWidth} × ${e.currentTarget.naturalHeight}`)} />
+        {isVideo(path) ? (
+          <video src={assetUrl(site, path, sha)} controls />
+        ) : (
+          <img src={assetUrl(site, path, sha)} alt="" onLoad={(e) => setSize(`${e.currentTarget.naturalWidth} × ${e.currentTarget.naturalHeight}`)} />
+        )}
         <div>
           <h2>{basename(path)}</h2>
           <p className="page-path">{path}</p>
-          <p className="hint">{size}</p>
+          <p className="hint">{[size, meta?.caption || meta?.alt || meta?.title].filter(Boolean).join(' · ')}</p>
         </div>
         <div className="row wrap">
           <button className="button" onClick={() => void navigator.clipboard.writeText(value).then(() => setCopied(true))}><Copy size={14} /> {copied ? 'Copied' : 'Copy path'}</button>
+          {snippets.length > 0 && <button className="button" onClick={() => setAsSnippet(true)}><Puzzle size={14} /> Copy as snippet</button>}
           {scripts.map((s) => (
             <button key={s.title} className="button" onClick={() => (ref.current?.close(), onRun({ script: s, targets: [{ path }] }))}><Play size={14} /> {s.title}</button>
           ))}
@@ -143,6 +148,9 @@ function ImageDialog({ site, path, onSaved, onClose, canRun, onRun }: Props & { 
           <button className="button" onClick={() => ref.current?.close()}>Close</button>
         </div>
       </dialog>
+      {asSnippet && (
+        <MediaInsert picked={{ path, value, url: assetUrl(site, path, sha), meta }} snippets={snippets} config={site.config} action="Copy" onUse={(text) => void navigator.clipboard.writeText(text)} onClose={() => setAsSnippet(false)} />
+      )}
       {deleting && (
         <Confirm
           title={`Delete ${basename(path)}?`}

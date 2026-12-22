@@ -1,7 +1,7 @@
 // Image paths: from what's written in a file to the file in the repo, and back.
 
-import type { ContentType, SiteConfig } from './types';
-import { basename, dirname, extname, isInside, isImage, join, relative } from './paths';
+import type { ContentType, MediaMeta, SiteConfig } from './types';
+import { basename, dirname, extname, isInside, isMedia, join, relative } from './paths';
 
 /** The repo path an image value points at, or null when it's a URL or doesn't exist. */
 export function resolveImage(value: string, filePath: string, config: SiteConfig, exists: (path: string) => boolean): string | null {
@@ -35,7 +35,7 @@ export function mediaFolders(images: string[], filePath: string, type: ContentTy
   const here = dirname(filePath);
   const bundle = !!type.pageBundle && /^_?index\./i.test(basename(filePath));
   const counts = new Map<string, number>();
-  for (const i of images.filter((x) => isImage(x) && isInside(config.staticFolder, x))) {
+  for (const i of images.filter((x) => isMedia(x) && isInside(config.staticFolder, x))) {
     counts.set(dirname(i), (counts.get(dirname(i)) ?? 0) + 1);
   }
   const busiest = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0];
@@ -59,4 +59,26 @@ export function uploadPath(folder: string, name: string, exists: (path: string) 
       return path;
     }
   }
+}
+
+/** Look up titles, alt texts and captions in the extension's media database, which nests
+ *  lower-case folder names. */
+export function mediaMeta(text: string | undefined, root: string): (path: string) => MediaMeta | undefined {
+  let db: Record<string, unknown> = {};
+  try {
+    db = (text && JSON.parse(text)) || {};
+  } catch {
+    // Without it, images only miss their saved captions.
+  }
+  return (path) => {
+    let node: unknown = db;
+    for (const part of (root ? path.slice(root.length + 1) : path).toLowerCase().split('/')) {
+      node = node && typeof node === 'object' && Object.hasOwn(node, part) ? (node as Record<string, unknown>)[part] : undefined;
+    }
+    if (!node || typeof node !== 'object') {
+      return undefined;
+    }
+    const found = Object.fromEntries(['title', 'alt', 'caption'].flatMap((k) => (typeof (node as MediaMeta)[k as keyof MediaMeta] === 'string' ? [[k, (node as MediaMeta)[k as keyof MediaMeta]]] : [])));
+    return Object.keys(found).length > 0 ? found : undefined;
+  };
 }

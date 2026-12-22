@@ -41,10 +41,12 @@ export const isInside = (folder: string, path: string) => folder === '' || path.
 
 const IMAGE = /\.(png|jpe?g|gif|webp|avif|svg)$/i;
 export const isImage = (p: string) => IMAGE.test(p);
+export const isVideo = (p: string) => /\.(mp4|webm|mov|m4v)$/i.test(p);
+export const isMedia = (p: string) => isImage(p) || isVideo(p);
 
 /** What an upload may be. No SVG: it can carry script, and it would be served from the
  *  customer's own site. Existing SVGs can still be picked. */
-const UPLOAD = /\.(png|jpe?g|gif|webp|avif)$/i;
+const UPLOAD = /\.(png|jpe?g|gif|webp|avif|mp4|webm)$/i;
 const CONTENT = /\.(md|mdx|markdown)$/i;
 
 /** The only paths a save may touch, checked on the server.

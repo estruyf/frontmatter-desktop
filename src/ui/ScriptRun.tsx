@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { isImage, isWritablePath, basename } from '../core/paths';
+import { isMedia, isVideo, isWritablePath, basename } from '../core/paths';
 import { type Question, readOutput, type ScriptOutput } from '../core/scripts';
 import type { FileChange, FrontMatterData, Site } from '../core/types';
 import { saveFiles } from './api';
@@ -13,8 +13,8 @@ interface Props {
   site: Site;
   workspace: Workspace;
   onApply: (path: string, result: { text?: string; fields?: FrontMatterData; uploads: Upload[] }) => Promise<void>;
-  /** Pages with edits that are not on GitHub yet. */
-  unsaved: string[];
+  /** Open pages that differ from what is published. */
+  edited: string[];
   onSaved: Saved;
   onClose: () => void;
 }
@@ -30,7 +30,7 @@ const bytes = (base64: string) => Uint8Array.from(atob(base64), (c) => c.charCod
 
 /** Run a script and deal with what it did: show its answer, put its changes in the open
  *  page, and offer to save the other files it made. */
-export function ScriptRun({ run, site, workspace, unsaved, onApply, onSaved, onClose }: Props) {
+export function ScriptRun({ run, site, workspace, edited, onApply, onSaved, onClose }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
   const [step, setStep] = useState<Step>({ at: workspace.ready ? 'running' : 'start' });
   const [saving, setSaving] = useState(false);
@@ -67,7 +67,7 @@ export function ScriptRun({ run, site, workspace, unsaved, onApply, onSaved, onC
         const baseSha = shaOf(site, c.path);
         if (page && c.path === page && c.base64 !== null) {
           text = new TextDecoder().decode(bytes(c.base64));
-        } else if (c.base64 !== null && unsaved.includes(c.path)) {
+        } else if (c.base64 !== null && edited.includes(c.path)) {
           // Saving it now would also publish the edits someone is still working on.
           await onApply(c.path, { text: new TextDecoder().decode(bytes(c.base64)), uploads: [] });
           drafts.push(c.path);
@@ -75,9 +75,9 @@ export function ScriptRun({ run, site, workspace, unsaved, onApply, onSaved, onC
           if (baseSha) {
             files.push({ path: c.path, baseSha, remove: true });
           }
-        } else if (page && !baseSha && fields && isImage(c.path) && isWritablePath(c.path) && JSON.stringify(fields).includes(basename(c.path))) {
+        } else if (page && !baseSha && fields && isMedia(c.path) && isWritablePath(c.path) && JSON.stringify(fields).includes(basename(c.path))) {
           // Made for this page, so it is saved together with it.
-          const type = `image/${c.path.split('.').pop()!.replace('jpg', 'jpeg')}`;
+          const type = `${isVideo(c.path) ? 'video' : 'image'}/${c.path.split('.').pop()!.replace('jpg', 'jpeg')}`;
           uploads.push({ path: c.path, base64: c.base64, url: URL.createObjectURL(new Blob([bytes(c.base64)], { type })) });
         } else if (isWritablePath(c.path)) {
           files.push({ path: c.path, baseSha, base64: c.base64 });
@@ -150,7 +150,7 @@ export function ScriptRun({ run, site, workspace, unsaved, onApply, onSaved, onC
         )}
         {step.at === 'done' && (
           <>
-            {step.applied && <p>The page is updated. Look it over, then save it.</p>}
+            {step.applied && <p>The page is updated. Look it over, then save or publish it.</p>}
             {step.output.kind === 'text' && step.output.text && <pre className="result">{step.output.text}</pre>}
             {step.output.kind === 'open' && (step.output.url ? <p><a href={step.output.url} target="_blank" rel="noreferrer">Open {step.output.url}</a></p> : <p>The script wants to open {step.output.path}.</p>)}
             {!step.applied && step.files.length === 0 && step.others.length === 0 && step.drafts.length === 0 && !(step.output.kind === 'text' && step.output.text) && step.output.kind !== 'open' && <p>Done. Nothing changed.</p>}

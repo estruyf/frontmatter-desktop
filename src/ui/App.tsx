@@ -1,20 +1,20 @@
 import { ArrowLeft, Database, FileText, Image, LogOut, MonitorPlay, Puzzle, Tags } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { frontMatterHead } from '../core/frontmatter';
-import type { FrontMatterData, PageFile, Script, Site } from '../core/types';
-import { ApiError, getPage, getSite, signOut } from './api';
+import type { DraftFile, FrontMatterData, PageFile, Script, Site } from '../core/types';
+import { ApiError, getSite, signOut } from './api';
 import { ContentList } from './ContentList';
 import { DataView } from './DataView';
 import { Editor } from './Editor';
 import { MediaView } from './MediaView';
 import { RepoPicker } from './RepoPicker';
 import { ScriptRun } from './ScriptRun';
-import { afterSave, type Draft, freshDraft, isDirty, type Saved, withText } from './site';
+import { afterSave, type Draft, freshDraft, isDirty, isUnsaved, openPage, type Saved, withText } from './site';
 import { SiteView } from './SiteView';
 import { SnippetsView } from './SnippetsView';
 import { TaxonomyView } from './TaxonomyView';
 import type { Upload } from './images';
-import { type Target, unsavedPaths, useWorkspace } from './workspace';
+import { type Target, useWorkspace } from './workspace';
 
 interface Route {
   repo?: string;
@@ -49,7 +49,8 @@ export function App({ nonce }: { nonce: string }) {
   const [dataDirty, setDataDirty] = useState(false);
   const [run, setRun] = useState<PendingRun | null>(null);
   const workspace = useWorkspace(site, drafts);
-  const unsaved = dataDirty || Object.values(drafts).some(isDirty);
+  const unsavedPages = site ? Object.keys(drafts).filter((p) => isUnsaved(drafts[p], site)) : [];
+  const unsaved = dataDirty || unsavedPages.length > 0;
 
   const go = useCallback((next: Route) => {
     const search = new URLSearchParams(Object.entries(next).filter(([, v]) => v) as string[][]).toString();
@@ -103,11 +104,18 @@ export function App({ nonce }: { nonce: string }) {
     [],
   );
 
-  // Pages on GitHub, and new ones that are not there yet.
+  const setStored = useCallback((path: string, stored: DraftFile | null) => setSite((s) => s && { ...s, drafts: [...s.drafts.filter((d) => d.path !== path), ...(stored ? [stored] : [])] }), []);
+
+  // Published pages, and new ones: in this tab, or saved as a draft.
   const pages = useMemo(() => {
     const known = new Set(site?.pages.map((p) => p.path));
     const fresh = Object.entries(drafts).filter(([p, d]) => d.sha === null && !known.has(p));
-    return [...fresh.map(([path, d]): PageFile => ({ path, sha: '', head: frontMatterHead(d.original) })), ...(site?.pages ?? [])];
+    const stored = (site?.drafts ?? []).filter((d) => !known.has(d.path) && !fresh.some(([p]) => p === d.path));
+    return [
+      ...fresh.map(([path, d]): PageFile => ({ path, sha: '', head: frontMatterHead(d.stored?.text ?? d.original) })),
+      ...stored.map(({ path, head }): PageFile => ({ path, sha: '', head })),
+      ...(site?.pages ?? []),
+    ];
   }, [site, drafts]);
 
   const onSaved: Saved = (files, shas = {}) => {
@@ -119,9 +127,9 @@ export function App({ nonce }: { nonce: string }) {
 
   /** Take over what a script did to a page, as an unsaved edit. */
   const applyToPage = async (path: string, result: { text?: string; fields?: FrontMatterData; uploads: Upload[] }) => {
-    const loaded = drafts[path] ? null : await getPage(site!, path);
+    const loaded = drafts[path] ? null : await openPage(site!, path);
     setDraft(path, (d) => {
-      let next = d ?? freshDraft(loaded!.sha, loaded!.text);
+      let next = d ?? loaded!;
       if (result.text !== undefined) {
         next = withText(next, result.text);
       }
@@ -196,7 +204,7 @@ export function App({ nonce }: { nonce: string }) {
           <button className="button" onClick={() => go({ repo, branch })}>All content</button>
         </div>
       ) : open ? (
-        <Editor key={open.path} site={site} page={open} draft={drafts[open.path]} setDraft={setDraft} onSaved={onSaved} nonce={nonce} workspace={workspace} onRun={setRun} onGone={() => go({ repo, branch })} />
+        <Editor key={open.path} site={site} page={open} draft={drafts[open.path]} setDraft={setDraft} setStored={setStored} onSaved={onSaved} nonce={nonce} workspace={workspace} onRun={setRun} onGone={() => go({ repo, branch })} />
       ) : view === 'media' ? (
         <MediaView site={site} onSaved={onSaved} canRun={workspace.available} onRun={setRun} />
       ) : view === 'snippets' ? (
@@ -213,7 +221,7 @@ export function App({ nonce }: { nonce: string }) {
           site={site}
           pages={pages}
           tag={route.tag}
-          unsaved={unsavedPaths(drafts)}
+          unsaved={unsavedPages}
           onOpen={openFile}
           onCreate={(path, text) => {
             setDraft(path, () => freshDraft(null, text));
@@ -227,7 +235,7 @@ export function App({ nonce }: { nonce: string }) {
           site={site}
           workspace={workspace}
           onApply={applyToPage}
-          unsaved={unsavedPaths(drafts)}
+          edited={Object.keys(drafts).filter((p) => isDirty(drafts[p]))}
           onSaved={onSaved}
           onClose={() => setRun(null)}
         />

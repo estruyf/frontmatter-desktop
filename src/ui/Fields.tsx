@@ -319,7 +319,7 @@ function ImageInput({ field, value, disabled, onChange }: RowProps) {
           </figure>
         );
       })}
-      <button className="button" disabled={disabled} onClick={() => images.choose((v) => store(field.multiple ? [...list, v] : [v]))}>
+      <button className="button" disabled={disabled} onClick={() => images.choose(({ value: v }) => store(field.multiple ? [...list, v] : [v]))}>
         <ImagePlus size={16} /> {list.length === 0 ? 'Choose an image' : field.multiple ? 'Add another' : 'Replace'}
       </button>
     </div>

@@ -34,7 +34,8 @@ const config = `{
         { "name": "selection", "title": "Text", "type": "string", "default": "FM_SELECTED_TEXT" },
       ],
     },
-    "Captioned image": { "description": "An image with a line under it", "body": "![[[caption]]]([[&mediaUrl]])", "isMediaSnippet": true },
+    "Captioned image": { "description": "An image with a line under it", "body": ["![]([[&mediaUrl]])", "*[[caption]]*"], "isMediaSnippet": true },
+    "Video player": { "body": "<video src=\\"[[&mediaUrl]]\\" title=\\"[[caption]]\\" controls></video>", "isMediaSnippet": true },
   },
   "frontMatter.data.files": [
     {
@@ -134,6 +135,8 @@ createServer((req, res) => {
 export const files = {
   'frontmatter.json': config,
   '.frontmatter/database/taxonomyDb.json': JSON.stringify({ taxonomy: { tags: ['sourdough', 'rye', 'starter', 'summer', 'shop'], categories: [] } }),
+  '.frontmatter/database/mediaDb.json': JSON.stringify({ public: { images: { 'morning.svg': { alt: 'The sun coming up', caption: 'Half past six, "the best hour"' } } } }),
+  'public/videos/oven.mp4': 'Not a real video',
   '.github/workflows/deploy.yml': 'name: deploy\n',
   'package.json': `{
   "name": "bakery",

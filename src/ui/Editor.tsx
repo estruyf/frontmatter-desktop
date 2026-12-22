@@ -5,23 +5,23 @@ import { ExternalLink, MonitorPlay, Play, Trash2 } from 'lucide-react';
 import { folderFor } from '../core/config';
 import { previewPath } from '../core/create';
 import { formatDate } from '../core/dates';
-import { contentTypeFor, missingRequired } from '../core/fields';
-import { parseFile, sameValue, updateFile } from '../core/frontmatter';
-import { imageValue, mediaFolders, resolveImage, uploadPath } from '../core/media';
-import { basename, isUploadable } from '../core/paths';
+import { contentTypeFor, draftState, missingRequired } from '../core/fields';
+import { frontMatterHead, parseFile, sameValue, updateFile } from '../core/frontmatter';
+import { imageMarkdown, imageValue, mediaFolders, resolveImage, uploadPath } from '../core/media';
+import { basename, isUploadable, isVideo } from '../core/paths';
 import { rebase } from '../core/rebase';
 import { scriptsFor } from '../core/scripts';
-import type { FileChange, FrontMatterData, PageFile, Site } from '../core/types';
-import { type ApiError, assetUrl, getPage, saveFiles } from './api';
+import type { DraftFile, FileChange, FrontMatterData, PageFile, Site, Snippet } from '../core/types';
+import { type ApiError, assetUrl, getPage, removeDraft, saveDraft, saveFiles } from './api';
 import type { PendingRun } from './App';
 import { Confirm } from './Confirm';
 import { Fields } from './Fields';
-import { type Images, ImagesContext, MAX_IMAGE, toBase64 } from './images';
+import { checkUpload, type Images, ImagesContext, type Picked, toBase64 } from './images';
 import { MarkdownEditor } from './MarkdownEditor';
 import { MediaDialog } from './MediaDialog';
-import { type Draft, freshDraft as fresh, isDirty, type SetDraft, type Saved } from './site';
+import { type Draft, freshDraft as fresh, isDirty, isUnsaved, openPage, type SetDraft, type Saved } from './site';
 import { SiteFrame } from './SiteFrame';
-import { SnippetDialog } from './SnippetsView';
+import { MediaInsert, SnippetDialog } from './SnippetsView';
 import type { Workspace } from './workspace';
 
 interface Clash {
@@ -34,6 +34,8 @@ interface Props {
   page: PageFile;
   draft: Draft | undefined;
   setDraft: SetDraft;
+  /** Keep the site's list of drafts up to date. */
+  setStored: (path: string, stored: DraftFile | null) => void;
   onSaved: Saved;
   nonce: string;
   workspace: Workspace;
@@ -42,18 +44,22 @@ interface Props {
   onGone: () => void;
 }
 
-export function Editor({ site, page, draft, setDraft, onSaved, nonce, workspace, onRun, onGone }: Props) {
+export function Editor({ site, page, draft, setDraft, setStored, onSaved, nonce, workspace, onRun, onGone }: Props) {
   const { config } = site;
   const { path } = page;
   const [error, setError] = useState<ApiError | null>(null);
-  const [saving, setSaving] = useState(false);
+  const [saving, setSaving] = useState<'' | 'Saving…' | 'Publishing…'>('');
+  // The commit of a draft someone else saved while this page was open.
+  const [newer, setNewer] = useState('');
   const [saved, setSaved] = useState('');
   const [clash, setClash] = useState<Clash | null>(null);
   const [preview, setPreview] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
-  const [choosing, setChoosing] = useState<{ done: (value: string) => void } | null>(null);
+  const [choosing, setChoosing] = useState<{ done: (picked: Picked) => void; videos: boolean } | null>(null);
+  // Several images dropped at once are asked about one after the other.
+  const [adding, setAdding] = useState<Array<{ picked: Picked; insert: (text: string) => void; preferred?: Snippet; selection?: string }>>([]);
   const [snippet, setSnippet] = useState<{ selection: string; insert: (text: string) => void } | null>(null);
-  const [deleting, setDeleting] = useState(false);
+  const [deleting, setDeleting] = useState<'page' | 'draft' | null>(null);
   const [side, setSide] = useState<'fields' | 'site'>('fields');
   const sidePanel = useRef<HTMLElement>(null);
   const messageDialog = useRef<HTMLDialogElement>(null);
@@ -65,14 +71,15 @@ export function Editor({ site, page, draft, setDraft, onSaved, nonce, workspace,
       return;
     }
     let current = true;
-    getPage(site, path).then(
-      (p) => current && setDraft(path, (d) => d ?? fresh(p.sha, p.text)),
+    openPage(site, path).then(
+      (p) => current && setDraft(path, (d) => d ?? p),
       (e) => current && setError(e as ApiError),
     );
     return () => {
       current = false;
     };
   }, [loaded, site, path, setDraft]);
+
 
   const parsed = useMemo(() => (draft ? parseFile(draft.original) : null), [draft?.original]); // eslint-disable-line react-hooks/exhaustive-deps
   const data = useMemo(() => {
@@ -92,7 +99,8 @@ export function Editor({ site, page, draft, setDraft, onSaved, nonce, workspace,
 
   const type = contentTypeFor(data, path, config);
   const dirty = isDirty(draft);
-  const locked = !site.canPush || saving;
+  const unsaved = isUnsaved(draft, site);
+  const locked = !site.canPush || !!saving;
   const title = String(data[config.seo.titleField] || data.title || basename(path));
   const update = (change: (d: Draft) => Draft) => {
     setSaved('');
@@ -113,25 +121,22 @@ export function Editor({ site, page, draft, setDraft, onSaved, nonce, workspace,
   const urlOf = (p: string) => pending.get(p) ?? assetUrl(site, p, shas.get(p)!);
   const folders = mediaFolders([...shas.keys()], path, type, config);
 
-  const addUpload = async (file: File, folder = folders.preferred): Promise<string> => {
+  const pickedFrom = (p: string, url: string): Picked => ({ path: p, url, value: imageValue(p, path, type, config), meta: site.media.find((m) => m.path === p)?.meta });
+  const mediaSnippets = config.snippets.filter((s) => s.isMediaSnippet);
+
+  const addUpload = async (file: File, folder = folders.preferred): Promise<Picked> => {
     const name = file.name && isUploadable(file.name) ? file.name : `image.${file.type.split('/')[1]?.replace('jpeg', 'jpg')}`;
-    if (!isUploadable(name)) {
-      throw new Error('Use a PNG, JPEG, GIF, WebP or AVIF image.');
-    }
-    if (file.size > MAX_IMAGE) {
-      throw new Error(`This image is ${(file.size / 1e6).toFixed(1)} MB. The limit is ${MAX_IMAGE / 1e6} MB.`);
-    }
+    checkUpload(name, file.size);
     const base64 = await toBase64(file);
     // Two images dropped together are both still unknown to the site, hence `reserved`.
     const target = uploadPath(folder, name, (p) => exists(p) || reserved.current.has(p));
     reserved.current.add(target);
     const upload = { path: target, base64, url: URL.createObjectURL(file) };
     update((d) => ({ ...d, uploads: [...d.uploads, upload] }));
-    return imageValue(target, path, type, config);
+    return pickedFrom(target, upload.url);
   };
 
   const images: Images = {
-    site,
     urlFor: (value) => {
       if (/^(https:)?\/\//i.test(value)) {
         return value;
@@ -139,23 +144,25 @@ export function Editor({ site, page, draft, setDraft, onSaved, nonce, workspace,
       const found = resolveImage(value, path, config, exists);
       return found && urlOf(found);
     },
-    choose: (done) => setChoosing({ done }),
+    choose: (done, videos = false) => setChoosing({ done, videos }),
     add: addUpload,
   };
 
   const scripts = scriptsFor(config.scripts, type);
   const livePath = previewPath(path, data, type, folderFor(path, config), config);
+  const state = draftState(data, config);
   const missing = missingRequired(type.fields, data);
   const extra = Object.keys(data).filter((k) => !type.fields.some((f) => f.name === k));
 
-  const save = async (note: string) => {
+  /** Publish with a commit message, or save as a draft without one. */
+  const save = async (note?: string) => {
     messageDialog.current?.close();
-    setSaving(true);
+    setSaving(note === undefined ? 'Saving…' : 'Publishing…');
     setError(null);
     setSaved('');
     let { sha, original, body } = draft;
     const changes = { ...draft.changes };
-    if (config.autoUpdateDate) {
+    if (config.autoUpdateDate && note !== undefined) {
       const modified = type.fields.find((f) => f.type === 'datetime' && f.isModifiedDate);
       if (modified && parsed.editable) {
         changes[modified.name] = formatDate(new Date(), parsed.data[modified.name], { format: modified.dateFormat || config.dateFormat, timezone: config.timezone });
@@ -167,22 +174,27 @@ export function Editor({ site, page, draft, setDraft, onSaved, nonce, workspace,
         const text = updateFile(original, changes, body, config);
         // An image that was added and then removed from the text again isn't committed.
         const used = draft.uploads.filter((u) => text.includes(basename(u.path)));
+        const files: FileChange[] = [{ path, baseSha: sha, content: text }, ...used.map((u) => ({ path: u.path, baseSha: null, base64: u.base64 }))];
         try {
-          const files: FileChange[] = [{ path, baseSha: sha, content: text }, ...used.map((u) => ({ path: u.path, baseSha: null, base64: u.base64 }))];
-          const result = await saveFiles(site, files, note);
-          onSaved(files, result.shas);
-          setDraft(path, (d) => fresh(result.shas[path], text, (d?.revision ?? 0) + (merged ? 1 : 0)));
-          setSaved(result.warning ? result.warning : merged ? 'Saved, together with changes someone else made in the meantime.' : `Saved to ${site.branch}.`);
+          if (note === undefined) {
+            await keep({ ...draft, sha, original, changes, body, uploads: used }, files, text, merged);
+          } else {
+            await publish(files, text, note, merged);
+          }
           return;
         } catch (e) {
           const api = e as ApiError;
+          if (api.draft) {
+            setNewer(api.draft);
+            return;
+          }
           if (api.status === 409 && sha === null) {
             throw new Error('A file with this name was added on GitHub in the meantime. Make a new page with another title, and copy your text over.');
           }
           if (api.status !== 409 || !api.conflicts.includes(path) || merged) {
             throw e;
           }
-          // Someone else saved this file. Edits to different things can simply be combined.
+          // Someone else published this file. Edits to different things can simply be combined.
           const theirs = await getPage(site, path);
           const next = rebase(original, theirs.text, changes, body);
           const fields = next.clashes.filter((f) => f === null || f in draft.changes);
@@ -198,7 +210,55 @@ export function Editor({ site, page, draft, setDraft, onSaved, nonce, workspace,
     } catch (e) {
       setError(e as ApiError);
     } finally {
-      setSaving(false);
+      setSaving('');
+    }
+  };
+
+  const together = ', together with changes someone else made in the meantime.';
+  const publish = async (files: FileChange[], text: string, note: string, merged: boolean) => {
+    const result = await saveFiles(site, files, note);
+    onSaved(files, result.shas);
+    const left = draft.stored && (await dropDraft(draft.stored.commit));
+    setDraft(path, (d) => fresh(result.shas[path], text, (d?.revision ?? 0) + (merged ? 1 : 0)));
+    setSaved(result.warning || left || `Published to ${site.branch}${merged ? together : '.'}`);
+  };
+
+  const keep = async (next: Draft, files: FileChange[], text: string, merged: boolean) => {
+    if (draft.stored && next.sha !== null && text === next.original) {
+      // The same as the published version again, so there is nothing left to keep.
+      await removeDraft(site, path, draft.stored.commit);
+      setStored(path, null);
+      setDraft(path, () => fresh(next.sha, text, next.revision + (merged ? 1 : 0)));
+      setSaved('The same as the published page, so the draft is removed.');
+      return;
+    }
+    const { commit } = await saveDraft(site, files, draft.stored?.commit, title);
+    setStored(path, { path, commit, head: frontMatterHead(text) });
+    setDraft(path, () => ({ ...next, stored: { commit, text }, revision: next.revision + (merged ? 1 : 0) }));
+    setSaved(`Draft saved${merged ? together : '.'}`);
+  };
+
+  /** Remove the draft after its page was published or deleted. That already succeeded, so a
+   *  problem here is only mentioned. */
+  const dropDraft = async (commit: string): Promise<string | undefined> => {
+    try {
+      await removeDraft(site, path, commit);
+      setStored(path, null);
+    } catch (e) {
+      return (e as ApiError).draft ? `Published to ${site.branch}. Someone else saved a newer draft, which is still there.` : `Published to ${site.branch}, but the draft could not be removed: ${(e as Error).message}`;
+    }
+  };
+
+  const openNewer = async () => {
+    try {
+      const next = await openPage(site, path, true);
+      if (next.stored) {
+        setStored(path, { path, commit: next.stored.commit, head: frontMatterHead(next.stored.text ?? next.original) });
+      }
+      setDraft(path, (d) => ({ ...next, revision: (d?.revision ?? 0) + 1 }));
+      setNewer('');
+    } catch (e) {
+      setError(e as ApiError);
     }
   };
 
@@ -210,7 +270,7 @@ export function Editor({ site, page, draft, setDraft, onSaved, nonce, workspace,
     update((d) =>
       mine
         ? { ...d, sha: theirs.sha, original: theirs.text, body: rebase(d.original, theirs.text, d.changes, d.body).body, revision: d.revision + 1 }
-        : fresh(theirs.sha, theirs.text, d.revision + 1),
+        : { ...fresh(theirs.sha, theirs.text, d.revision + 1), stored: d.stored },
     );
     setClash(null);
   };
@@ -233,18 +293,19 @@ export function Editor({ site, page, draft, setDraft, onSaved, nonce, workspace,
             <h1>{title}</h1>
             <p className="page-path">{path}</p>
           </div>
-          <span role="status" className={saved ? 'saved' : 'muted'}>{saving ? 'Saving…' : saved || (dirty ? 'Unsaved changes' : '')}</span>
-          {dirty && !saving && <button className="button" onClick={() => {
-            if (!confirm(draft.sha === null ? 'Throw away this new page?' : 'Discard your changes to this file?')) {
+          <span role="status" className={saved ? 'saved' : 'muted'}>{saving || saved || (unsaved ? 'Unsaved changes' : draft.stored ? 'Draft, not published yet' : '')}</span>
+          {unsaved && !saving && <button className="button" onClick={() => {
+            const isNew = draft.sha === null && !draft.stored;
+            if (!confirm(isNew ? 'Throw away this new page?' : draft.stored ? 'Go back to the draft as you last saved it?' : 'Discard your changes to this file?')) {
               return;
             }
-            if (draft.sha === null) {
+            if (isNew) {
               onGone();
-              setDraft(path, () => undefined);
-            } else {
-              setDraft(path, (d) => d && fresh(d.sha, d.original, d.revision + 1));
             }
+            // Opened again from GitHub.
+            setDraft(path, (d) => (isNew || d?.stored ? undefined : d && fresh(d.sha, d.original, d.revision + 1)));
           }}>Discard</button>}
+          {draft.stored && !unsaved && site.canPush && <button className="button" disabled={!!saving} onClick={() => setDeleting('draft')}>Delete draft</button>}
           {workspace.available && side === 'fields' && (workspace.state === 'off' || workspace.state === 'failed') && (
             <button className="button" title="Run your site and show this page next to the text" onClick={startSite}><MonitorPlay size={15} /> Start site</button>
           )}
@@ -254,7 +315,8 @@ export function Editor({ site, page, draft, setDraft, onSaved, nonce, workspace,
               <div>{scripts.map((s) => <button key={s.title} disabled={locked} onClick={() => onRun({ script: s, targets: [{ path, data }] })}>{s.title}</button>)}</div>
             </details>
           )}
-          {draft.sha !== null && site.canPush && <button className="button" aria-label="Delete page" title="Delete page" disabled={saving} onClick={() => setDeleting(true)}><Trash2 size={16} /></button>}
+          {draft.sha !== null && site.canPush && <button className="button" aria-label="Delete page" title="Delete page" disabled={!!saving} onClick={() => setDeleting('page')}><Trash2 size={16} /></button>}
+          {site.canPush && <button className="button" title="Keep it on GitHub without publishing it" disabled={!unsaved || locked || !!clash || !!newer} onClick={() => void save()}>Save draft</button>}
           <button
             className="button primary"
             disabled={!dirty || locked || !!clash}
@@ -263,7 +325,7 @@ export function Editor({ site, page, draft, setDraft, onSaved, nonce, workspace,
               messageDialog.current?.showModal();
             }}
           >
-            Save…
+            Publish…
           </button>
         </div>
 
@@ -284,15 +346,35 @@ export function Editor({ site, page, draft, setDraft, onSaved, nonce, workspace,
           </div>
         )}
 
+        {newer && (
+          <div className="notice bad" role="alert">
+            <p><strong>A newer draft of this page was saved in the meantime,</strong> by someone else or in another tab. Which one do you want to keep?</p>
+            <div className="row">
+              <button className="button" onClick={() => {
+                update((d) => ({ ...d, stored: { commit: newer, text: null } }));
+                setNewer('');
+              }}>Keep mine</button>
+              <button className="button" onClick={() => void openNewer()}>Open the newer draft and drop my changes</button>
+            </div>
+          </div>
+        )}
+
         {/* Typing while a save runs would be lost when the saved version comes back. */}
-        <div className={side === 'site' ? 'panes split' : 'panes'} inert={saving}>
+        <div className={side === 'site' ? 'panes split' : 'panes'} inert={!!saving}>
           <section className="sheet" aria-label="Text">
             <div className="tabs" role="group" aria-label="View">
               <button aria-pressed={!preview} onClick={() => setPreview(false)}>Write</button>
               <button aria-pressed={preview} onClick={() => setPreview(true)}>Preview</button>
             </div>
             <div hidden={preview}>
-              <MarkdownEditor key={draft.revision} value={draft.body} readOnly={!site.canPush} nonce={nonce} onChange={(body) => update((d) => ({ ...d, body }))} onSnippet={config.snippets.length > 0 ? (selection, insert) => setSnippet({ selection, insert }) : undefined} onError={(m) => setError({ message: m, status: 0 } as ApiError)} />
+              <MarkdownEditor key={draft.revision} value={draft.body} readOnly={!site.canPush} nonce={nonce} onChange={(body) => update((d) => ({ ...d, body }))} onMedia={(picked, insert) => {
+                if (mediaSnippets.length > 0) {
+                  setAdding((list) => [...list, { picked, insert }]);
+                } else {
+                  const alt = picked.meta?.alt || picked.meta?.caption;
+                  insert(isVideo(picked.path) ? `[${alt || basename(picked.path)}](${picked.value.replace(/ /g, '%20')})` : imageMarkdown(picked.value, alt));
+                }
+              }} onSnippet={config.snippets.length > 0 ? (selection, insert) => setSnippet({ selection, insert }) : undefined} onError={(m) => setError({ message: m, status: 0 } as ApiError)} />
             </div>
             {preview && (
               <article className="preview">
@@ -328,35 +410,62 @@ export function Editor({ site, page, draft, setDraft, onSaved, nonce, workspace,
           </aside>
         </div>
 
-        <dialog ref={messageDialog} className="save" aria-label="Save changes">
+        <dialog ref={messageDialog} className="save" aria-label="Publish">
           <form
             onSubmit={(e) => {
               e.preventDefault();
               void save(message ?? '');
             }}
           >
-            <h2>Save to {site.branch}</h2>
-            <p>{draft.sha === null ? 'This adds a new page.' : `Changed: ${what.join(', ')}.`} If your site deploys from this branch, this publishes it.</p>
+            <h2>Publish to {site.branch}</h2>
+            <p>{draft.sha === null ? 'This adds a new page.' : `Changed: ${what.join(', ')}.`} If your site deploys from this branch, this goes live.</p>
+            {state && config.draftField.type !== 'choice' && <p className="notice">The field “{type.fields.find((f) => f.name === config.draftField.name)?.title || config.draftField.name}” is still on, so your site may not show this page.</p>}
             {missing.length > 0 && <p className="notice">Still empty, but required: {missing.join(', ')}.</p>}
             <label className="field">Describe the change<input value={message ?? ''} onChange={(e) => setMessage(e.target.value)} /></label>
             <div className="row end">
               <button type="button" className="button" onClick={() => messageDialog.current?.close()}>Cancel</button>
-              <button className="button primary">Commit to {site.branch}</button>
+              <button className="button primary">Publish to {site.branch}</button>
             </div>
           </form>
         </dialog>
 
         {snippet && (
-          <SnippetDialog snippets={config.snippets} config={config} selection={snippet.selection} action="Insert" onUse={snippet.insert} onClose={() => setSnippet(null)} />
+          <SnippetDialog snippets={config.snippets} config={config} selection={snippet.selection} action="Insert" onUse={snippet.insert} onClose={() => setSnippet(null)} onMedia={(preferred) => {
+            const { insert, selection } = snippet;
+            images.choose((picked) => setAdding((list) => [...list, { picked, insert, preferred, selection }]), true);
+          }} />
         )}
-        {deleting && (
+        {adding.length > 0 && (
+          <MediaInsert key={adding[0].picked.path} {...adding[0]} snippets={mediaSnippets} config={config} action="Insert" onUse={adding[0].insert} onClose={() => setAdding((list) => list.slice(1))} />
+        )}
+        {deleting === 'draft' && (
+          <Confirm
+            title="Delete this draft?"
+            action="Delete draft"
+            onClose={() => setDeleting(null)}
+            onConfirm={async () => {
+              await removeDraft(site, path, draft.stored!.commit);
+              if (draft.sha === null) {
+                onGone();
+              }
+              setStored(path, null);
+              setDraft(path, () => (draft.sha === null ? undefined : fresh(draft.sha, draft.original, draft.revision + 1)));
+            }}
+          >
+            <p>{draft.sha === null ? 'This page was never published, so nothing of it is left.' : 'Your unpublished changes are gone after this. The published page stays as it is.'}</p>
+          </Confirm>
+        )}
+        {deleting === 'page' && (
           <Confirm
             title={`Delete “${title}”?`}
             action={`Delete from ${site.branch}`}
-            onClose={() => setDeleting(false)}
+            onClose={() => setDeleting(null)}
             onConfirm={async () => {
               const files: FileChange[] = [{ path, baseSha: draft.sha, remove: true }];
               await saveFiles(site, files, `Delete “${title}”`);
+              if (draft.stored) {
+                await dropDraft(draft.stored.commit);
+              }
               onGone();
               onSaved(files);
               setDraft(path, () => undefined);
@@ -367,12 +476,13 @@ export function Editor({ site, page, draft, setDraft, onSaved, nonce, workspace,
         )}
         {choosing && (
           <MediaDialog
-            images={[...pending.keys(), ...shas.keys()].map((p) => ({ path: p, url: urlOf(p) }))}
+            images={[...pending.keys(), ...shas.keys()].filter((p) => choosing.videos || !isVideo(p)).map((p) => ({ path: p, url: urlOf(p) }))}
+            videos={choosing.videos}
             folders={folders.folders}
             preferred={folders.preferred}
             onClose={() => setChoosing(null)}
             onPick={(p) => {
-              choosing.done(imageValue(p, path, type, config));
+              choosing.done(pickedFrom(p, urlOf(p)));
               setChoosing(null);
             }}
             onUpload={async (file, folder) => {

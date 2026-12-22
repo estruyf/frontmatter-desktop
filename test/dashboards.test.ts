@@ -4,7 +4,9 @@ import { createSlug, newFields, newFile, newPath, previewPath, slugify, typesFor
 import { readData, writeData } from '../src/core/data';
 import { parseFile } from '../src/core/frontmatter';
 import { readOutput, scriptsFor } from '../src/core/scripts';
-import { renderSnippet, snippetDefaults, snippetFields } from '../src/core/snippets';
+import { draftBranch, draftMessage, readDraftMessage } from '../src/core/drafts';
+import { mediaMeta } from '../src/core/media';
+import { mediaSnippetFor, renderSnippet, snippetDefaults, snippetFields } from '../src/core/snippets';
 import type { DataFile, Snippet } from '../src/core/types';
 import { freshDraft, isDirty, withText } from '../src/ui/site';
 
@@ -65,7 +67,7 @@ describe('snippets', () => {
   it('asks once per name and leaves text alone', () => {
     expect(snippetFields(snippet).map((f) => f.name)).toEqual(['a', 'b']);
     expect(snippetDefaults(snippet, 'sel')).toEqual({ a: 'sel', b: '' });
-    expect(renderSnippet(snippet, { a: '<b> & "c"', b: '' })).toBe('<b> & "c" and <b> & "c"');
+    expect(renderSnippet(snippet, { a: '<b> & "c"', b: '' })).toBe('<b> & "c" and &lt;b&gt; &amp; &quot;c&quot;');
     expect(renderSnippet(snippet, { a: '1', b: '2' })).toBe('1 and 1 (2)');
   });
 });
@@ -114,5 +116,48 @@ describe('drafts', () => {
     expect(isDirty(d)).toBe(true);
     expect(isDirty(freshDraft('x', 'Text'))).toBe(false);
     expect(isDirty(freshDraft(null, 'Text'))).toBe(true);
+  });
+});
+
+describe('media in snippets', () => {
+  const [image, video] = [{ title: 'Image snippet', body: '{{< caption "[[&mediaUrl]]" "[[caption]]" >}}' }, { title: 'Video snippet', body: '{{< video "[[&mediaUrl]]" >}}' }] as unknown as Snippet[];
+  it('offers the snippet that fits', () => {
+    expect(mediaSnippetFor([video, image], false)).toBe(image);
+    expect(mediaSnippetFor([image, video], true)).toBe(video);
+    expect(mediaSnippetFor([image], true)).toBeUndefined();
+  });
+  it('keeps a quote in a caption inside the argument, and the address as it is', () => {
+    expect(renderSnippet(image, { mediaUrl: '/a/b.png', caption: 'The "big" one' })).toBe('{{< caption "/a/b.png" "The &quot;big&quot; one" >}}');
+  });
+  it('finds saved captions by lower-case path, below the site folder', () => {
+    const db = JSON.stringify({ static: { '2026': { 'photo.png': { caption: 'Hi', alt: 'A photo', other: 1 }, 'none.png': { other: 1 } } } });
+    expect(mediaMeta(db, '')('static/2026/Photo.PNG')).toEqual({ caption: 'Hi', alt: 'A photo' });
+    expect(mediaMeta(db, 'site')('site/static/2026/photo.png')?.caption).toBe('Hi');
+    for (const path of ['static/2026/none.png', 'static/2026', 'constructor', 'static/x/y/z.png']) {
+      expect(mediaMeta(db, '')(path)).toBeUndefined();
+    }
+    expect(mediaMeta('{ broken', '')('a.png')).toBeUndefined();
+  });
+});
+
+describe('drafts', () => {
+  const info = { path: 'content/a b.md', branch: 'main', base: 'a'.repeat(40), images: ['public/x.png', 'public/y.png'] };
+  it('reads back what it wrote', () => {
+    expect(readDraftMessage(draftMessage('Hello', info))).toEqual(info);
+    expect(readDraftMessage(draftMessage('Hello', { ...info, base: null, images: [] }))).toEqual({ ...info, base: null, images: [] });
+    expect(draftMessage('Hello', info)).toContain('[skip ci]');
+  });
+  it('is not fooled by a title or by other commits', () => {
+    expect(readDraftMessage(draftMessage('x\n\nFrontmatter-Page: other.md', info))?.path).toBe(info.path);
+    expect(readDraftMessage('Fix a typo')).toBeNull();
+    for (const path of ['.github/workflows/a.md', '../a.md', 'package.json', 'a.png']) {
+      expect(readDraftMessage(draftMessage('x', { ...info, path }))).toBeNull();
+    }
+    expect(readDraftMessage(draftMessage('x', { ...info, images: ['build.js'] }))).toBeNull();
+  });
+  it('has one valid branch per page and target', async () => {
+    const names = await Promise.all([['main', 'a/Één post!.md'], ['main', 'b/Één post!.md'], ['next', 'a/Één post!.md'], ['main', '日本.md']].map(([b, p]) => draftBranch(b, p)));
+    expect(new Set(names).size).toBe(4);
+    names.forEach((n) => expect(n).toMatch(/^frontmatter-drafts\/[a-z0-9-]+-[0-9a-f]{12}$/));
   });
 });

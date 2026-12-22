@@ -2,7 +2,7 @@
 
 Front Matter CMS in the browser: sign in with GitHub, pick a repository, and work on your site. It reads the same `frontmatter.json` as the VS Code extension.
 
-- **Content**: search and filter your pages, create, edit and delete them. Every save is one commit.
+- **Content**: search and filter your pages, create, edit and delete them. Save a draft and go on later, or publish. Publishing is one commit.
 - **Media, Snippets, Data, Taxonomy**: the other dashboards.
 - **Site**: runs your site's own dev server and shows it next to the text, with changes you have not saved yet.
 - **Scripts**: your custom scripts, with questions, field updates and the files they make.
@@ -30,13 +30,15 @@ The app is private, so it can only be installed on the account that owns it. If 
 
 To start over, delete the app in [your GitHub Apps](https://github.com/settings/apps) and remove `.dev.vars`.
 
-Try it on a test repository first: saving commits straight to the branch.
+Try it on a test repository first: publishing commits straight to the branch.
 
 **Sites run on your computer in this mode.** Starting one downloads it to `.workspaces/dev`, installs its packages and runs its code as you. Only start sites you trust. In that copy, sites and scripts do what they always do: a script that posts to another service really posts.
 
 ## Putting it online
 
 Online, every person and site gets its own Cloudflare container. You need the Workers Paid plan, and Docker running on your computer to build the container image.
+
+**Everyone with a GitHub account can sign in** once the app is installable on any account, and can start containers that you pay for. There is no list of allowed people yet. Until there is, keep the GitHub App on "Only on this account". GitHub says that keeps others from installing it, but not clearly whether they can still sign in when the app is on a personal account, so check that with a second account.
 
 1. Create a second GitHub App for the online version at https://github.com/settings/apps/new, and generate a client secret for it:
 
@@ -48,7 +50,7 @@ Online, every person and site gets its own Cloudflare container. You need the Wo
    | Setup URL | `https://<your domain>/app`, with "Redirect on update" on |
    | Webhook → Active | Off |
    | Repository permissions → Contents | Read and write. "Metadata: read" is added by itself |
-   | Where can this app be installed | "Any account" if other people will use it |
+   | Where can this app be installed | "Only on this account", see above |
 
 1. Have two domains on Cloudflare: one for the app, and a **separate** one for running sites, so a site's code can't get at the app's cookies. Give the second one a proxied wildcard DNS record (`*`).
 1. Fill in `routes` and `PREVIEW_HOST` in `wrangler.production.jsonc`.
@@ -72,7 +74,9 @@ Without containers, `npm run build && npx wrangler deploy` gives you everything 
 - **GitHub decides on access.** Every request uses the signed-in person's own token, limited to repositories where the app is installed.
 - **Saving changes only what you changed.** Only the lines of an edited field are rewritten, so comments, order and quotes in the rest of the front matter stay. The text and new images go into the same commit.
 - **Nobody's work is overwritten.** If someone else changed the file, edits to different fields are combined. For the same field, or the text, you choose.
-- **Only content can be written.** The server accepts Markdown files, PNG, JPEG, GIF, WebP and AVIF images, and the data files named in the site's settings. It refuses everything else, such as workflows and scripts.
+- **Only content can be written.** The server accepts Markdown files, PNG, JPEG, GIF, WebP and AVIF images up to 8 MB, MP4 and WebM videos up to 15 MB, and the data files named in the site's settings. It refuses everything else, such as workflows and scripts.
+- **A draft is a branch.** "Save draft" puts the page and its new images on a branch of their own, `frontmatter-drafts/<page>-<code>`, in the repository the page is in. Everyone who can open the site sees it as "Unpublished changes". Publishing commits the page to the site's branch and removes the draft. Draft commits say `[skip ci]`, so a GitHub workflow that runs on every push doesn't deploy them. Some hosts make a preview of every branch and may ignore that.
+- **Images go in the way your site wants.** Adding an image or video offers the snippets marked with `isMediaSnippet`, filled in with the caption the extension saved. As in the extension, `[[caption]]` is escaped for HTML and `[[&mediaUrl]]` is not.
 - **Submodules work.** Changes are committed to the submodule's own repository, and the site's repository then points at that commit. The app needs access to both.
 - **Variables for your site** (API keys and the like) are set under Site → Settings. The server encrypts them and your browser keeps the result.
 
@@ -97,8 +101,9 @@ npm run test:e2e -- upload    # only scenarios with "upload" in their name
 
 ## Not supported yet
 
-- Saving as a draft for review and publishing later: every save goes to the branch.
-- Titles and descriptions of images, renaming or merging tags, and renaming or moving pages.
+The plans are in [BACKLOG.md](BACKLOG.md).
+
+- Changing titles and captions of images, renaming or merging tags, and renaming or moving pages.
 - Editing these field types: `block`, `json`, `file`, `dataFile`, `contentRelationship`, `customField`. They are shown, but locked.
 - Editing fields in TOML or JSON front matter. The text can be edited.
 - Settings extended from a URL, and `frontmatter.config.js`.
@@ -106,4 +111,4 @@ npm run test:e2e -- upload    # only scenarios with "upload" in their name
 - Page folders with `{{placeholders}}`, and Hexo post asset folders.
 - More than 3000 content files, or content files over 1 MB: the rest is not listed.
 - Choosing a branch in the app. Adding `&branch=<name>` to the address works.
-- Unsaved work is lost when the tab closes. The browser warns first.
+- Edits you did not save as a draft are lost when the tab closes. The browser warns first.

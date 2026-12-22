@@ -1,8 +1,6 @@
 import Mustache from 'mustache';
 import type { Field, Snippet } from './types';
 
-// Snippets make Markdown, not HTML, and the text is only put in the editor.
-const plain = { escape: String };
 const tags = (s: Snippet): [string, string] => [s.openingTags || '[[', s.closingTags || ']]'];
 
 type Token = [string, string, number, number, Token[]?, ...unknown[]];
@@ -32,4 +30,15 @@ export function snippetDefaults(snippet: Snippet, selection: string): Record<str
   );
 }
 
-export const renderSnippet = (snippet: Snippet, values: Record<string, string>) => Mustache.render(snippet.body, values, undefined, { ...plain, tags: tags(snippet) });
+/** `[[name]]` is escaped as in HTML, which keeps a quote in a caption from ending a
+ *  shortcode's argument; `[[&name]]` is not. The extension does the same. */
+export const renderSnippet = (snippet: Snippet, values: Record<string, string>) => Mustache.render(snippet.body, values, undefined, { tags: tags(snippet) });
+
+/** Values that come from the image itself, so there is no need to ask. */
+export const FROM_MEDIA = ['mediaUrl', 'filename', 'mediaWidth', 'mediaHeight'];
+
+/** The snippet to offer first. Sites often have one for images and one for videos. */
+export function mediaSnippetFor(snippets: Snippet[], video: boolean): Snippet | undefined {
+  const forVideo = (s: Snippet) => /video/i.test(`${s.title} ${s.body}`);
+  return snippets.find((s) => forVideo(s) === video);
+}

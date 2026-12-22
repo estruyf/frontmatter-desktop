@@ -2,10 +2,10 @@
 
 import { resolveImage } from '../core/media';
 import { frontMatterHead, parseFile, sameValue, updateFile } from '../core/frontmatter';
-import { isImage } from '../core/paths';
+import { isMedia } from '../core/paths';
 import type { FileChange, FrontMatterData, MediaFile, Site } from '../core/types';
-import { assetUrl } from './api';
-import type { Upload } from './images';
+import { assetUrl, getAsset, getDraft, getPage } from './api';
+import { toBase64, type Upload } from './images';
 
 export interface Draft {
   /** null for a page that is not on GitHub yet. */
@@ -15,6 +15,8 @@ export interface Draft {
   changes: FrontMatterData;
   body: string;
   uploads: Upload[];
+  /** The version saved as a draft on GitHub, if there is one. */
+  stored?: { commit: string; text: string | null };
   /** Raised when the text is replaced from outside, to restart the text editor. */
   revision: number;
 }
@@ -24,6 +26,7 @@ export type SetDraft = (path: string, change: (d: Draft | undefined) => Draft | 
 export type Saved = (files: FileChange[], shas?: Record<string, string>) => void;
 
 export const freshDraft = (sha: string | null, original: string, revision = 0): Draft => ({ sha, original, changes: {}, body: parseFile(original).body, uploads: [], revision });
+/** Whether it differs from what is published. */
 export const isDirty = (d: Draft) => d.sha === null || Object.keys(d.changes).length > 0 || d.body !== parseFile(d.original).body;
 
 /** The file as it would be saved now, or null when a change can't be written. */
@@ -33,6 +36,28 @@ export function draftText(d: Draft, site: Site): string | null {
   } catch {
     return null;
   }
+}
+
+/** Whether there are edits that exist only in this tab. */
+export const isUnsaved = (d: Draft, site: Site) => (d.stored ? d.stored.text === null || draftText(d, site) !== d.stored.text : isDirty(d));
+
+/** Open a page: its draft when it has one, and else the published version. */
+export async function openPage(site: Site, path: string, look = site.drafts.some((d) => d.path === path)): Promise<Draft> {
+  const found = look ? await getDraft(site, path) : null;
+  if (!found) {
+    const { sha, text } = await getPage(site, path);
+    return freshDraft(sha, text);
+  }
+  const uploads = await Promise.all(
+    found.images.map(async ({ path: p, sha }) => {
+      const blob = await getAsset(site, p, sha);
+      return { path: p, base64: await toBase64(blob), url: URL.createObjectURL(blob) };
+    }),
+  );
+  // A page that was deleted in the meantime is a new one again.
+  const published = found.base && site.pages.some((p) => p.path === path);
+  const draft = { ...(found.base && published ? withText(freshDraft(found.base.sha, found.base.text), found.text) : freshDraft(null, found.text)), uploads };
+  return { ...draft, stored: { commit: found.commit, text: draftText(draft, site) } };
 }
 
 /** Take over a whole new version of the file, such as one a script wrote. */
@@ -46,7 +71,7 @@ export function withText(d: Draft, text: string): Draft {
   return { ...d, changes, body: after.body, revision: d.revision + 1 };
 }
 
-const put = (list: MediaFile[], path: string, sha: string) => [...list.filter((f) => f.path !== path), { path, sha }];
+const put = (list: MediaFile[], path: string, sha: string) => [...list.filter((f) => f.path !== path), { ...list.find((f) => f.path === path), path, sha }];
 
 /** The site after a save. */
 export function afterSave(site: Site, files: FileChange[], shas: Record<string, string>): Site {
@@ -55,7 +80,7 @@ export function afterSave(site: Site, files: FileChange[], shas: Record<string, 
     if (f.remove) {
       next.pages = next.pages.filter((p) => p.path !== f.path);
       next.media = next.media.filter((p) => p.path !== f.path);
-    } else if (isImage(f.path)) {
+    } else if (isMedia(f.path)) {
       next.media = put(next.media, f.path, shas[f.path]);
     } else if (site.config.dataFiles.some((d) => d.file === f.path)) {
       next.data = put(next.data, f.path, shas[f.path]);

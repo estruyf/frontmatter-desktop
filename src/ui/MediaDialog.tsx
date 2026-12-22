@@ -1,9 +1,12 @@
 import { Upload as UploadIcon, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { basename } from '../core/paths';
+import { ACCEPT } from './images';
+import { Thumb } from './Thumb';
 
 interface Props {
   images: Array<{ path: string; url: string }>;
+  videos: boolean;
   folders: string[];
   preferred: string;
   onPick: (path: string) => void;
@@ -11,8 +14,9 @@ interface Props {
   onClose: () => void;
 }
 
-export function MediaDialog({ images, folders, preferred, onPick, onUpload, onClose }: Props) {
+export function MediaDialog({ images, videos, folders, preferred, onPick, onUpload, onClose }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
+  const title = videos ? 'Choose an image or video' : 'Choose an image';
   const [folder, setFolder] = useState(preferred);
   const [search, setSearch] = useState('');
   const [limit, setLimit] = useState(60);
@@ -22,17 +26,17 @@ export function MediaDialog({ images, folders, preferred, onPick, onUpload, onCl
   const shown = images.filter((i) => i.path.toLowerCase().includes(search.toLowerCase()));
 
   return (
-    <dialog ref={ref} className="media" onClose={onClose} aria-label="Choose an image">
+    <dialog ref={ref} className="media" onClose={onClose} aria-label={title}>
       <div className="row">
-        <h2 className="grow">Choose an image</h2>
+        <h2 className="grow">{title}</h2>
         <button className="ghost" aria-label="Close" onClick={() => ref.current?.close()}><X size={18} /></button>
       </div>
       <div className="upload">
         <label className="button primary">
-          <UploadIcon size={16} /> Upload an image
+          <UploadIcon size={16} /> Upload
           <input
             type="file"
-            accept="image/png,image/jpeg,image/gif,image/webp,image/avif"
+            accept={videos ? ACCEPT : ACCEPT.replace(/,video.*/, '')}
             className="visually-hidden"
             onChange={(e) => {
               const file = e.target.files?.[0];
@@ -50,7 +54,7 @@ export function MediaDialog({ images, folders, preferred, onPick, onUpload, onCl
       <div className="grid">
         {shown.slice(0, limit).map((i) => (
           <button key={i.path} title={i.path} onClick={() => onPick(i.path)}>
-            <img src={i.url} alt="" loading="lazy" />
+            <Thumb path={i.path} url={i.url} />
             <span>{basename(i.path)}</span>
           </button>
         ))}

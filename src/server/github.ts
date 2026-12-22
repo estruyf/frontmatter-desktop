@@ -7,8 +7,10 @@
 import { env } from 'cloudflare:workers';
 import { allDataFiles, buildConfig, ConfigError, configFiles, findConfigFile, folderFor, localExtends } from '../core/config';
 import { frontMatterHead } from '../core/frontmatter';
-import { dirname, isImage, isInside, isWritablePath } from '../core/paths';
-import type { FileChange, Mount, Site } from '../core/types';
+import { mediaMeta } from '../core/media';
+import { dirname, isInside, isMedia, isWritablePath } from '../core/paths';
+import type { DraftFile, FileChange, Mount, Site, SiteConfig } from '../core/types';
+import { listDrafts } from './drafts';
 
 const api = () => env.GITHUB_API_URL?.replace(/\/$/, '') || 'https://api.github.com';
 
@@ -47,7 +49,7 @@ const headers = (token: string) => ({
   'User-Agent': 'frontmatter-web',
 });
 
-async function raw(token: string, path: string, init?: RequestInit): Promise<Response> {
+export async function raw(token: string, path: string, init?: RequestInit): Promise<Response> {
   const res = await fetch(`${api()}${path}`, {
     ...init,
     headers: {
@@ -82,10 +84,10 @@ function friendly(res: Response, detail: string): string {
   return `GitHub refused this: ${detail || res.status}`;
 }
 
-const gh = async <T>(token: string, path: string, init?: RequestInit) => (await raw(token, path, init)).json() as Promise<T>;
-const post = <T>(token: string, path: string, body: unknown, method = 'POST') => gh<T>(token, path, { method, body: JSON.stringify(body) });
-const base = (owner: string, repo: string) => `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
-const refPath = (branch: string) => branch.split('/').map(encodeURIComponent).join('/');
+export const gh = async <T>(token: string, path: string, init?: RequestInit) => (await raw(token, path, init)).json() as Promise<T>;
+export const post = <T>(token: string, path: string, body: unknown, method = 'POST') => gh<T>(token, path, { method, body: JSON.stringify(body) });
+export const base = (owner: string, repo: string) => `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
+export const refPath = (branch: string) => branch.split('/').map(encodeURIComponent).join('/');
 
 export async function getUser(token: string) {
   const u = await gh<{ id: number; login: string; name: string | null }>(token, '/user');
@@ -231,7 +233,9 @@ export async function loadSite(token: string, owner: string, repo: string, branc
     config.notices.push(`This site has ${pages.length} files. Only the first ${MAX_PAGES} are listed.`);
     pages = pages.slice(0, MAX_PAGES);
   }
-  await read(pages.map((p) => p.path));
+  const database = `${config.root ? `${config.root}/` : ''}.frontmatter/database/mediaDb.json`;
+  const [drafts] = await Promise.all([siteDrafts(token, { owner, repo, branch }, mounts, files, config), read([...pages.map((p) => p.path), database])]);
+  const meta = mediaMeta(texts[database], config.root);
   const data = new Set(config.dataFiles.map((d) => d.file));
 
   return {
@@ -244,10 +248,37 @@ export async function loadSite(token: string, owner: string, repo: string, branc
     config,
     pages: pages.map(({ path, sha }) => ({ path, sha, head: frontMatterHead(texts[path]) })),
     media: all
-      .filter((f) => isImage(f.path) && (isInside(config.staticFolder, f.path) || config.folders.some((d) => !d.path.includes('*') && isInside(d.path, f.path))))
-      .map(({ path, sha }) => ({ path, sha })),
+      .filter((f) => isMedia(f.path) && (isInside(config.staticFolder, f.path) || config.folders.some((d) => !d.path.includes('*') && isInside(d.path, f.path))))
+      .map(({ path, sha }) => ({ path, sha, meta: meta(path) })),
     data: all.filter((f) => data.has(f.path)).map(({ path, sha }) => ({ path, sha })),
+    drafts,
   };
+}
+
+/** Drafts of this site's pages, also those in a submodule. */
+async function siteDrafts(token: string, own: Omit<Mount, 'path'>, mounts: Mount[], files: Map<string, { sha: string }>, config: SiteConfig): Promise<DraftFile[]> {
+  const places = [{ ...own, path: '' }, ...mounts];
+  const lists = await Promise.all(
+    places.map(async (m) => {
+      const outer = (p: string) => (m.path ? `${m.path}/${p}` : p);
+      const published = new Map([...files].filter(([p]) => isInside(m.path, p)).map(([p, f]) => [m.path ? p.slice(m.path.length + 1) : p, f.sha]));
+      try {
+        const { drafts, more } = await listDrafts(token, m.owner, m.repo, m.branch, published);
+        if (more) {
+          config.notices.push(`${m.owner}/${m.repo} has more than 100 drafts. The rest is not listed.`);
+        }
+        return drafts.map((d) => ({ path: outer(d.path), commit: d.commit, head: frontMatterHead(d.text) }));
+      } catch (e) {
+        if (e instanceof GitHubError && e.status === 401) {
+          throw e;
+        }
+        // The site itself is fine without them.
+        config.notices.push(`The drafts in ${m.owner}/${m.repo} could not be read: ${(e as Error).message}`);
+        return [];
+      }
+    }),
+  );
+  return lists.flat().filter((d) => folderFor(d.path, config));
 }
 
 async function readTexts(token: string, owner: string, repo: string, paths: string[], shas: Map<string, string>): Promise<Record<string, string>> {
@@ -268,7 +299,7 @@ async function readTexts(token: string, owner: string, repo: string, paths: stri
   return Object.fromEntries(paths.map((p) => [p, text.get(shas.get(p)!)!]));
 }
 
-async function graphql<T>(token: string, owner: string, repo: string, values: string[], type: string, fields: string[]): Promise<Record<string, T | null>> {
+export async function graphql<T>(token: string, owner: string, repo: string, values: string[], type: string, fields: string[]): Promise<Record<string, T | null>> {
   const vars = values.map((_, i) => `$s${i}: ${type}`).join(', ');
   const res = await post<{ data?: { repository: Record<string, T | null> | null }; errors?: Array<{ message: string }> }>(token, '/graphql', {
     query: `query($owner: String!, $name: String!, ${vars}) { repository(owner: $owner, name: $name) { ${fields.join('\n')} } }`,
@@ -281,14 +312,13 @@ async function graphql<T>(token: string, owner: string, repo: string, values: st
   return res.data.repository;
 }
 
-export async function readBlob(token: string, owner: string, repo: string, sha: string): Promise<ArrayBuffer> {
-  const res = await raw(token, `${base(owner, repo)}/git/blobs/${sha}`, { headers: { Accept: 'application/vnd.github.raw+json' } });
-  return res.arrayBuffer();
-}
+/** The contents of one file. The body is not read yet, so that a video can be passed on. */
+export const readBlob = (token: string, owner: string, repo: string, sha: string): Promise<Response> =>
+  raw(token, `${base(owner, repo)}/git/blobs/${sha}`, { headers: { Accept: 'application/vnd.github.raw+json' } });
 
 /** `ignoreBOM` keeps a byte order mark in the text, so saving doesn't drop it. */
-const readText = async (token: string, owner: string, repo: string, sha: string) =>
-  new TextDecoder('utf-8', { ignoreBOM: true }).decode(await readBlob(token, owner, repo, sha));
+export const readText = async (token: string, owner: string, repo: string, sha: string) =>
+  new TextDecoder('utf-8', { ignoreBOM: true }).decode(await (await readBlob(token, owner, repo, sha)).arrayBuffer());
 
 /** The current version of one file, for opening it. */
 export async function readPage(token: string, owner: string, repo: string, branch: string, path: string): Promise<{ sha: string; text: string } | null> {
@@ -296,7 +326,7 @@ export async function readPage(token: string, owner: string, repo: string, branc
   return sha ? { sha, text: await readText(token, owner, repo, sha) } : null;
 }
 
-async function currentShas(token: string, owner: string, repo: string, rev: string, paths: string[]): Promise<Array<string | null>> {
+export async function currentShas(token: string, owner: string, repo: string, rev: string, paths: string[]): Promise<Array<string | null>> {
   const objects = await graphql<{ oid: string }>(
     token, owner, repo, paths.map((p) => `${rev}:${p}`), 'String!',
     paths.map((_, i) => `b${i}: object(expression: $s${i}) { oid }`),
@@ -340,7 +370,7 @@ export async function saveSite(token: string, owner: string, repo: string, branc
   }
 }
 
-async function checkUnchanged(token: string, owner: string, repo: string, rev: string, changes: FileChange[]) {
+export async function checkUnchanged(token: string, owner: string, repo: string, rev: string, changes: FileChange[]) {
   const current = changes.length > 0 ? await currentShas(token, owner, repo, rev, changes.map((c) => c.path)) : [];
   const moved = changes.filter((c, i) => current[i] !== c.baseSha);
   if (moved.length > 0) {
@@ -359,17 +389,26 @@ export async function archiveLink(token: string, owner: string, repo: string, sh
   return link;
 }
 
+/** Upload files, and return what a new tree says about them. */
+export const treeEntries = (token: string, root: string, changes: FileChange[]) =>
+  Promise.all(
+    changes.map(async (c) => ({
+      path: c.path,
+      mode: '100644',
+      type: 'blob',
+      sha: c.remove
+        ? null
+        : (await post<{ sha: string }>(token, `${root}/git/blobs`, c.base64 !== undefined ? { content: c.base64, encoding: 'base64' } : { content: c.content ?? '', encoding: 'utf-8' })).sha,
+    })),
+  );
+
 /** Commit files to a branch. Someone else's commits to other files don't get in the way;
  *  a change to one of these files does, and is reported instead of overwritten. */
 export async function commit(token: string, owner: string, repo: string, branch: string, changes: FileChange[], message: string, pointers: Array<{ path: string; sha: string }> = []) {
   const root = base(owner, repo);
-  const blobs = await Promise.all(
-    changes.map(async (c): Promise<{ sha: string | null }> =>
-      c.remove ? { sha: null } : post<{ sha: string }>(token, `${root}/git/blobs`, c.base64 !== undefined ? { content: c.base64, encoding: 'base64' } : { content: c.content ?? '', encoding: 'utf-8' }),
-    ),
-  );
+  const blobs = await treeEntries(token, root, changes);
   const tree = [
-    ...changes.map((c, i) => ({ path: c.path, mode: '100644', type: 'blob', sha: blobs[i].sha })),
+    ...blobs,
     ...pointers.map((p) => ({ path: p.path, mode: '160000', type: 'commit', sha: p.sha })),
   ];
 

@@ -68,13 +68,29 @@ function createRepo({ files, owner, repo, push = true }) {
   const root = `/repos/${owner}/${repo}`;
   const info = { name: repo, owner: { login: owner }, private: true, archived: false, default_branch: 'main', pushed_at: '2026-12-01T10:00:00Z', permissions: { push } };
 
+  /** Drafts by branch name, and what GitHub's list of branches says about them. */
+  state.drafts = () => [...refs.keys()].filter((r) => r !== 'main');
+  state.draft = (path, name = state.drafts()[0]) => blobs.get(treeOf(refs.get(name)).get(path));
+  state.draftCommit = (name = state.drafts()[0]) => commits.get(refs.get(name));
+  state.pushDraft = (path, content, message, name = state.drafts()[0]) => {
+    const head = refs.get(name);
+    refs.set(name, addCommit(addTree(new Map(treeOf(head)).set(path, addBlob(Buffer.from(content)))), [head], message ?? commits.get(head).message));
+  };
+  state.branches = (prefix) =>
+    [...refs].filter(([r]) => `refs/heads/${r}`.startsWith(prefix)).map(([, oid]) => {
+      const nodes = [];
+      for (let c = oid; c && nodes.length < 10; c = commits.get(c).parents[0]) {
+        nodes.push({ message: commits.get(c).message });
+      }
+      return { target: { oid, history: { nodes } } };
+    });
   state.info = info;
   state.blobs = blobs;
   state.at = (rev, path) => treeOf(refs.get(rev) ?? rev).get(path);
   state.routes = [
     ['GET', new RegExp(`^${root}$`), () => info],
     ['GET', new RegExp(`^${root}/git/ref/heads/(.+)$`), ([b]) => refs.has(b) && { object: { sha: refs.get(b) } }],
-    ['GET', new RegExp(`^${root}/git/commits/(\\w+)$`), ([sha]) => commits.has(sha) && { tree: { sha: commits.get(sha).tree } }],
+    ['GET', new RegExp(`^${root}/git/commits/(\\w+)$`), ([sha]) => commits.has(sha) && { tree: { sha: commits.get(sha).tree }, message: commits.get(sha).message }],
     ['GET', new RegExp(`^${root}/git/trees/(\\w+)$`), ([sha]) =>
       trees.has(sha) && { truncated: false, tree: [...trees.get(sha)].map(([path, s]) => (blobs.has(s) ? { path, type: 'blob', mode: '100644', sha: s, size: blobs.get(s).length } : { path, type: 'commit', mode: '160000', sha: s })) }],
     ['GET', new RegExp(`^${root}/git/blobs/(\\w+)$`), ([sha]) => blobs.get(sha)],
@@ -85,10 +101,19 @@ function createRepo({ files, owner, repo, push = true }) {
       return { sha: addTree(next) };
     }],
     ['POST', new RegExp(`^${root}/git/commits$`), (_, b) => ({ sha: addCommit(b.tree, b.parents, b.message) })],
+    ['POST', new RegExp(`^${root}/git/refs$`), (_, b) => {
+      const name = b.ref.replace('refs/heads/', '');
+      if (refs.has(name)) {
+        return { status: 422, message: 'Reference already exists' };
+      }
+      refs.set(name, b.sha);
+      return { status: 201, object: { sha: b.sha } };
+    }],
+    ['DELETE', new RegExp(`^${root}/git/refs/heads/(.+)$`), ([b]) => (b !== 'main' && refs.delete(b) ? { status: 204 } : { status: 422, message: 'Reference does not exist' })],
     ['PATCH', new RegExp(`^${root}/git/refs/heads/(.+)$`), ([branch], b) => {
       state.beforePatch?.();
       state.beforePatch = null;
-      if (commits.get(b.sha).parents[0] !== refs.get(branch)) {
+      if (!commits.get(b.sha).parents.includes(refs.get(branch))) {
         return { status: 422, message: 'Update is not a fast forward' };
       }
       refs.set(branch, b.sha);
@@ -149,6 +174,9 @@ export function createGitHub({ files, id = 'demo', owner = 'demo', repo = 'my-si
       if (!target) {
         return { data: { repository: null }, errors: [{ message: 'Could not resolve to a Repository' }] };
       }
+      if (variables.prefix) {
+        return { data: { repository: { refs: { pageInfo: { hasNextPage: false }, nodes: target.branches(variables.prefix) } } } };
+      }
       const { blobs } = target;
       const repository = {};
       for (const [, alias, kind, name] of query.matchAll(/(b\d+): object\((oid|expression): \$(s\d+)\)/g)) {
@@ -159,7 +187,7 @@ export function createGitHub({ files, id = 'demo', owner = 'demo', repo = 'my-si
           const at = value.indexOf(':');
           const rev = value.slice(0, at).replace('refs/heads/', '');
           const sha = target.at(rev, value.slice(at + 1));
-          repository[alias] = sha ? { oid: sha } : null;
+          repository[alias] = sha ? { oid: sha, text: blobs.get(sha)?.toString('utf8') ?? null, isTruncated: false } : null;
         }
       }
       return { data: { repository } };

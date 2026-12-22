@@ -1,7 +1,7 @@
 // Browser tests of the whole flow, in the installed Chrome. Each scenario has its own fake
 // GitHub and browser session, and they run side by side against the production build.
 //   npm run test:e2e            all scenarios
-//   npm run test:e2e -- save    only scenarios with "save" in their name
+//   npm run test:e2e -- save    only scenarios with "save" in their name; "a|b" for either
 
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -29,10 +29,24 @@ const openLoaf = async ({ page }) => {
   await page.getByLabel('Title *').waitFor();
 };
 const save = async ({ page }) => {
-  await page.getByRole('button', { name: 'Save…' }).click();
-  await page.getByRole('button', { name: 'Commit to main' }).click();
+  await page.getByRole('button', { name: 'Publish…' }).click();
+  await page.getByRole('button', { name: 'Publish to main' }).click();
 };
-const saved = ({ page }) => page.getByText(/^Saved/).waitFor();
+const saved = ({ page }) => page.getByRole('status').filter({ hasText: /^(Saved|Published to)/ }).waitFor();
+const saveDraft = async ({ page }) => {
+  await page.getByRole('button', { name: 'Save draft' }).click();
+  await page.getByRole('status').filter({ hasText: /^Draft saved/ }).waitFor();
+};
+const reopen = async ({ page }) => {
+  await page.reload();
+  await page.getByLabel('Title *').waitFor();
+};
+const paste = ({ page }, names) =>
+  page.evaluate(([b64, all]) => {
+    const data = new DataTransfer();
+    all.forEach((n) => data.items.add(new File([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], n, { type: 'image/png' })));
+    document.querySelector('.cm-content').dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  }, [PNG.toString('base64'), names]);
 const append = async ({ page }, text) => {
   await page.locator('.cm-content').click();
   await page.keyboard.press('ControlOrMeta+End');
@@ -82,7 +96,7 @@ const scenarios = {
 
   async 'nothing to save until something changed, and undoing a change counts'(t) {
     await openLoaf(t);
-    const button = t.page.getByRole('button', { name: 'Save…' });
+    const button = t.page.getByRole('button', { name: 'Publish…' });
     assert.equal(await button.isDisabled(), true);
     await t.page.getByLabel('Title *').fill('x');
     assert.equal(await button.isEnabled(), true);
@@ -100,12 +114,10 @@ const scenarios = {
     await t.page.locator('.images figcaption').filter({ hasText: '/images/New-Cover-1.png' }).waitFor();
     await t.page.locator('.cm-content').click();
     await t.page.keyboard.press('ControlOrMeta+End');
-    await t.page.evaluate((b64) => {
-      const data = new DataTransfer();
-      data.items.add(new File([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], 'image.png', { type: 'image/png' }));
-      document.querySelector('.cm-content').dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
-    }, PNG.toString('base64'));
-    await t.page.getByText('![](/images/image.png)').waitFor();
+    await paste(t, ['image.png']);
+    await t.page.getByRole('button', { name: 'Plain image' }).click();
+    await t.page.getByRole('button', { name: 'Insert', exact: true }).click();
+    await t.page.locator('.cm-content').getByText('![](/images/image.png)').waitFor();
     // Shown before they exist on GitHub.
     const width = await t.page.locator('.images img').evaluate((i) => i.decode().then(() => i.naturalWidth));
     assert.equal(width, 1);
@@ -511,12 +523,12 @@ const scenarios = {
       { name: 'one.png', mimeType: 'image/png', buffer: PNG },
       { name: 'two.png', mimeType: 'image/png', buffer: PNG },
     ]);
-    await page.getByText('Added 2 images.').waitFor();
+    await page.getByText('Added 2 files.').waitFor();
     const added = github.history()[0].files;
     assert.equal(added.length, 2);
     assert.equal(github.history().length, 2);
     await page.screenshot({ path: `${OUT}media.png` });
-    await page.getByLabel('Search images').fill('one');
+    await page.getByLabel('Search media').fill('one');
     assert.equal(await page.locator('.grid button').count(), 1);
     await page.getByRole('button', { name: 'one.png' }).click();
     await page.getByText('1 × 1').waitFor();
@@ -525,7 +537,7 @@ const scenarios = {
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()), `/${added.find((f) => f.endsWith('one.png')).replace('public/', '')}`);
     await page.getByRole('button', { name: 'Delete', exact: true }).click();
     await page.getByRole('button', { name: 'Delete from main' }).click();
-    await page.getByText('No image matches.').waitFor();
+    await page.getByText('Nothing matches.').waitFor();
     assert.equal(github.history().length, 3);
   },
 
@@ -573,6 +585,240 @@ const scenarios = {
     await save(t);
     await saved(t);
     assert.match(String(t.github.read(LOAF)), /\n> \*\*Warning:\*\* Use \*cold\* water\n?$/);
+  },
+
+  async 'media snippets: saved captions, videos, paste, and from the puzzle button'(t) {
+    const { page, github, context } = t;
+    const dialog = page.getByRole('dialog');
+    const insert = () => dialog.getByRole('button', { name: 'Insert', exact: true }).click();
+    const end = async () => {
+      await page.locator('.cm-content').click();
+      await page.keyboard.press('ControlOrMeta+End');
+      await page.keyboard.type('\n\n');
+    };
+    await openLoaf(t);
+    await end();
+    await page.getByRole('button', { name: 'Insert image' }).click();
+    await dialog.getByRole('button', { name: /morning\.svg/ }).click();
+    assert.equal(await dialog.getByLabel('caption').inputValue(), 'Half past six, "the best hour"');
+    assert.equal(await dialog.getByLabel('mediaUrl').count(), 0, 'the address is known already');
+    await page.waitForTimeout(200);
+    await page.screenshot({ path: `${OUT}media-snippet.png` });
+    await insert();
+    await end();
+    await page.getByRole('button', { name: 'Insert image' }).click();
+    await dialog.getByRole('button', { name: /oven\.mp4/ }).click();
+    await dialog.getByLabel('caption').fill('Our oven');
+    await insert();
+    await end();
+    // Two at once are asked about one by one; one of them is not wanted after all.
+    await paste(t, ['first.png', 'second.png']);
+    await dialog.getByText('public/images/first.png').waitFor();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await dialog.getByText('public/images/second.png').waitFor();
+    await dialog.getByLabel('caption').fill('Second');
+    await insert();
+    await end();
+    await page.getByRole('button', { name: 'Insert snippet' }).click();
+    await dialog.getByRole('button', { name: /^Captioned image/ }).click();
+    await dialog.getByRole('button', { name: /starter\.svg/ }).click();
+    await dialog.getByLabel('caption').fill('A jar');
+    await insert();
+    await save(t);
+    await saved(t);
+    const text = String(github.read(LOAF));
+    for (const line of ['![](/images/morning.svg)\n*Half past six, &quot;the best hour&quot;*', '<video src="/videos/oven.mp4" title="Our oven" controls></video>', '![](/images/second.png)\n*Second*', '![](/images/starter.svg)\n*A jar*']) {
+      assert.ok(`${text}\n`.includes(`\n${line}\n`), `${line} in\n${text}`);
+    }
+    assert.deepEqual(github.history()[0].files.sort(), [LOAF, 'public/images/second.png']);
+    // The cover can only be an image.
+    await page.getByRole('button', { name: 'Replace' }).click();
+    await dialog.getByRole('button', { name: /morning\.svg/ }).waitFor();
+    assert.equal(await dialog.getByRole('button', { name: /oven\.mp4/ }).count(), 0);
+    await page.keyboard.press('Escape');
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.getByRole('button', { name: 'All content' }).click();
+    await tab(t, 'Media');
+    await page.getByRole('button', { name: 'oven.mp4' }).click();
+    await page.getByRole('button', { name: 'Copy as snippet' }).click();
+    await page.getByRole('button', { name: 'Copy', exact: true }).click();
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), '<video src="/videos/oven.mp4" title="" controls></video>');
+  },
+
+  async 'draft: save, go on after a reload, publish'(t) {
+    const { page, github } = t;
+    await openLoaf(t);
+    await page.getByLabel('Title *').fill('Not yet');
+    await append(t, '\n\n');
+    await paste(t, ['later.png']);
+    await page.getByRole('button', { name: 'Insert', exact: true }).click();
+    await saveDraft(t);
+    assert.equal(github.history().length, 1, 'nothing is published');
+    assert.equal(github.drafts().length, 1);
+    assert.match(github.drafts()[0], /^frontmatter-drafts\/country-loaf-/);
+    assert.match(github.draftCommit().message, /^Draft of “Not yet” \[skip ci\]\n/);
+    assert.deepEqual(github.draft('public/images/later.png'), PNG);
+    // The other lines are untouched, also the date of the last change: that is for publishing.
+    assert.deepEqual(lines(files[LOAF], github.draft(LOAF)), { gone: ['title: "Our country loaf, step by step"'], added: ['title: "Not yet"', '![](/images/later.png)', '**'] });
+    assert.equal(await page.getByRole('button', { name: 'Save draft' }).isDisabled(), true);
+    await page.screenshot({ path: `${OUT}draft.png` });
+
+    // No warning on leaving: it is safe on GitHub.
+    await reopen(t);
+    assert.equal(await page.getByLabel('Title *').inputValue(), 'Not yet');
+    await page.getByRole('status').filter({ hasText: 'Draft, not published yet' }).waitFor();
+    await page.getByRole('button', { name: 'All content' }).click();
+    await page.getByLabel('Status').selectOption('Unpublished changes');
+    await page.locator('.pages li', { hasText: 'Unpublished changes' }).waitFor();
+    assert.equal(await page.locator('.pages li').count(), 1);
+    await page.screenshot({ path: `${OUT}draft-list.png` });
+    await openLoaf(t);
+    await page.getByLabel('Title *').fill('Almost');
+    page.once('dialog', (d) => d.accept());
+    await page.getByRole('button', { name: 'Discard' }).click();
+    await page.waitForFunction(() => document.querySelector('h1')?.textContent === 'Not yet');
+    await page.getByLabel('Title *').fill('Now');
+    await saveDraft(t);
+    assert.equal(github.draftCommit().parents.length, 2, 'builds on the first draft');
+
+    await page.getByRole('button', { name: 'Publish…' }).click();
+    await page.screenshot({ path: `${OUT}publish.png` });
+    await page.getByRole('button', { name: 'Publish to main' }).click();
+    await saved(t);
+    assert.deepEqual(github.history()[0].files.sort(), [LOAF, 'public/images/later.png']);
+    assert.match(String(github.read(LOAF)), /title: "Now"/);
+    assert.match(String(github.read(LOAF)), new RegExp(`lastmod: ${today()}`));
+    assert.deepEqual(github.drafts(), []);
+    await reopen(t);
+    assert.equal(await page.getByRole('button', { name: 'Delete draft' }).count(), 0);
+  },
+
+  async 'draft: a new page, only listed as a draft until it is published'(t) {
+    const { page, github } = t;
+    await page.getByRole('button', { name: 'New page' }).click();
+    await page.getByLabel('Title', { exact: true }).fill('Winter menu');
+    await page.getByRole('dialog').getByRole('button', { name: 'Create' }).click();
+    await append(t, 'Soup.');
+    await saveDraft(t);
+    await page.getByRole('button', { name: 'All content' }).click();
+    await page.reload();
+    await page.locator('.pages li', { hasText: 'Winter menu' }).getByText('Unpublished changes').waitFor();
+    await page.getByRole('button', { name: /Winter menu/ }).click();
+    await page.locator('.cm-content').getByText('Soup.').waitFor();
+    await append(t, ' And bread.');
+    await save(t);
+    await saved(t);
+    assert.equal(github.history()[0].message, 'Add “Winter menu”');
+    assert.match(String(github.read('content/journal/winter-menu.md')), /Soup\. And bread\./);
+    assert.deepEqual(github.drafts(), []);
+    // And one that never gets there.
+    await page.getByRole('button', { name: 'All content' }).click();
+    await page.getByRole('button', { name: 'New page' }).click();
+    await page.getByLabel('Title', { exact: true }).fill('Never mind');
+    await page.getByRole('dialog').getByRole('button', { name: 'Create' }).click();
+    await saveDraft(t);
+    await page.getByRole('button', { name: 'Delete draft' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Delete draft' }).click();
+    await page.getByRole('heading', { name: 'Content' }).waitFor();
+    assert.equal(await page.getByRole('button', { name: /Never mind/ }).count(), 0);
+    assert.deepEqual(github.drafts(), []);
+  },
+
+  async 'draft: the published page changed meanwhile, both survive'(t) {
+    const { page, github } = t;
+    await openLoaf(t);
+    await page.getByLabel('Title *').fill('Mine');
+    await saveDraft(t);
+    github.push(LOAF, files[LOAF].replace('minutes: 45', 'minutes: 60'));
+    await reopen(t);
+    assert.equal(await page.getByLabel('Title *').inputValue(), 'Mine');
+    await append(t, ' More.');
+    await page.getByRole('button', { name: 'Save draft' }).click();
+    await page.getByRole('status').filter({ hasText: 'Draft saved, together with changes' }).waitFor();
+    assert.match(String(github.draft(LOAF)), /minutes: 60/);
+    github.push(LOAF, files[LOAF].replace('Our country loaf, step by step', 'Theirs'));
+    await save(t);
+    await page.getByText('Someone else also changed “Title”').waitFor();
+    await page.getByRole('button', { name: 'Use theirs' }).click();
+    // Back to what is published: saving that clears the draft.
+    await page.getByRole('button', { name: 'Save draft' }).click();
+    await page.getByRole('status').filter({ hasText: 'the draft is removed' }).waitFor();
+    assert.deepEqual(github.drafts(), []);
+    assert.equal(github.history().length, 3);
+  },
+
+  async 'draft: someone saved a newer one, you choose'(t) {
+    const { page, github, context } = t;
+    await openLoaf(t);
+    const other = await context.newPage();
+    await other.goto(page.url());
+    await other.getByLabel('Title *').fill('From the other tab');
+    await saveDraft({ page: other });
+    await page.getByLabel('Title *').fill('Mine');
+    const button = page.getByRole('button', { name: 'Save draft' });
+    await button.click();
+    await page.getByText('A newer draft of this page was saved').waitFor();
+    assert.match(String(github.draft(LOAF)), /From the other tab/);
+    await page.getByRole('button', { name: 'Open the newer draft' }).click();
+    await page.waitForFunction(() => document.querySelector('h1')?.textContent === 'From the other tab');
+    await page.getByLabel('Title *').fill('Mine after all');
+    await saveDraft(t);
+    // The other tab is behind now, and keeps its own.
+    await other.getByLabel('Title *').fill('Again');
+    await other.getByRole('button', { name: 'Save draft' }).click();
+    await other.getByRole('button', { name: 'Keep mine' }).click();
+    await saveDraft({ page: other });
+    assert.match(String(github.draft(LOAF)), /title: "Again"/);
+    // Publishing never throws away a newer draft.
+    await page.getByLabel('Title *').fill('Out');
+    await save(t);
+    await page.getByRole('status').filter({ hasText: 'Someone else saved a newer draft' }).waitFor();
+    assert.match(String(github.read(LOAF)), /title: "Out"/);
+    assert.match(String(github.draft(LOAF)), /title: "Again"/);
+  },
+
+  async 'draft: in a submodule, and after a commit from elsewhere'(t) {
+    const { page, github } = t;
+    const content = github.others['bakery-content'];
+    github.push('.gitmodules', '[submodule "shared"]\n\tpath = shared\n\turl = https://github.com/demo/bakery-content.git\n');
+    github.addSubmodule('shared', content.head());
+    github.push('frontmatter.json', '{ "frontMatter.content.pageFolders": [{ "title": "News", "path": "[[workspace]]/shared/posts" }] }');
+    await page.reload();
+    await page.getByRole('button', { name: /A second oven/ }).click();
+    await append(t, ' At last.');
+    await saveDraft(t);
+    assert.deepEqual(github.drafts(), []);
+    assert.equal(content.history().length, 1);
+    content.pushDraft('posts/oven.md', String(content.draft('posts/oven.md')).replace('At last.', 'Finally.'), 'Fix wording');
+    await page.reload();
+    await page.locator('.cm-content').getByText('Finally.').waitFor();
+    await append(t, ' Really.');
+    await saveDraft(t);
+    await save(t);
+    await saved(t);
+    assert.match(String(content.read('posts/oven.md')), /May\. Finally\. Really\./);
+    assert.deepEqual(content.drafts(), []);
+    assert.equal(github.pointer('shared'), content.head());
+  },
+
+  async 'draft: deleting the page takes its draft along, and the server checks what it gets'(t) {
+    const { page, github } = t;
+    const call = (method, body) => page.evaluate(([m, b]) => fetch('/api/draft', { method: m, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then((r) => r.status), [method, body]);
+    const base = { owner: 'demo', repo: 'my-site', branch: 'main', title: 'x' };
+    for (const file of [{ path: 'package.json', content: '{}' }, { path: '.github/workflows/deploy.md', content: 'x' }, { path: 'public/a.png', base64: '' }]) {
+      assert.equal(await call('POST', { ...base, files: [{ baseSha: null, ...file }] }), 400, file.path);
+    }
+    assert.equal(await call('POST', { ...base, files: [{ path: 'content/a.md', baseSha: null, content: 'x' }, { path: 'build.js', baseSha: null, base64: '' }] }), 400);
+    assert.equal(await call('DELETE', { ...base, path: LOAF, known: 'main' }), 400);
+    assert.deepEqual(github.drafts(), []);
+    await openLoaf(t);
+    await page.getByLabel('Title *').fill('Mine');
+    await saveDraft(t);
+    await page.getByRole('button', { name: 'Delete page' }).click();
+    await page.getByRole('button', { name: 'Delete from main' }).click();
+    await page.getByRole('heading', { name: 'Content' }).waitFor();
+    assert.deepEqual(github.drafts(), []);
+    assert.equal(await page.locator('.pages li').count(), 4);
   },
 
   async 'taxonomy: counts, and the pages behind a tag'(t) {
@@ -671,7 +917,7 @@ const scenarios = {
 };
 
 const wanted = process.argv[2] ?? '';
-const chosen = Object.entries(scenarios).filter(([name]) => name.includes(wanted));
+const chosen = Object.entries(scenarios).filter(([name]) => wanted.split('|').some((w) => name.includes(w)));
 const accounts = chosen.map((_, i) => createGitHub({ files, id: `s${i}`, others: { 'bakery-content': { 'posts/oven.md': '---\ntitle: A second oven\ndate: 2026-03-01\n---\n\nIt arrives in May.' } } }));
 const started = Date.now();
 const github = await serve(accounts);
@@ -702,7 +948,8 @@ async function runOne([name, run], index) {
   } catch (e) {
     failed++;
     await page.screenshot({ path: `${OUT}failed-${index}.png` }).catch(() => {});
-    console.log(`✗ ${name}\n  ${String(e.message).split('\n').slice(0, 14).join('\n  ')}\n  ${problems.join('\n  ')}`);
+    const line = /run\.mjs:(\d+)/.exec(e.stack ?? '')?.[1];
+    console.log(`✗ ${name}${line ? ` (line ${line})` : ''}\n  ${String(e.message).split('\n').slice(0, 14).join('\n  ')}\n  ${problems.join('\n  ')}`);
   } finally {
     await context.close();
   }

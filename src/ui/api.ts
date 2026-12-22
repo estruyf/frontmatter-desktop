@@ -1,4 +1,4 @@
-import { isInside } from '../core/paths';
+import { basename, isInside } from '../core/paths';
 import type { FileChange, Site } from '../core/types';
 
 export interface Repo {
@@ -16,7 +16,7 @@ export interface RepoList {
 }
 
 export class ApiError extends Error {
-  constructor(message: string, readonly status: number, readonly conflicts: string[] = []) {
+  constructor(message: string, readonly status: number, readonly conflicts: string[] = [], readonly draft?: string) {
     super(message);
   }
 }
@@ -35,12 +35,12 @@ async function call<T>(url: string, init?: RequestInit, retried = false): Promis
   } catch {
     throw new ApiError('No connection. Your changes are still here; try again when you are back online.', 0);
   }
-  const body = (await res.json().catch(() => ({}))) as { error?: string; conflicts?: string[]; stale?: string };
+  const body = (await res.json().catch(() => ({}))) as { error?: string; conflicts?: string[]; draft?: string; stale?: string };
   if (res.status === 401 && !retried && (await refresh(body.stale).catch(() => false))) {
     return call(url, init, true);
   }
   if (!res.ok) {
-    throw new ApiError(body.error ?? `Something went wrong (${res.status}).`, res.status, body.conflicts);
+    throw new ApiError(body.error ?? `Something went wrong (${res.status}).`, res.status, body.conflicts, body.draft);
   }
   return body as T;
 }
@@ -75,6 +75,51 @@ export function assetUrl(site: Site, path: string, sha: string) {
 }
 export const saveFiles = (site: Site, files: FileChange[], message: string) =>
   post<{ commitSha: string; shas: Record<string, string>; warning?: string }>('/api/commit', { ...place(site), files, message });
+export interface OpenedDraft {
+  commit: string;
+  text: string;
+  base: { sha: string; text: string } | null;
+  images: Array<{ path: string; sha: string }>;
+}
+/** The draft of a page, or null when it is gone. */
+export async function getDraft(site: Site, path: string): Promise<OpenedDraft | null> {
+  const at = locate(site, path);
+  const mount = path.slice(0, path.length - at.path.length);
+  try {
+    const found = await call<OpenedDraft>(`/api/draft?${query(at, { path: at.path })}`);
+    return { ...found, images: found.images.map((i) => ({ ...i, path: mount + i.path })) };
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404) {
+      return null;
+    }
+    throw e;
+  }
+}
+/** `files` is the page and its new images. */
+export async function saveDraft(site: Site, files: FileChange[], known: string | undefined, title: string) {
+  const [page, ...images] = files.map((f) => ({ f, at: locate(site, f.path) }));
+  const away = images.find(({ at }) => at.owner !== page.at.owner || at.repo !== page.at.repo);
+  if (away) {
+    throw new ApiError(`This page and “${away.f.path}” are in different repositories, so they can’t be a draft together. Publish the page, or leave out the image.`, 0);
+  }
+  try {
+    return await post<{ commit: string }>('/api/draft', { ...place(page.at), files: [page, ...images].map(({ f, at }) => ({ ...f, path: at.path })), known, title });
+  } catch (e) {
+    const mount = page.f.path.slice(0, page.f.path.length - page.at.path.length);
+    throw e instanceof ApiError ? new ApiError(e.message, e.status, e.conflicts.map((p) => mount + p), e.draft) : e;
+  }
+}
+export function removeDraft(site: Site, path: string, known: string) {
+  const at = locate(site, path);
+  return call('/api/draft', { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...at, known }) });
+}
+export async function getAsset(site: Site, path: string, sha: string): Promise<Blob> {
+  const res = await fetch(assetUrl(site, path, sha));
+  if (!res.ok) {
+    throw new ApiError(`“${basename(path)}” could not be read.`, res.status);
+  }
+  return res.blob();
+}
 export const signOut = () => fetch('/api/auth/logout', { method: 'POST' }).then(() => location.assign('/'));
 
 export const workspaceGet = <T>(site: Site, action: string, more: Record<string, string> = {}) => call<T>(`/api/workspace/${action}?${query(place(site), more)}`);
