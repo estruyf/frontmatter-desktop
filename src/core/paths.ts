@@ -1,0 +1,88 @@
+// Repo-relative path helpers. Always `/`, never a leading slash.
+
+export const dirname = (p: string) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
+export const basename = (p: string) => p.slice(p.lastIndexOf('/') + 1);
+export const extname = (p: string) => {
+  const name = basename(p);
+  const dot = name.lastIndexOf('.');
+  return dot > 0 ? name.slice(dot + 1).toLowerCase() : '';
+};
+
+/** Join and normalise. Returns null when the result would climb out of the repo. */
+export function join(...parts: string[]): string | null {
+  const out: string[] = [];
+  for (const segment of parts.join('/').split('/')) {
+    if (!segment || segment === '.') {
+      continue;
+    }
+    if (segment === '..') {
+      if (out.length === 0) {
+        return null;
+      }
+      out.pop();
+    } else {
+      out.push(segment);
+    }
+  }
+  return out.join('/');
+}
+
+export function relative(fromDir: string, to: string): string {
+  const a = fromDir ? fromDir.split('/') : [];
+  const b = to.split('/');
+  let i = 0;
+  while (i < a.length && i < b.length - 1 && a[i] === b[i]) {
+    i++;
+  }
+  return [...a.slice(i).map(() => '..'), ...b.slice(i)].join('/');
+}
+
+export const isInside = (folder: string, path: string) => folder === '' || path.startsWith(`${folder}/`);
+
+const IMAGE = /\.(png|jpe?g|gif|webp|avif|svg)$/i;
+export const isImage = (p: string) => IMAGE.test(p);
+
+/** What an upload may be. No SVG: it can carry script, and it would be served from the
+ *  customer's own site. Existing SVGs can still be picked. */
+const UPLOAD = /\.(png|jpe?g|gif|webp|avif)$/i;
+const CONTENT = /\.(md|mdx|markdown)$/i;
+
+/** The only paths a save may touch, checked on the server.
+ *
+ *  A stolen session or a bug in the editor must not be able to reach a workflow file, a
+ *  build script or a package manifest: writing one of those is code execution in the
+ *  customer's CI. */
+export const isWritablePath = (path: string): boolean => isSafePath(path) && (CONTENT.test(path) || UPLOAD.test(path));
+
+/** Any file but the ones that steer Git, GitHub or a build. */
+export function isSafePath(path: string): boolean {
+  if (typeof path !== 'string' || path.length > 1000 || join(path) !== path) {
+    return false;
+  }
+  // eslint-disable-next-line no-control-regex
+  if (/[\\\x00-\x1f\x7f]/.test(path)) {
+    return false;
+  }
+  if (path.split('/').some((s) => /^\.git/i.test(s) || s === 'node_modules')) {
+    return false;
+  }
+  return true;
+}
+export const isUploadable = (name: string) => UPLOAD.test(name);
+
+/** `*` matches within a segment, `**` across segments. */
+export function globToRegExp(glob: string): RegExp {
+  const source = glob
+    .split(/(\*\*\/|\*\*|\*)/)
+    .map((part) => {
+      if (part === '**/') {
+        return '(?:.*/)?';
+      }
+      if (part === '**') {
+        return '.*';
+      }
+      return part === '*' ? '[^/]*' : part.replace(/[.+?^${}()|[\]\\]/g, '\\$&');
+    })
+    .join('');
+  return new RegExp(`^${source}$`, 'i');
+}

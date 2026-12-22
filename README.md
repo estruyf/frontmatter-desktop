@@ -1,0 +1,103 @@
+# Front Matter web
+
+Front Matter CMS in the browser: sign in with GitHub, pick a repository, and work on your site. It reads the same `frontmatter.json` as the VS Code extension.
+
+- **Content**: search and filter your pages, create, edit and delete them. Every save is one commit.
+- **Media, Snippets, Data, Taxonomy**: the other dashboards.
+- **Site**: runs your site's own dev server and shows it next to the text, with changes you have not saved yet.
+- **Scripts**: your custom scripts, with questions, field updates and the files they make.
+
+This is a first version, meant to try out with a few people.
+
+## Try it without GitHub
+
+```sh
+npm install
+npm run demo
+```
+
+This opens a sample site on http://127.0.0.1:4322, with a fake GitHub on your own computer. Nothing is sent anywhere, and saves are gone when you stop it.
+
+## Use it with real repositories
+
+1. Create a GitHub App at https://github.com/settings/apps/new:
+
+   | Setting | Value |
+   | --- | --- |
+   | Callback URL | `http://localhost:4330/api/auth/callback`, and `https://<your domain>/api/auth/callback` once deployed |
+   | Expire user authorization tokens | On |
+   | Request user authorization (OAuth) during installation | Off. That flow has no `state` value, so the app refuses it |
+   | Setup URL | `https://<your domain>/app` (`http://localhost:4330/app` while developing) |
+   | Webhook → Active | Off |
+   | Repository permissions → Contents | Read and write. "Metadata: read" is added by itself |
+   | Where can this app be installed | "Any account" if other people will use it |
+
+2. Generate a client secret on the app's page.
+3. Copy `.dev.vars.example` to `.dev.vars` and fill in the client ID, the secret, and the app's slug (the last part of its public address, `github.com/apps/<slug>`). Git ignores `.dev.vars`; keep it that way.
+4. Run `npm run dev`, open http://localhost:4330 and sign in. The app asks you to install it on the repositories you want to edit.
+
+Try it on a test repository first: saving commits straight to the branch.
+
+**Sites run on your computer in this mode.** Starting one downloads it to `.workspaces/dev`, installs its packages and runs its code as you. Only start sites you trust. In that copy, sites and scripts do what they always do: a script that posts to another service really posts.
+
+## Putting it online
+
+Online, every person and site gets its own Cloudflare container. You need the Workers Paid plan, and Docker running on your computer to build the container image.
+
+1. Have two domains on Cloudflare: one for the app, and a **separate** one for running sites, so a site's code can't get at the app's cookies. Give the second one a proxied wildcard DNS record (`*`).
+2. Fill in `routes` and `PREVIEW_HOST` in `wrangler.production.jsonc`.
+3. Deploy, and set the secrets once:
+
+   ```sh
+   npm run deploy
+   npx wrangler secret put GITHUB_CLIENT_ID --config wrangler.production.jsonc
+   npx wrangler secret put GITHUB_CLIENT_SECRET --config wrangler.production.jsonc
+   npx wrangler secret put GITHUB_APP_SLUG --config wrangler.production.jsonc
+   ```
+
+A container stops ten minutes after the last request, and at most ten run at once (`max_instances`). When it stops, its copy of the site is gone; the next start downloads it again. Changing the client secret signs everyone out and makes saved variables unreadable.
+
+Without containers, `npm run build && npx wrangler deploy` gives you everything except **Site** and scripts.
+
+## How it works
+
+- **The app stores nothing.** The GitHub tokens are in one encrypted cookie that scripts in the page can't read. Content only exists in GitHub, in the open browser tab, and in the running copy of your site.
+- **The running copy never gets a GitHub token.** It receives download links that work for a few minutes. What a script changes there only reaches GitHub when you choose to save it.
+- **GitHub decides on access.** Every request uses the signed-in person's own token, limited to repositories where the app is installed.
+- **Saving changes only what you changed.** Only the lines of an edited field are rewritten, so comments, order and quotes in the rest of the front matter stay. The text and new images go into the same commit.
+- **Nobody's work is overwritten.** If someone else changed the file, edits to different fields are combined. For the same field, or the text, you choose.
+- **Only content can be written.** The server accepts Markdown files, PNG, JPEG, GIF, WebP and AVIF images, and the data files named in the site's settings. It refuses everything else, such as workflows and scripts.
+- **Submodules work.** Changes are committed to the submodule's own repository, and the site's repository then points at that commit. The app needs access to both.
+- **Variables for your site** (API keys and the like) are set under Site → Settings. The server encrypts them and your browser keeps the result.
+
+| Folder | What is in it |
+| --- | --- |
+| `src/core` | The Front Matter rules, without browser or server code: settings, content types, fields, dates, front matter edits, merging |
+| `src/server`, `src/pages/api` | Sign-in and the GitHub calls |
+| `src/ui` | The React app |
+| `runner` | The working copy, the dev server and the scripts. Runs as a process on your computer or in a container |
+| `scripts` | Starting the app locally |
+| `test` | Unit tests, the browser tests and the fake GitHub |
+
+## Checks
+
+```sh
+npm run check
+npm run lint
+npm test
+npm run test:e2e              # needs Google Chrome
+npm run test:e2e -- upload    # only scenarios with "upload" in their name
+```
+
+## Not supported yet
+
+- Saving as a draft for review and publishing later: every save goes to the branch.
+- Titles and descriptions of images, renaming or merging tags, and renaming or moving pages.
+- Editing these field types: `block`, `json`, `file`, `dataFile`, `contentRelationship`, `customField`. They are shown, but locked.
+- Editing fields in TOML or JSON front matter. The text can be edited.
+- Settings extended from a URL, and `frontmatter.config.js`.
+- Scripts that ask for Copilot (`promptCopilot`), and scripts that need Git history: the running copy has none.
+- Page folders with `{{placeholders}}`, and Hexo post asset folders.
+- More than 3000 content files, or content files over 1 MB: the rest is not listed.
+- Choosing a branch in the app. Adding `&branch=<name>` to the address works.
+- Unsaved work is lost when the tab closes. The browser warns first.

@@ -1,0 +1,677 @@
+// The runner: a working copy of a site, its dev server, and its scripts.
+//
+// This is what VS Code and your terminal do for the extension. The same file runs as a
+// local process (`npm run dev`, `npm run demo`) and inside a Cloudflare container, one per
+// person and site. It uses nothing but Node, git and tar.
+//
+// What it never gets is a GitHub token. The app hands over short-lived download links, and
+// changes made here only reach GitHub when the person saves them in the app.
+
+import { spawn } from 'node:child_process';
+import { createHash, timingSafeEqual } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { lstat, mkdir, readdir, readFile, readlink, realpath, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises';
+import { createServer, request as httpRequest } from 'node:http';
+import { connect } from 'node:net';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+
+const MAX_LOG = 2000;
+const MAX_OUTPUT = 5_000_000;
+/** What one script may hand back, as a save has a limit too. */
+const MAX_CHANGED = 25_000_000;
+const MAX_BODY = 60_000_000;
+const SCRIPT_TIMEOUT = 5 * 60_000;
+/** The app's own cookies. On one computer the preview shares a host name with the app. */
+const APP_COOKIE = /^(fm_session|fm_oauth_state)$/;
+
+const inside = (root, path) => path === root || path.startsWith(root + sep);
+// eslint-disable-next-line no-control-regex
+const plain = (text) => text.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\r(?!\n)/g, '\n');
+
+export class Workspace {
+  constructor(dir, { onUse = () => {} } = {}) {
+    this.dir = dir;
+    this.onUse = onUse;
+    this.phase = 'new';
+    this.error = null;
+    this.server = { state: 'off', port: null, base: '/', error: null };
+    this.lines = [];
+    this.seq = 0;
+    this.spec = null;
+    this.child = null;
+    this.busy = Promise.resolve();
+    this.jobs = new Map();
+    this.previewPort = null;
+  }
+
+  log(source, text) {
+    for (const line of plain(text).split('\n')) {
+      if (line.trim()) {
+        this.lines.push({ n: ++this.seq, source, text: line.slice(0, 2000) });
+      }
+    }
+    this.lines.splice(0, Math.max(0, this.lines.length - MAX_LOG));
+  }
+
+  status(after = 0) {
+    return {
+      phase: this.phase,
+      error: this.error,
+      version: this.spec?.version ?? null,
+      server: { state: this.server.state, base: this.server.base, error: this.server.error },
+      command: this.startCommand ?? null,
+      previewPort: this.previewPort,
+      last: this.seq,
+      lines: this.lines.filter((l) => l.n > after).slice(-500),
+    };
+  }
+
+  /** One thing at a time: a script must not run while the files under it are replaced. */
+  queue(task) {
+    const next = this.busy.then(task, task);
+    this.busy = next.catch(() => {});
+    return next;
+  }
+
+  /** The folder with frontmatter.json, which scripts and commands run in. */
+  get root() {
+    return join(this.dir, this.spec?.root ?? '');
+  }
+
+  env() {
+    const { PATH, HOME, USER, LANG, TMPDIR, PUPPETEER_SKIP_DOWNLOAD, PUPPETEER_EXECUTABLE_PATH } = process.env;
+    // Only what a program needs to run. Everything else, such as keys in the runner's own
+    // environment, stays out of reach of the site's code.
+    const base = { PATH, HOME, USER, LANG: LANG ?? 'C.UTF-8', TMPDIR, PUPPETEER_SKIP_DOWNLOAD, PUPPETEER_EXECUTABLE_PATH, NO_COLOR: '1', BROWSER: 'none', ASTRO_TELEMETRY_DISABLED: '1', NEXT_TELEMETRY_DISABLED: '1' };
+    return { ...Object.fromEntries(Object.entries(base).filter(([, v]) => v !== undefined)), ...this.spec?.env };
+  }
+
+  /** Get the site ready and start it. Returns at once; `status` tells how far it is. */
+  open(spec) {
+    if (this.phase === 'downloading' || this.phase === 'installing') {
+      return;
+    }
+    this.phase = 'downloading';
+    this.error = null;
+    void this.queue(async () => {
+      try {
+        const fresh = this.spec?.version !== spec.version || !existsSync(join(this.dir, '.git'));
+        await this.stopServer();
+        this.spec = spec;
+        if (fresh) {
+          await this.download(spec.sources);
+        }
+        this.phase = 'installing';
+        await this.install();
+        if (spec.prepare) {
+          await this.command('setup', spec.prepare);
+        }
+        this.phase = 'ready';
+        await this.startServer();
+      } catch (e) {
+        this.phase = 'failed';
+        this.error = e.message;
+        this.log('runner', e.message);
+      }
+    });
+  }
+
+  async download(sources) {
+    await mkdir(this.dir, { recursive: true });
+    if (existsSync(join(this.dir, '.git'))) {
+      // Keep what git ignores, above all node_modules, so an update is quick.
+      const known = await this.git(['ls-files', '-z', '--cached', '--others', '--exclude-standard']);
+      await Promise.all(known.split('\0').filter(Boolean).map((f) => rm(join(this.dir, f), { force: true })));
+      await rm(join(this.dir, '.git'), { recursive: true, force: true });
+    }
+    for (const { path, url, name } of sources) {
+      this.log('runner', `Downloading ${name}…`);
+      const target = join(this.dir, path);
+      if (!inside(this.dir, target)) {
+        throw new Error(`"${path}" is outside the site.`);
+      }
+      await mkdir(target, { recursive: true });
+      const res = await fetch(url);
+      if (!res.ok) {
+        throw new Error(`${name} could not be downloaded (${res.status}).`);
+      }
+      const tar = spawn('tar', ['-xzf', '-', '--strip-components=1', '-C', target], { stdio: ['pipe', 'ignore', 'pipe'] });
+      let problem = '';
+      tar.stderr.on('data', (d) => (problem += d));
+      const done = new Promise((ok, no) => (tar.once('error', no), tar.once('close', (code) => (code === 0 ? ok() : no(new Error(`${name} could not be unpacked: ${problem.slice(0, 300)}`))))));
+      await Promise.all([pipeline(Readable.fromWeb(res.body), tar.stdin), done]);
+    }
+    await this.fixLinks();
+    // A baseline to compare with after a script. It never leaves this folder.
+    await this.git(['init', '-q']);
+    await this.git(['add', '-A']);
+    await this.git(['commit', '-q', '--allow-empty', '-m', 'Start']);
+  }
+
+  /** Absolute links point at the computer the site was made on. Here they lead nowhere, or
+   *  worse, to the person's real files. Point them at the same file in this copy instead. */
+  async fixLinks() {
+    const visit = async (dir) => {
+      for (const entry of await readdir(dir, { withFileTypes: true })) {
+        const path = join(dir, entry.name);
+        if (entry.isDirectory()) {
+          if (entry.name !== 'node_modules' && entry.name !== '.git') {
+            await visit(path);
+          }
+        } else if (entry.isSymbolicLink()) {
+          await this.fixLink(path);
+        }
+      }
+    };
+    await visit(this.dir);
+  }
+
+  async fixLink(path) {
+    const target = await readlink(path);
+    if (!isAbsolute(target) && inside(this.dir, resolve(dirname(path), target))) {
+      return;
+    }
+    const parts = target.split('/').filter((p) => p && p !== '.' && p !== '..');
+    await unlink(path);
+    for (let i = isAbsolute(target) ? 1 : 0; i < parts.length; i++) {
+      const candidate = join(this.dir, ...parts.slice(i));
+      if (candidate !== path && existsSync(candidate)) {
+        await symlink(relative(dirname(path), candidate), path);
+        this.log('runner', `Linked ${relative(this.dir, path)} to ${relative(this.dir, candidate)}`);
+        return;
+      }
+    }
+    this.log('runner', `Removed the link ${relative(this.dir, path)}: it points outside the site.`);
+  }
+
+  git(args) {
+    const settings = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.compression=0', '-c', 'core.autocrlf=false', '-c', 'commit.gpgsign=false', '-c', 'user.name=runner', '-c', 'user.email=runner@localhost', '-c', 'gc.auto=0', '-c', 'core.fsmonitor=false'];
+    const env = { ...this.env(), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_CEILING_DIRECTORIES: dirname(this.dir) };
+    return run('git', [...settings, ...args], { cwd: this.dir, env, limit: 50_000_000 }).then((r) => {
+      if (r.code !== 0) {
+        throw new Error(`git ${args[0]} failed: ${r.stderr.slice(0, 300)}`);
+      }
+      return r.stdout;
+    });
+  }
+
+  async packageJson() {
+    try {
+      return JSON.parse(await readFile(join(this.root, 'package.json'), 'utf8'));
+    } catch {
+      return null;
+    }
+  }
+
+  manager() {
+    const has = (f) => existsSync(join(this.root, f)) || existsSync(join(this.dir, f));
+    if (has('pnpm-lock.yaml')) {
+      return { name: 'pnpm', install: 'pnpm install --frozen-lockfile' };
+    }
+    if (has('yarn.lock')) {
+      return { name: 'yarn', install: 'yarn install' };
+    }
+    if (has('bun.lock') || has('bun.lockb')) {
+      return { name: 'bun', install: 'bun install' };
+    }
+    return { name: 'npm', install: has('package-lock.json') ? 'npm ci --no-audit --no-fund' : 'npm install --no-audit --no-fund' };
+  }
+
+  async install() {
+    const pkg = await this.packageJson();
+    const manager = this.manager();
+    const needed = pkg && Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }).length > 0;
+    const command = this.spec.install || (needed ? manager.install : '');
+    if (!command) {
+      return;
+    }
+    const hash = createHash('sha256').update(command);
+    for (const f of ['package.json', 'package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb']) {
+      hash.update(await readFile(join(this.root, f)).catch(() => ''));
+    }
+    const wanted = hash.digest('hex');
+    const mark = join(this.root, 'node_modules', '.runner');
+    if ((await readFile(mark, 'utf8').catch(() => '')) === wanted) {
+      this.log('runner', 'Packages are up to date.');
+      return;
+    }
+    await this.command('install', command);
+    if (existsSync(join(this.root, 'node_modules'))) {
+      await writeFile(mark, wanted);
+    }
+  }
+
+  async command(source, command) {
+    this.log(source, `$ ${command}`);
+    const { code } = await run('sh', ['-c', command], { cwd: this.root, env: this.env(), timeout: 15 * 60_000, onText: (t) => this.log(source, t) });
+    if (code !== 0) {
+      throw new Error(`"${command}" failed. See the log for the reason.`);
+    }
+  }
+
+  async defaultStart() {
+    const pkg = await this.packageJson();
+    const script = ['dev', 'start', 'serve'].find((s) => pkg?.scripts?.[s]);
+    if (script) {
+      return `${this.manager().name} run ${script}`;
+    }
+    const has = (...files) => files.some((f) => existsSync(join(this.root, f)));
+    if (has('hugo.toml', 'hugo.yaml', 'hugo.json', 'config/_default') || (has('config.toml', 'config.yaml') && has('content'))) {
+      return 'hugo server -D';
+    }
+    return has('_config.yml') && has('Gemfile') ? 'bundle exec jekyll serve' : '';
+  }
+
+  async startServer() {
+    await this.stopServer();
+    const command = this.spec.start || (await this.defaultStart());
+    this.startCommand = command;
+    if (!command) {
+      this.server = { state: 'off', port: null, base: '/', error: 'No start command was found. Set one under Settings.' };
+      return;
+    }
+    this.log('site', `$ ${command}`);
+    const child = spawn('sh', ['-c', command], { cwd: this.root, env: this.env(), detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    this.child = child;
+    const server = (this.server = { state: 'starting', port: null, base: '/', error: null });
+    let seen = '';
+    const read = (d) => {
+      const text = String(d);
+      this.log('site', text);
+      if (server.port === null) {
+        // Every common dev server prints its address when it is ready.
+        seen = (seen + plain(text)).slice(-4000);
+        const m = /https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]):(\d+)(?=[\s/])([^\s"'()]*)/.exec(seen);
+        if (m) {
+          server.port = Number(m[1]);
+          server.base = m[2].startsWith('/') ? m[2] : '/';
+          void waitForPort(server.port, () => this.child === child).then((ok) => {
+            if (ok && server.state === 'starting') {
+              server.state = 'running';
+            }
+          });
+        }
+      }
+    };
+    child.stdout.on('data', read);
+    child.stderr.on('data', read);
+    child.once('error', (e) => Object.assign(server, { state: 'failed', error: e.message }));
+    child.once('exit', (code) => {
+      if (this.child === child) {
+        this.child = null;
+        Object.assign(server, { state: 'failed', port: null, error: `The site stopped (exit code ${code ?? 'none'}). See the log for the reason.` });
+      }
+    });
+  }
+
+  async stopServer() {
+    const child = this.child;
+    this.child = null;
+    this.server = { state: 'off', port: null, base: '/', error: null };
+    if (child) {
+      await killGroup(child);
+    }
+  }
+
+  /** Put the editor's version of files in the working copy; `null` removes one. */
+  async write(files) {
+    for (const f of files) {
+      const path = join(this.dir, String(f.path));
+      const name = relative(this.dir, path);
+      if (!inside(this.dir, path) || path === this.dir || name.split(sep).some((s) => s.toLowerCase() === '.git')) {
+        throw new Error(`"${f.path}" is outside the site.`);
+      }
+      if (f.content === null) {
+        await rm(path, { force: true });
+        continue;
+      }
+      await mkdir(dirname(path), { recursive: true });
+      // Links inside the site are fine; one that leads out of it is not.
+      const real = existsSync(path) ? await realpath(path) : join(await realpath(dirname(path)), basename(path));
+      if (!inside(this.dir, real)) {
+        throw new Error(`"${f.path}" is outside the site.`);
+      }
+      const bytes = typeof f.base64 === 'string' ? Buffer.from(f.base64, 'base64') : Buffer.from(String(f.content), 'utf8');
+      const before = await readFile(real).catch(() => null);
+      if (!before?.equals(bytes)) {
+        await writeFile(real, bytes);
+      }
+    }
+  }
+
+  /** Files that differ from the start, with a hash of what they hold now. */
+  async dirty() {
+    const out = await this.git(['status', '--porcelain', '-z', '-uall', '--no-renames']);
+    const map = new Map();
+    for (const entry of out.split('\0').filter(Boolean)) {
+      const path = entry.slice(3);
+      const info = await lstat(join(this.dir, path)).catch(() => null);
+      map.set(path, info?.isFile() ? createHash('sha1').update(await readFile(join(this.dir, path))).digest('hex') : null);
+    }
+    return map;
+  }
+
+  /** Start a script and return its id. The arguments are the ones the extension passes. */
+  script({ command, script, targets = [], answers = [] }) {
+    const id = String(this.jobs.size + 1);
+    const job = { id, done: false };
+    this.jobs.set(id, job);
+    void this.queue(async () => {
+      if (this.phase !== 'ready') {
+        throw new Error('Start the site first.');
+      }
+      const file = resolve(this.root, String(script).replace(/^\[\[workspace\]\]\/?/, ''));
+      if (!inside(this.dir, file) || !existsSync(file)) {
+        throw new Error(`Script not found: ${script}`);
+      }
+      const argsFor = (target) => [
+        this.root,
+        ...(target?.path !== undefined ? [join(this.dir, target.path)] : []),
+        // The extension escapes quotes like this, and its script library undoes it.
+        ...(target?.data ? [JSON.stringify(target.data).replace(/'/g, '%27')] : []),
+      ];
+      // Settings often hold the path of Node on someone's computer.
+      const name = basename(String(command || 'node'));
+      const program = name === 'node' ? process.execPath : name;
+      const before = await this.dirty();
+      const kept = new Map();
+      for (const path of before.keys()) {
+        kept.set(path, await readFile(join(this.dir, path)).catch(() => null));
+      }
+      this.log('script', `$ ${name} ${relative(this.root, file)}`);
+      const result = { code: 0, timedOut: false, stdout: '', stderr: '' };
+      // A bulk script runs once for every page, as in the extension.
+      for (const target of targets.length > 0 ? targets : [undefined]) {
+        const one = await run(program, [file, ...argsFor(target), ...answers.map(String)], { cwd: this.root, env: this.env(), timeout: SCRIPT_TIMEOUT });
+        result.code ||= one.code ?? 1;
+        result.timedOut ||= one.timedOut;
+        result.stdout += one.stdout;
+        result.stderr += one.stderr;
+        if (one.timedOut) {
+          break;
+        }
+      }
+      this.log('script', result.stderr);
+      const after = await this.dirty();
+      const changed = [];
+      const skipped = [];
+      let size = 0;
+      for (const path of new Set([...before.keys(), ...after.keys()])) {
+        if (before.has(path) && after.has(path) && before.get(path) === after.get(path)) {
+          continue;
+        }
+        const info = await stat(join(this.dir, path)).catch(() => null);
+        if (!info) {
+          changed.push({ path, base64: null });
+        } else if (info.isFile() && (size += info.size) <= MAX_CHANGED) {
+          changed.push({ path, base64: (await readFile(join(this.dir, path))).toString('base64') });
+        } else if (info.isFile()) {
+          skipped.push(path);
+        }
+      }
+      Object.assign(job, { done: true, code: result.code, timedOut: result.timedOut, stdout: result.stdout.replace(/\n$/, ''), stderr: result.stderr.slice(-4000), folder: this.dir, changed, skipped });
+      Object.defineProperty(job, 'kept', { value: kept });
+    }).catch((e) => Object.assign(job, { done: true, error: e.message }));
+    // Results can be large; the last few are enough.
+    for (const old of [...this.jobs.keys()].slice(0, -5)) {
+      this.jobs.set(old, { id: old, done: true, error: 'This result is no longer available.' });
+    }
+    return { id };
+  }
+
+  /** Put back the files a script changed. */
+  async undo(id, paths) {
+    const job = this.jobs.get(String(id));
+    const all = [...(job?.changed ?? []).map((c) => c.path), ...(job?.skipped ?? [])];
+    for (const path of all.filter((p) => !Array.isArray(paths) || paths.includes(p))) {
+      const bytes = job.kept.get(path);
+      if (bytes) {
+        await writeFile(join(this.dir, path), bytes);
+      } else if (!job.kept.has(path) && (await this.git(['ls-files', '-z', '--', path]))) {
+        await this.git(['checkout', '-q', 'HEAD', '--', path]);
+      } else {
+        await rm(join(this.dir, path), { force: true });
+      }
+    }
+  }
+
+  /** Forward a request to the dev server. */
+  proxy(req, res) {
+    this.onUse();
+    if (this.server.state !== 'running') {
+      res.writeHead(503, { 'content-type': 'text/html; charset=utf-8', 'retry-after': '2' });
+      return res.end('<!doctype html><title>Not running</title><meta http-equiv="refresh" content="2"><p style="font:16px system-ui;padding:2rem">The site is not running yet.</p>');
+    }
+    const upstream = httpRequest({ host: 'localhost', port: this.server.port, method: req.method, path: req.url, headers: this.headers(req.headers) }, (answer) => {
+      const headers = { ...answer.headers };
+      // The app shows the site in a frame.
+      delete headers['x-frame-options'];
+      if (headers['content-security-policy']) {
+        headers['content-security-policy'] = String(headers['content-security-policy']).replace(/frame-ancestors[^;]*;?/gi, '');
+      }
+      if (headers['set-cookie']) {
+        headers['set-cookie'] = headers['set-cookie'].filter((c) => !APP_COOKIE.test(c.split('=')[0].trim()));
+      }
+      res.writeHead(answer.statusCode, headers);
+      answer.pipe(res);
+    });
+    upstream.on('error', (e) => {
+      if (!res.headersSent) {
+        res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' });
+      }
+      res.end(`The site did not answer: ${e.message}`);
+    });
+    res.on('close', () => upstream.destroy());
+    req.pipe(upstream);
+  }
+
+  /** Dev servers refuse host names they don't know, so they see their own. */
+  headers(given) {
+    const headers = { ...given, host: `localhost:${this.server.port}` };
+    if (headers.origin) {
+      headers.origin = `http://localhost:${this.server.port}`;
+    }
+    if (headers.cookie) {
+      headers.cookie = headers.cookie.split(';').filter((c) => !APP_COOKIE.test(c.split('=')[0].trim())).join(';');
+    }
+    return headers;
+  }
+
+  /** Hot reload runs over a WebSocket. */
+  upgrade(req, socket, head) {
+    this.onUse();
+    if (this.server.state !== 'running') {
+      return socket.destroy();
+    }
+    const upstream = connect({ host: 'localhost', port: this.server.port });
+    const close = () => (socket.destroy(), upstream.destroy());
+    socket.on('error', close);
+    upstream.on('error', close);
+    upstream.on('connect', () => {
+      const headers = Object.entries(this.headers(req.headers)).flatMap(([k, v]) => [v].flat().map((x) => `${k}: ${x}`));
+      upstream.write(`${req.method} ${req.url} HTTP/1.1\r\n${headers.join('\r\n')}\r\n\r\n`);
+      upstream.write(head);
+      upstream.pipe(socket).pipe(upstream);
+    });
+  }
+}
+
+/** Run a program to its end, with its whole process group stopped on a timeout. */
+function run(command, args, { cwd, env, timeout, onText, limit = MAX_OUTPUT }) {
+  return new Promise((ok, no) => {
+    const child = spawn(command, args, { cwd, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const out = { stdout: [], stderr: [] };
+    const size = { stdout: 0, stderr: 0 };
+    let timedOut = false;
+    const timer = timeout && setTimeout(() => ((timedOut = true), void killGroup(child)), timeout);
+    for (const name of ['stdout', 'stderr']) {
+      child[name].on('data', (d) => {
+        onText?.(String(d));
+        if ((size[name] += d.length) <= limit) {
+          out[name].push(d);
+        }
+      });
+    }
+    child.once('error', (e) => (clearTimeout(timer), no(e.code === 'ENOENT' ? new Error(`"${basename(command)}" is not available here.`) : e)));
+    child.once('close', (code) => {
+      clearTimeout(timer);
+      ok({ code, timedOut, stdout: Buffer.concat(out.stdout).toString('utf8'), stderr: Buffer.concat(out.stderr).toString('utf8') });
+    });
+  });
+}
+
+async function killGroup(child) {
+  const signal = (s) => {
+    try {
+      process.kill(-child.pid, s);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  if (!child.pid || !signal('SIGTERM')) {
+    return;
+  }
+  for (let i = 0; i < 30 && signal(0); i++) {
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  signal('SIGKILL');
+}
+
+async function waitForPort(port, wanted) {
+  for (let i = 0; i < 300 && wanted(); i++) {
+    const open = await new Promise((r) => {
+      const s = connect({ host: 'localhost', port }, () => (s.destroy(), r(true)));
+      s.once('error', () => r(false));
+    });
+    if (open) {
+      return true;
+    }
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  return false;
+}
+
+/**
+ * Serve workspaces over HTTP.
+ * @param {{ folder: string, key?: string, port?: number, previewPort?: number, host?: string, idle?: number }} options
+ *   `key` is required unless nothing but the app can reach the port, as in a container.
+ *   `previewPort` is fixed in a container; on a computer each workspace gets its own.
+ */
+export async function startRunner({ folder, key, port = 0, previewPort = 0, host = '127.0.0.1', idle = 30 * 60_000 }) {
+  await mkdir(folder, { recursive: true });
+  const base = await realpath(folder);
+  const workspaces = new Map();
+
+  const workspace = async (id) => {
+    const known = workspaces.get(id);
+    if (known) {
+      return known;
+    }
+    const ws = new Workspace(join(base, id), { onUse: () => (ws.used = Date.now()) });
+    ws.used = Date.now();
+    workspaces.set(id, ws);
+    ws.preview = createServer((req, res) => ws.proxy(req, res)).on('upgrade', (req, socket, head) => ws.upgrade(req, socket, head));
+    await new Promise((ok, no) => (ws.preview.once('error', no), ws.preview.listen(previewPort, host, ok)));
+    ws.previewPort = ws.preview.address().port;
+    return ws;
+  };
+
+  const allowed = (given) => {
+    if (!key) {
+      return true;
+    }
+    const [a, b] = [Buffer.from(String(given ?? '')), Buffer.from(key)];
+    return a.length === b.length && timingSafeEqual(a, b);
+  };
+
+  const api = createServer(async (req, res) => {
+    const send = (status, value) => (res.writeHead(status, { 'content-type': 'application/json' }), res.end(JSON.stringify(value)));
+    const url = new URL(req.url, 'http://runner');
+    if (url.pathname === '/health') {
+      return send(200, { ok: true });
+    }
+    if (!allowed(req.headers['x-runner-key'])) {
+      return send(403, { error: 'Not allowed.' });
+    }
+    const m = /^\/w\/([a-z0-9]{8,40})\/([a-z-]+)$/.exec(url.pathname);
+    if (!m) {
+      return send(404, { error: 'Unknown request.' });
+    }
+    try {
+      const chunks = [];
+      let size = 0;
+      for await (const c of req) {
+        if ((size += c.length) > MAX_BODY) {
+          return send(413, { error: 'Too large.' });
+        }
+        chunks.push(c);
+      }
+      const body = size ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
+      const ws = await workspace(m[1]);
+      ws.used = Date.now();
+      switch (`${req.method} ${m[2]}`) {
+        case 'GET status':
+          return send(200, ws.status(Number(url.searchParams.get('after')) || 0));
+        case 'POST open':
+          ws.open(body);
+          return send(200, ws.status());
+        case 'POST files':
+          if (ws.phase === 'ready') {
+            await ws.queue(() => ws.write(body.files));
+          }
+          return send(200, { ok: ws.phase === 'ready' });
+        case 'POST script':
+          return send(200, ws.script(body));
+        case 'POST undo':
+          await ws.queue(() => ws.undo(body.id, body.paths));
+          return send(200, { ok: true });
+        case 'GET job':
+          return send(200, ws.jobs.get(url.searchParams.get('id') ?? '') ?? { done: true, error: 'This script run is not known here.' });
+        case 'POST restart':
+          await ws.queue(() => (ws.phase === 'ready' ? ws.startServer() : undefined));
+          return send(200, ws.status());
+        case 'POST stop':
+          await ws.stopServer();
+          return send(200, ws.status());
+        default:
+          return send(404, { error: 'Unknown request.' });
+      }
+    } catch (e) {
+      send(400, { error: e.message });
+    }
+  });
+  await new Promise((ok, no) => (api.once('error', no), api.listen(port, host, ok)));
+
+  const timer = setInterval(() => {
+    for (const ws of workspaces.values()) {
+      if (ws.child && Date.now() - ws.used > idle) {
+        ws.log('runner', 'Stopped: nobody used the site for a while.');
+        void ws.stopServer();
+      }
+    }
+  }, 30_000);
+  timer.unref();
+
+  const close = async () => {
+    clearInterval(timer);
+    await Promise.all([...workspaces.values()].map(async (ws) => {
+      await ws.stopServer();
+      ws.preview.closeAllConnections();
+      ws.preview.close();
+    }));
+    api.closeAllConnections();
+    await new Promise((r) => api.close(r));
+  };
+  return { url: `http://${host}:${api.address().port}`, close, workspaces };
+}
+
+// Started directly: this is the container.
+if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename)) {
+  const runner = await startRunner({ folder: process.env.RUNNER_FOLDER ?? '/workspace', port: 8080, previewPort: 8081, host: '0.0.0.0' });
+  const stop = () => void runner.close().then(() => process.exit(0));
+  process.on('SIGTERM', stop);
+  process.on('SIGINT', stop);
+}

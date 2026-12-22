@@ -1,0 +1,6 @@
+# Copy to .dev.vars. The README explains how to create the GitHub App.
+GITHUB_CLIENT_ID=
+GITHUB_CLIENT_SECRET=
+GITHUB_APP_SLUG=
+# Optional: the public address, when it differs from the request's.
+# APP_BASE_URL=https://cms.example.com

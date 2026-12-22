@@ -1,0 +1,327 @@
+import { ImageOff, ImagePlus, X } from 'lucide-react';
+import { type ReactNode, useId, useState } from 'react';
+import { stringify } from 'yaml';
+import { groupFields } from '../core/config';
+import { formatDate, fromInput, isDateOnly, parseDate, toInput } from '../core/dates';
+import { asList, choicesOf, isEditableType, isEmpty, isVisible, optionsOf } from '../core/fields';
+import type { Field, FrontMatterData, SiteConfig } from '../core/types';
+import { useImages } from './images';
+
+interface GroupProps {
+  fields: Field[];
+  data: FrontMatterData;
+  config: SiteConfig;
+  disabled: boolean;
+  /** `undefined` removes the field from the file. */
+  onChange: (name: string, value: unknown) => void;
+  depth?: number;
+}
+
+export function Fields({ fields, data, config, disabled, onChange, depth = 0 }: GroupProps) {
+  return fields
+    .filter((f) => isVisible(f, data, fields))
+    .map((field, i) => (
+      <FieldRow key={`${field.name}-${i}`} field={field} value={data[field.name]} config={config} disabled={disabled} onChange={(v) => onChange(field.name, v)} depth={depth} />
+    ));
+}
+
+interface RowProps {
+  field: Field;
+  value: unknown;
+  config: SiteConfig;
+  disabled: boolean;
+  onChange: (value: unknown) => void;
+  depth: number;
+}
+
+function FieldRow(props: RowProps) {
+  const { field, value, config, disabled, onChange, depth } = props;
+  const id = useId();
+  const label = field.title || field.name;
+
+  if (field.type === 'divider') {
+    return <hr />;
+  }
+  if (field.type === 'heading') {
+    return <div><h3>{label}</h3>{field.description && <p className="hint">{field.description}</p>}</div>;
+  }
+
+  const name = <>{label}{field.required && <span className="required" title="Required"> *</span>}</>;
+  const hint = field.description && <p className="hint">{field.description}</p>;
+  const frame = (control: ReactNode, extra?: ReactNode) => (
+    <div className="field">
+      <div className="row"><label htmlFor={id} className="grow">{name}</label>{extra}</div>
+      {control}
+      {hint}
+    </div>
+  );
+  // A <label> would replace the name of the button inside, or point at nothing.
+  const group = (control: ReactNode) => (
+    <div className="field" role="group" aria-labelledby={id}>
+      <span id={id} className="label">{name}</span>
+      {control}
+      {hint}
+    </div>
+  );
+  const choice = () => (field.multiple ? group : frame)(<ChoiceInput {...props} id={id} />);
+
+  if (!isEditableType(field) || (field.type !== 'fields' && isUnexpected(field, value))) {
+    return group(
+      <div className="locked">
+        {isEmpty(value) ? <span className="muted">Empty</span> : <pre>{typeof value === 'string' ? value : stringify(value).trim()}</pre>}
+        <p className="hint">This field can only be edited in VS Code for now.</p>
+      </div>,
+    );
+  }
+
+  switch (field.type) {
+    case 'fields': {
+      const inner = groupFields(field, config);
+      if (depth > 5 || (!isEmpty(value) && (typeof value !== 'object' || Array.isArray(value)))) {
+        return null;
+      }
+      const object = (value as FrontMatterData) ?? {};
+      return (
+        <fieldset>
+          <legend>{label}</legend>
+          {field.description && <p className="hint">{field.description}</p>}
+          <Fields
+            fields={inner}
+            data={object}
+            config={config}
+            disabled={disabled}
+            depth={depth + 1}
+            onChange={(name, v) => {
+              const next = { ...object, [name]: v };
+              if (v === undefined) {
+                delete next[name];
+              }
+              onChange(Object.keys(next).length > 0 ? next : undefined);
+            }}
+          />
+        </fieldset>
+      );
+    }
+    case 'boolean':
+    case 'draft':
+      if (field.type === 'draft' && config.draftField.type === 'choice') {
+        return choice();
+      }
+      return (
+        <div className="field">
+          <label className="switch">
+            <input type="checkbox" role="switch" checked={value === true || value === 'true'} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
+            <span>{label}</span>
+          </label>
+          {field.description && <p className="hint">{field.description}</p>}
+        </div>
+      );
+    case 'number':
+      return frame(
+        <input
+          id={id}
+          type="number"
+          value={typeof value === 'number' ? value : ''}
+          min={field.numberOptions?.min}
+          max={field.numberOptions?.max}
+          step={field.numberOptions?.step ?? (field.numberOptions?.isDecimal ? 'any' : 1)}
+          disabled={disabled}
+          onChange={(e) => onChange(Number.isNaN(e.target.valueAsNumber) ? undefined : e.target.valueAsNumber)}
+        />,
+      );
+    case 'datetime':
+      return <DateField {...props} id={id} frame={frame} />;
+    case 'choice':
+      return choice();
+    case 'tags':
+    case 'categories':
+    case 'taxonomy':
+      return frame(<TagInput {...props} id={id} options={optionsOf(field, config)} free={config.freeform} limit={field.taxonomyLimit} />);
+    case 'list':
+      return frame(<TagInput {...props} id={id} options={[]} free />);
+    case 'image':
+      return group(<ImageInput {...props} />);
+    default: {
+      const text = typeof value === 'string' || typeof value === 'number' ? String(value) : '';
+      const limit = depth > 0 ? 0 : field.name === config.seo.titleField ? config.seo.title : field.name === config.seo.descriptionField ? config.seo.description : 0;
+      const change = (v: string) => onChange(v);
+      const counter = limit > 0 && text && <span className={text.length > limit ? 'count over' : 'count'} title={`Search engines show about ${limit} characters`}>{text.length}/{limit}</span>;
+      return frame(
+        field.single || field.type === 'slug' || (field.name === config.seo.titleField && !text.includes('\n')) ? (
+          <input id={id} value={text} disabled={disabled} onChange={(e) => change(e.target.value)} />
+        ) : (
+          <textarea id={id} rows={2} value={text} disabled={disabled} onChange={(e) => change(e.target.value)} />
+        ),
+        counter,
+      );
+    }
+  }
+}
+
+/** A value the control can't show faithfully. Editing it would destroy something. */
+function isUnexpected(field: Field, value: unknown): boolean {
+  if (isEmpty(value)) {
+    return false;
+  }
+  const simple = (v: unknown) => typeof v !== 'object';
+  switch (field.type) {
+    case 'string':
+    case 'slug':
+      return !simple(value) || typeof value === 'boolean';
+    case 'number':
+      return typeof value !== 'number';
+    case 'boolean':
+      return typeof value !== 'boolean' && value !== 'true' && value !== 'false';
+    default:
+      return Array.isArray(value) ? !value.every(simple) : !simple(value);
+  }
+}
+
+function ChoiceInput({ field, value, config, disabled, onChange, id }: RowProps & { id: string }) {
+  const choices = choicesOf(field, config);
+  const selected = asRaw(value);
+  const all = [...choices, ...selected.filter((s) => !choices.some((c) => String(c.id) === s)).map((s) => ({ id: s, title: s }))];
+  if (field.multiple) {
+    return (
+      <div className="checks">
+        {all.map((c) => (
+          <label key={c.id}>
+            <input
+              type="checkbox"
+              disabled={disabled}
+              checked={selected.includes(String(c.id))}
+              onChange={(e) => {
+                const next = all.filter((x) => (x.id === c.id ? e.target.checked : selected.includes(String(x.id)))).map((x) => x.id);
+                onChange(next.length ? next : undefined);
+              }}
+            />
+            {c.title}
+          </label>
+        ))}
+      </div>
+    );
+  }
+  return (
+    <select id={id} value={selected[0] ?? ''} disabled={disabled} onChange={(e) => onChange(all.find((c) => String(c.id) === e.target.value)?.id)}>
+      <option value="">None</option>
+      {all.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
+    </select>
+  );
+}
+const asRaw = (v: unknown) => (isEmpty(v) ? [] : (Array.isArray(v) ? v : [v]).map(String));
+
+function DateField({ field, value, config, disabled, onChange, id, frame }: RowProps & { id: string; frame: (c: ReactNode, extra?: ReactNode) => ReactNode }) {
+  const options = { format: field.dateFormat || config.dateFormat, timezone: config.timezone };
+  const date = parseDate(value, options);
+  // Fixed while editing, or clearing a date-only value would turn it into a date with a time.
+  const [previous] = useState(value);
+  if (!isEmpty(value) && !date) {
+    return frame(<input id={id} value={String(value)} disabled={disabled} onChange={(e) => onChange(e.target.value || undefined)} />);
+  }
+  const day = isDateOnly(previous, options.format);
+  return frame(
+    <div className="row">
+      <input
+        id={id}
+        type={day ? 'date' : 'datetime-local'}
+        value={date ? toInput(date, day, options.timezone) : ''}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.value ? fromInput(e.target.value, previous, options) : undefined)}
+      />
+      <button className="button" disabled={disabled} onClick={() => onChange(formatDate(new Date(), previous, options))}>Now</button>
+    </div>,
+    !day && <span className="count">{options.timezone}</span>,
+  );
+}
+
+function TagInput({ field, value, disabled, onChange, id, options, free, limit }: RowProps & { id: string; options: string[]; free: boolean; limit?: number }) {
+  const [text, setText] = useState('');
+  const [problem, setProblem] = useState('');
+  const list = field.type === 'list' ? asRaw(value) : asList(value);
+  const full = !!limit && limit > 0 && list.length >= limit;
+
+  const store = (next: string[]) => {
+    const single = next.length === 1 && (field.singleValueAsString || (typeof value === 'string' && value !== ''));
+    onChange(next.length === 0 ? undefined : single ? next[0] : next);
+  };
+  const add = (entry: string) => {
+    const wanted = entry.trim();
+    const known = options.find((o) => o.toLowerCase() === wanted.toLowerCase());
+    if (!wanted) {
+      return;
+    }
+    if (!known && !free) {
+      setProblem(`“${wanted}” is not in the list for this site.`);
+      return;
+    }
+    setProblem('');
+    setText('');
+    if (!list.includes(known ?? wanted)) {
+      store([...list, known ?? wanted]);
+    }
+  };
+  return (
+    <div>
+      <div className="tags">
+        {list.map((item, i) => (
+          <span key={`${item}-${i}`} className="tag">
+            {item}
+            <button aria-label={`Remove ${item}`} disabled={disabled} onClick={() => store(list.filter((_, n) => n !== i))}><X size={12} /></button>
+          </span>
+        ))}
+        {!full && (
+          <input
+            id={id}
+            value={text}
+            list={`${id}-options`}
+            disabled={disabled}
+            placeholder={list.length ? '' : 'Type and press Enter'}
+            onChange={(e) => {
+              // Picking from the suggestions fires a change with the whole value at once.
+              const v = e.target.value;
+              if (options.includes(v) && v.length - text.length > 1) {
+                add(v);
+              } else {
+                setText(v);
+              }
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || (e.key === ',' && field.type !== 'list')) {
+                e.preventDefault();
+                add(text);
+              } else if (e.key === 'Backspace' && !text && list.length) {
+                store(list.slice(0, -1));
+              }
+            }}
+            onBlur={() => text && add(text)}
+          />
+        )}
+        <datalist id={`${id}-options`}>{options.filter((o) => !list.includes(o)).map((o) => <option key={o} value={o} />)}</datalist>
+      </div>
+      {problem && <p className="hint bad" role="alert">{problem}</p>}
+    </div>
+  );
+}
+
+function ImageInput({ field, value, disabled, onChange }: RowProps) {
+  const images = useImages();
+  const list = asRaw(value);
+  const store = (next: string[]) => onChange(next.length === 0 ? undefined : field.multiple ? next : next[0]);
+  return (
+    <div className="images">
+      {list.map((v, i) => {
+        const url = images.urlFor(v);
+        return (
+          <figure key={`${v}-${i}`}>
+            {url ? <img src={url} alt="" /> : <div className="missing"><ImageOff size={20} /> Image not found</div>}
+            <figcaption title={v}>{v}</figcaption>
+            <button className="ghost" aria-label={`Remove ${v}`} disabled={disabled} onClick={() => store(list.filter((_, n) => n !== i))}><X size={14} /></button>
+          </figure>
+        );
+      })}
+      <button className="button" disabled={disabled} onClick={() => images.choose((v) => store(field.multiple ? [...list, v] : [v]))}>
+        <ImagePlus size={16} /> {list.length === 0 ? 'Choose an image' : field.multiple ? 'Add another' : 'Replace'}
+      </button>
+    </div>
+  );
+}

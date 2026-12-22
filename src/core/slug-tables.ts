@@ -1,0 +1,74 @@
+// Copied from vscode-front-matter (constants/stopwords-en.ts and charMap.ts), so that both
+// give a page the same slug.
+
+export const STOP_WORDS = new Set(
+  `a able about above abroad according accordingly across actually adj after afterwards again against
+  ago ahead ain't all allow allows almost alone along alongside already also although always
+  am amid amidst among amongst an and another any anybody anyhow anyone anything anyway
+  anyways anywhere apart appear appreciate appropriate are aren't around as a's aside ask asking
+  associated at available away awfully b back backward backwards be became because become becomes
+  becoming been before beforehand begin behind being believe below beside besides best better between
+  beyond both brief but by c came can cannot cant can't caption cause causes
+  certain certainly changes clearly c'mon co co. com come comes concerning consequently consider considering
+  contain containing contains corresponding could couldn't course c's currently d dare daren't definitely described
+  despite did didn't different directly do does doesn't doing done don't down downwards during
+  e each edu eg eight eighty either else elsewhere end ending enough entirely especially
+  et etc even ever evermore every everybody everyone everything everywhere ex exactly example except
+  f fairly far farther few fewer fifth first five followed following follows for forever
+  former formerly forth forward found four from further furthermore g get gets getting given
+  gives go goes going gone got gotten greetings h had hadn't half happens hardly
+  has hasn't have haven't having he he'd he'll hello help hence her here hereafter
+  hereby herein here's hereupon hers herself he's hi him himself his hither hopefully how
+  howbeit however hundred i i'd ie if ignored i'll i'm immediate in inasmuch inc
+  inc. indeed indicate indicated indicates inner inside insofar instead into inward is isn't it
+  it'd it'll its it's itself i've j just k keep keeps kept know known
+  knows l last lately later latter latterly least less lest let let's like liked
+  likely likewise little look looking looks low lower ltd m made mainly make makes
+  many may maybe mayn't me mean meantime meanwhile merely might mightn't mine minus miss
+  more moreover most mostly mr mrs much must mustn't my myself n name namely
+  nd near nearly necessary need needn't needs neither never neverf neverless nevertheless new next
+  nine ninety no nobody non none nonetheless noone no-one nor normally not nothing notwithstanding
+  novel now nowhere o obviously of off often oh ok okay old on once
+  one ones one's only onto opposite or other others otherwise ought oughtn't our ours
+  ourselves out outside over overall own p particular particularly past per perhaps placed please
+  plus possible presumably probably provided provides q que quite qv r rather rd re
+  really reasonably recent recently regarding regardless regards relatively respectively right round s said same
+  saw say saying says second secondly see seeing seem seemed seeming seems seen self
+  selves sensible sent serious seriously seven several shall shan't she she'd she'll she's should
+  shouldn't since six so some somebody someday somehow someone something sometime sometimes somewhat somewhere
+  soon sorry specified specify specifying still sub such sup sure t take taken taking
+  tell tends th than thank thanks thanx that that'll thats that's that've the their
+  theirs them themselves then thence there thereafter thereby there'd therefore therein there'll there're theres
+  there's thereupon there've these they they'd they'll they're they've thing things think third thirty
+  this thorough thoroughly those though three through throughout thru thus till to together too
+  took toward towards tried tries truly try trying t's twice two u un under
+  underneath undoing unfortunately unless unlike unlikely until unto up upon upwards us use used
+  useful uses using usually v value various versus very via viz vs w want
+  wants was wasn't way we we'd welcome well we'll went were we're weren't we've
+  what whatever what'll what's what've when whence whenever where whereafter whereas whereby wherein where's
+  whereupon wherever whether which whichever while whilst whither who who'd whoever whole who'll whom
+  whomever who's whose why will willing wish with within without wonder won't would wouldn't
+  x y yes yet you you'd you'll your you're yours yourself yourselves you've z
+  zero`.split(/\s+/),
+);
+
+/** Pairs of a character and what replaces it. */
+export const CHARACTERS = new Map(
+  `À:A Á:A Â:A Ã:A Ä:A Å:A Æ:AE Ç:C È:E É:E Ê:E Ë:E Ì:I Í:I Î:I Ï:I
+  Ð:D Ñ:N Ò:O Ó:O Ô:O Õ:O Ö:O Ő:O Ø:O Ù:U Ú:U Û:U Ü:U Ű:U Ý:Y Þ:TH
+  ß:ss à:a á:a â:a ã:a ä:a å:a æ:ae ç:c è:e é:e ê:e ë:e ì:i í:i î:i
+  ï:i ð:d ñ:n ò:o ó:o ô:o õ:o ö:o ő:o ø:o ù:u ú:u û:u ü:u ű:u ý:y
+  þ:th ÿ:y ẞ:SS α:a β:b γ:g δ:d ε:e ζ:z η:h θ:8 ι:i κ:k λ:l μ:m ν:n
+  ξ:3 ο:o π:p ρ:r σ:s τ:t υ:y φ:f χ:x ψ:ps ω:w ά:a έ:e ί:i ό:o ύ:y
+  ή:h ώ:w ς:s ϊ:i ΰ:y ϋ:y ΐ:i Α:A Β:B Γ:G Δ:D Ε:E Ζ:Z Η:H Θ:8 Ι:I
+  Κ:K Λ:L Μ:M Ν:N Ξ:3 Ο:O Π:P Ρ:R Σ:S Τ:T Υ:Y Φ:F Χ:X Ψ:PS Ω:W Ά:A
+  Έ:E Ί:I Ό:O Ύ:Y Ή:H Ώ:W Ϊ:I Ϋ:Y ş:s Ş:S ı:i İ:I ğ:g Ğ:G а:a б:b
+  в:v г:g д:d е:e ё:yo ж:zh з:z и:i й:j к:k л:l м:m н:n о:o п:p р:r
+  с:s т:t у:u ф:f х:h ц:c ч:ch ш:sh щ:sh ъ:u ы:y ь: э:e ю:yu я:ya А:A
+  Б:B В:V Г:G Д:D Е:E Ё:Yo Ж:Zh З:Z И:I Й:J К:K Л:L М:M Н:N О:O П:P
+  Р:R С:S Т:T У:U Ф:F Х:H Ц:C Ч:Ch Ш:Sh Щ:Sh Ъ:U Ы:Y Ь: Э:E Ю:Yu Я:Ya
+  Є:Ye І:I Ї:Yi Ґ:G є:ye і:i ї:yi ґ:g č:c ď:d ě:e ň:n ř:r š:s ť:t ů:u
+  ž:z Č:C Ď:D Ě:E Ň:N Ř:R Š:S Ť:T Ů:U Ž:Z ą:a ć:c ę:e ł:l ń:n ś:s
+  ź:z ż:z Ą:A Ć:C Ę:e Ł:L Ń:N Ś:S Ź:Z Ż:Z ā:a ē:e ģ:g ī:i ķ:k ļ:l
+  ņ:n ū:u Ā:A Ē:E Ģ:G Ī:i Ķ:k Ļ:L Ņ:N Ū:u`.split(/\s+/).map((p) => [p[0], p.slice(2)] as const),
+);

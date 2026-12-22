@@ -1,0 +1,237 @@
+import { ArrowLeft, Database, FileText, Image, LogOut, MonitorPlay, Puzzle, Tags } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { frontMatterHead } from '../core/frontmatter';
+import type { FrontMatterData, PageFile, Script, Site } from '../core/types';
+import { ApiError, getPage, getSite, signOut } from './api';
+import { ContentList } from './ContentList';
+import { DataView } from './DataView';
+import { Editor } from './Editor';
+import { MediaView } from './MediaView';
+import { RepoPicker } from './RepoPicker';
+import { ScriptRun } from './ScriptRun';
+import { afterSave, type Draft, freshDraft, isDirty, type Saved, withText } from './site';
+import { SiteView } from './SiteView';
+import { SnippetsView } from './SnippetsView';
+import { TaxonomyView } from './TaxonomyView';
+import type { Upload } from './images';
+import { type Target, unsavedPaths, useWorkspace } from './workspace';
+
+interface Route {
+  repo?: string;
+  branch?: string;
+  view?: string;
+  file?: string;
+  tag?: string;
+}
+const readRoute = (): Route => Object.fromEntries(new URLSearchParams(location.search));
+
+const VIEWS = [
+  ['content', 'Content', FileText],
+  ['media', 'Media', Image],
+  ['snippets', 'Snippets', Puzzle],
+  ['data', 'Data', Database],
+  ['taxonomy', 'Taxonomy', Tags],
+  ['site', 'Site', MonitorPlay],
+] as const;
+
+export interface PendingRun {
+  script: Script;
+  targets: Target[];
+}
+
+export function App({ nonce }: { nonce: string }) {
+  const [route, setRoute] = useState(readRoute);
+  const [site, setSite] = useState<Site | null>(null);
+  const [error, setError] = useState<ApiError | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  // Kept per file, so moving between files never loses work.
+  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const [dataDirty, setDataDirty] = useState(false);
+  const [run, setRun] = useState<PendingRun | null>(null);
+  const workspace = useWorkspace(site, drafts);
+  const unsaved = dataDirty || Object.values(drafts).some(isDirty);
+
+  const go = useCallback((next: Route) => {
+    const search = new URLSearchParams(Object.entries(next).filter(([, v]) => v) as string[][]).toString();
+    history.pushState(null, '', search ? `/app?${search}` : '/app');
+    setRoute(next);
+    scrollTo(0, 0);
+  }, []);
+
+  useEffect(() => {
+    const onPop = () => setRoute(readRoute());
+    addEventListener('popstate', onPop);
+    return () => removeEventListener('popstate', onPop);
+  }, []);
+
+  useEffect(() => {
+    if (!unsaved) {
+      return;
+    }
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    addEventListener('beforeunload', warn);
+    return () => removeEventListener('beforeunload', warn);
+  }, [unsaved]);
+
+  const { repo, branch, file, view = 'content' } = route;
+  useEffect(() => {
+    let current = true;
+    setSite(null);
+    setError(null);
+    setDrafts({});
+    setDataDirty(false);
+    setRun(null);
+    const [owner, name] = (repo ?? '').split('/');
+    if (owner && name) {
+      getSite({ owner, repo: name, branch }).then(
+        (s) => current && setSite(s),
+        (e) => current && setError(e as ApiError),
+      );
+    }
+    return () => {
+      current = false;
+    };
+  }, [repo, branch, attempt]);
+
+  const setDraft = useCallback(
+    (path: string, change: (d: Draft | undefined) => Draft | undefined) =>
+      setDrafts((all) => {
+        const next = change(all[path]);
+        const { [path]: _, ...rest } = all;
+        return next ? { ...rest, [path]: next } : rest;
+      }),
+    [],
+  );
+
+  // Pages on GitHub, and new ones that are not there yet.
+  const pages = useMemo(() => {
+    const known = new Set(site?.pages.map((p) => p.path));
+    const fresh = Object.entries(drafts).filter(([p, d]) => d.sha === null && !known.has(p));
+    return [...fresh.map(([path, d]): PageFile => ({ path, sha: '', head: frontMatterHead(d.original) })), ...(site?.pages ?? [])];
+  }, [site, drafts]);
+
+  const onSaved: Saved = (files, shas = {}) => {
+    setSite((s) => s && afterSave(s, files, shas));
+    // An open page without edits is read again; one with edits is combined when it is saved.
+    setDrafts((all) => Object.fromEntries(Object.entries(all).filter(([p, d]) => isDirty(d) || !files.some((f) => f.path === p))));
+    workspace.put(files);
+  };
+
+  /** Take over what a script did to a page, as an unsaved edit. */
+  const applyToPage = async (path: string, result: { text?: string; fields?: FrontMatterData; uploads: Upload[] }) => {
+    const loaded = drafts[path] ? null : await getPage(site!, path);
+    setDraft(path, (d) => {
+      let next = d ?? freshDraft(loaded!.sha, loaded!.text);
+      if (result.text !== undefined) {
+        next = withText(next, result.text);
+      }
+      if (result.fields) {
+        next = { ...next, changes: { ...next.changes, ...result.fields }, revision: next.revision + 1 };
+      }
+      return { ...next, uploads: [...next.uploads.filter((u) => !result.uploads.some((x) => x.path === u.path)), ...result.uploads] };
+    });
+  };
+
+  const leaveSite = () => {
+    if (!unsaved || confirm('You have unsaved changes in this site. Leave and lose them?')) {
+      go({});
+    }
+  };
+
+  if (!repo) {
+    return <RepoPicker onPick={(r) => go({ repo: `${r.owner}/${r.name}` })} />;
+  }
+
+  const open = pages.find((p) => p.path === file);
+  const openFile = (path: string) => go({ repo, branch, file: path });
+  const counts: Record<string, number | undefined> = site
+    ? { content: pages.length, media: site.media.length, snippets: site.config.snippets.length, data: site.config.dataFiles.length }
+    : {};
+  return (
+    <div className="app">
+      <header className="bar">
+        <button className="crumb" onClick={leaveSite} title="Choose another repository">
+          <img src="/icon.svg" alt="" width={24} height={24} />
+          <span>{repo}</span>
+        </button>
+        {site && <span className="pill" title="Saves go to this branch">{site.branch}</span>}
+        <span className="grow" />
+        {site && workspace.available && workspace.state !== 'off' && (
+          <button className="ghost running" onClick={() => go({ repo, branch, view: 'site' })} title="Show the running site">
+            <span className={`dot ${workspace.state}`} /> <span className="text">{{ busy: 'Starting…', running: 'Site running', failed: 'Site stopped' }[workspace.state]}</span>
+          </button>
+        )}
+        <button className="ghost" aria-label="Sign out" title="Sign out" onClick={() => (!unsaved || confirm('You have unsaved changes. Sign out and lose them?')) && void signOut()}>
+          <LogOut size={16} />
+        </button>
+      </header>
+      {site && (
+        <nav className="views" aria-label="Dashboards">
+          {file ? (
+            <button className="back" onClick={() => go({ repo, branch })}><ArrowLeft size={16} /> All content</button>
+          ) : (
+            VIEWS.filter(([id]) => id !== 'site' || workspace.available).map(([id, label, Icon]) => (
+              <button key={id} aria-current={view === id ? 'page' : undefined} onClick={() => go({ repo, branch, view: id === 'content' ? undefined : id })}>
+                <Icon size={16} /> {label} {!!counts[id] && <span className="muted">{counts[id]}</span>}
+              </button>
+            ))
+          )}
+        </nav>
+      )}
+      {error ? (
+        <div className="empty" role="alert">
+          <h1>This site can’t be opened</h1>
+          <p>{error.message}</p>
+          <div className="row center">
+            {error.status === 401 ? <a className="button primary" href="/api/auth/login">Sign in again</a> : <button className="button" onClick={() => setAttempt((n) => n + 1)}>Try again</button>}
+            <button className="button" onClick={() => go({})}>Choose another repository</button>
+          </div>
+        </div>
+      ) : !site ? (
+        <div className="empty" role="status"><p>Loading {repo}…</p></div>
+      ) : file && !open ? (
+        <div className="empty">
+          <h1>This file isn’t here</h1>
+          <p>“{file}” is not part of this site’s content.</p>
+          <button className="button" onClick={() => go({ repo, branch })}>All content</button>
+        </div>
+      ) : open ? (
+        <Editor key={open.path} site={site} page={open} draft={drafts[open.path]} setDraft={setDraft} onSaved={onSaved} nonce={nonce} workspace={workspace} onRun={setRun} onGone={() => go({ repo, branch })} />
+      ) : view === 'media' ? (
+        <MediaView site={site} onSaved={onSaved} canRun={workspace.available} onRun={setRun} />
+      ) : view === 'snippets' ? (
+        <SnippetsView site={site} />
+      ) : view === 'data' ? (
+        <DataView site={site} onSaved={onSaved} onDirty={setDataDirty} />
+      ) : view === 'taxonomy' ? (
+        <TaxonomyView site={site} pages={pages} onTag={(tag) => go({ repo, branch, tag })} />
+      ) : view === 'site' && workspace.available ? (
+        <SiteView site={site} pages={pages} workspace={workspace} onRun={setRun} />
+      ) : (
+        <ContentList
+          key={route.tag ?? ''}
+          site={site}
+          pages={pages}
+          tag={route.tag}
+          unsaved={unsavedPaths(drafts)}
+          onOpen={openFile}
+          onCreate={(path, text) => {
+            setDraft(path, () => freshDraft(null, text));
+            openFile(path);
+          }}
+        />
+      )}
+      {run && site && (
+        <ScriptRun
+          run={run}
+          site={site}
+          workspace={workspace}
+          onApply={applyToPage}
+          unsaved={unsavedPaths(drafts)}
+          onSaved={onSaved}
+          onClose={() => setRun(null)}
+        />
+      )}
+    </div>
+  );
+}

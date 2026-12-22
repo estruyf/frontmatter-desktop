@@ -1,0 +1,11 @@
+---
+import Layout from '../../layouts/Layout.astro';
+import { hasSession } from '../../server/session';
+import { App } from '../../ui/App';
+if (!hasSession(Astro)) {
+  return Astro.redirect('/');
+}
+---
+<Layout title="Front Matter CMS">
+  <App client:only="react" nonce={Astro.locals.nonce} />
+</Layout>
