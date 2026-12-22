@@ -3,7 +3,7 @@ import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { ExternalLink, MonitorPlay, Play, Trash2 } from 'lucide-react';
 import { folderFor } from '../core/config';
-import { previewPath } from '../core/create';
+import { createSlug, previewPath } from '../core/create';
 import { contentTypeFor, draftState, missingRequired } from '../core/fields';
 import { frontMatterHead, parseFile, sameValue } from '../core/frontmatter';
 import { imageMarkdown, imageValue, mediaFolders, resolveImage, uploadPath } from '../core/media';
@@ -11,7 +11,7 @@ import { basename, isUploadable, isVideo } from '../core/paths';
 import { rebase } from '../core/rebase';
 import { scriptsFor } from '../core/scripts';
 import type { DraftFile, FileChange, FrontMatterData, PageFile, Site, Snippet } from '../core/types';
-import { type ApiError, assetUrl, removeDraft, saveDraft, saveFiles } from './api';
+import { ApiError, assetUrl, removeDraft, saveDraft, saveFiles } from './api';
 import type { PendingRun } from './App';
 import { Confirm } from './Confirm';
 import { Fields } from './Fields';
@@ -25,6 +25,14 @@ import { SiteFrame } from './SiteFrame';
 import { MediaInsert, SnippetDialog } from './SnippetsView';
 import type { Workspace } from './workspace';
 
+function measureEditorHead(head: HTMLDivElement) {
+  const observer = new ResizeObserver(() => {
+    head.parentElement?.style.setProperty('--editor-head-height', `${head.getBoundingClientRect().height}px`);
+  });
+  observer.observe(head);
+  return () => observer.disconnect();
+}
+
 interface Clash {
   theirs: { sha: string; text: string };
   fields: Array<string | null>;
@@ -36,6 +44,7 @@ interface Props {
   /** Whether the site's list of drafts is up to date. */
   checked: boolean;
   draft: Draft | undefined;
+  localSaved: boolean;
   setDraft: SetDraft;
   /** Keep the site's list of drafts up to date. */
   setStored: (path: string, stored: DraftFile | null) => void;
@@ -47,7 +56,7 @@ interface Props {
   onGone: () => void;
 }
 
-export function Editor({ site, page, checked, draft, setDraft, setStored, onSaved, nonce, workspace, onRun, onGone }: Props) {
+export function Editor({ site, page, checked, draft, localSaved, setDraft, setStored, onSaved, nonce, workspace, onRun, onGone }: Props) {
   const { config } = site;
   const { path } = page;
   const [error, setError] = useState<ApiError | null>(null);
@@ -118,6 +127,20 @@ export function Editor({ site, page, checked, draft, setDraft, setStored, onSave
       const same = sameValue(value, before) || ((value === undefined || value === '') && (before === undefined || before === null));
       return { ...d, changes: same ? changes : { ...changes, [name]: value } };
     });
+
+  const slugTitle = String(data[config.seo.titleField] ?? '').trim();
+  const generateSlug = (name: string) => {
+    const slug = createSlug(slugTitle, data, path, config, type.slugTemplate);
+    if (!slug) {
+      setError(new ApiError('No slug could be generated. Change the title or enter a slug manually.', 0));
+      return;
+    }
+    setError(null);
+    setField(name, `${config.naming.slugPrefix}${slug}${config.naming.slugSuffix}`);
+    for (const field of type.fields) {
+      if (field.name !== name && field.default === '{{slug}}') setField(field.name, slug);
+    }
+  };
 
   const shas = new Map(site.media.map((m) => [m.path, m.sha]));
   const pending = new Map(draft.uploads.map((u) => [u.path, u.url]));
@@ -226,7 +249,7 @@ export function Editor({ site, page, checked, draft, setDraft, setStored, onSave
     const { commit } = await saveDraft(site, files, draft.stored?.commit, title);
     setStored(path, { path, commit, head: frontMatterHead(text) });
     setDraft(path, () => ({ ...next, stored: { commit, text }, revision: next.revision + (merged ? 1 : 0) }));
-    setSaved(`Draft saved${merged ? together : '.'}`);
+    setSaved(merged ? `Draft saved${together}` : 'Draft saved to GitHub.');
   };
 
   /** Remove the draft of this page, and say it when that did not work. */
@@ -277,12 +300,12 @@ export function Editor({ site, page, checked, draft, setDraft, setStored, onSave
   return (
     <ImagesContext value={images}>
       <div className="editor">
-        <div className="editor-head">
+        <div className="editor-head" ref={measureEditorHead}>
           <div className="grow">
             <h1>{title}</h1>
             <p className="page-path">{path}</p>
           </div>
-          <span role="status" className={saved ? 'saved' : 'muted'}>{saving || saved || (unsaved ? 'Unsaved changes' : draft.stored ? 'Draft, not published yet' : '')}</span>
+          <span role="status" className={saved ? 'saved' : 'muted'}>{saving || saved || (unsaved ? localSaved ? 'Saved on this device' : 'Unsaved changes' : draft.stored ? 'Draft, not published yet' : '')}</span>
           {unsaved && !saving && <button className="button" onClick={() => {
             const isNew = draft.sha === null && !draft.stored;
             if (!confirm(isNew ? 'Throw away this new page?' : draft.stored ? 'Go back to the draft as you last saved it?' : 'Discard your changes to this file?')) {
@@ -351,20 +374,14 @@ export function Editor({ site, page, checked, draft, setDraft, setStored, onSave
         {/* Typing while a save runs would be lost when the saved version comes back. */}
         <div className={side === 'site' ? 'panes split' : 'panes'} inert={!!saving}>
           <section className="sheet" aria-label="Text">
-            <div className="tabs" role="group" aria-label="View">
-              <button aria-pressed={!preview} onClick={() => setPreview(false)}>Write</button>
-              <button aria-pressed={preview} onClick={() => setPreview(true)}>Preview</button>
-            </div>
-            <div hidden={preview}>
-              <MarkdownEditor key={draft.revision} value={draft.body} readOnly={!site.canPush} nonce={nonce} onChange={(body) => update((d) => ({ ...d, body }))} onMedia={(picked, insert) => {
-                if (mediaSnippets.length > 0) {
-                  setAdding((list) => [...list, { picked, insert }]);
-                } else {
-                  const alt = picked.meta?.alt || picked.meta?.caption;
-                  insert(isVideo(picked.path) ? `[${alt || basename(picked.path)}](${picked.value.replace(/ /g, '%20')})` : imageMarkdown(picked.value, alt));
-                }
-              }} onSnippet={config.snippets.length > 0 ? (selection, insert) => setSnippet({ selection, insert }) : undefined} onError={(m) => setError({ message: m, status: 0 } as ApiError)} />
-            </div>
+            <MarkdownEditor key={draft.revision} site={site} path={path} preview={preview} onPreview={setPreview} value={draft.body} readOnly={!site.canPush} nonce={nonce} onChange={(body) => update((d) => ({ ...d, body }))} onMedia={(picked, insert) => {
+              if (mediaSnippets.length > 0) {
+                setAdding((list) => [...list, { picked, insert }]);
+              } else {
+                const alt = picked.meta?.alt || picked.meta?.caption;
+                insert(isVideo(picked.path) ? `[${alt || basename(picked.path)}](${picked.value.replace(/ /g, '%20')})` : imageMarkdown(picked.value, alt));
+              }
+            }} onSnippet={config.snippets.length > 0 ? (selection, insert) => setSnippet({ selection, insert }) : undefined} onError={(m) => setError({ message: m, status: 0 } as ApiError)} />
             {preview && (
               <article className="preview">
                 <Markdown
@@ -391,7 +408,7 @@ export function Editor({ site, page, checked, draft, setDraft, setStored, onSave
             {side === 'site' ? <SiteFrame workspace={workspace} path={livePath} /> : <>
             {parsed.problem && <p className="notice">{parsed.problem}</p>}
             {(parsed.editable || Object.keys(parsed.data).length > 0) && (
-              <Fields key={draft.revision} fields={type.fields} data={data} config={config} disabled={locked || !parsed.editable} onChange={setField} />
+              <Fields key={draft.revision} fields={type.fields} data={data} config={config} disabled={locked || !parsed.editable} onChange={setField} onGenerateSlug={slugTitle ? generateSlug : undefined} />
             )}
             {extra.length > 0 && <p className="hint">Also in this file, and left as is: {extra.join(', ')}.</p>}
             {config.websiteHost && draft.sha !== null && <p className="hint"><a href={config.websiteHost.replace(/\/$/, '') + livePath} target="_blank" rel="noreferrer">Open the published page <ExternalLink size={13} /></a></p>}

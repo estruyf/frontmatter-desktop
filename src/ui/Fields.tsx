@@ -1,4 +1,4 @@
-import { ImageOff, ImagePlus, X } from 'lucide-react';
+import { ImageOff, ImagePlus, RefreshCw, X } from 'lucide-react';
 import { type ReactNode, useId, useState } from 'react';
 import { stringify } from 'yaml';
 import { groupFields } from '../core/config';
@@ -14,14 +14,15 @@ interface GroupProps {
   disabled: boolean;
   /** `undefined` removes the field from the file. */
   onChange: (name: string, value: unknown) => void;
+  onGenerateSlug?: (name: string) => void;
   depth?: number;
 }
 
-export function Fields({ fields, data, config, disabled, onChange, depth = 0 }: GroupProps) {
+export function Fields({ fields, data, config, disabled, onChange, onGenerateSlug, depth = 0 }: GroupProps) {
   return fields
     .filter((f) => isVisible(f, data, fields))
     .map((field, i) => (
-      <FieldRow key={`${field.name}-${i}`} field={field} value={data[field.name]} config={config} disabled={disabled} onChange={(v) => onChange(field.name, v)} depth={depth} />
+      <FieldRow key={`${field.name}-${i}`} field={field} value={data[field.name]} config={config} disabled={disabled} onChange={(v) => onChange(field.name, v)} onGenerateSlug={onGenerateSlug} depth={depth} />
     ));
 }
 
@@ -31,6 +32,7 @@ interface RowProps {
   config: SiteConfig;
   disabled: boolean;
   onChange: (value: unknown) => void;
+  onGenerateSlug?: (name: string) => void;
   depth: number;
 }
 
@@ -143,16 +145,21 @@ function FieldRow(props: RowProps) {
       return group(<ImageInput {...props} />);
     default: {
       const text = typeof value === 'string' || typeof value === 'number' ? String(value) : '';
+      const slug = field.type === 'slug' || (field.type === 'string' && field.name === 'slug');
       const limit = depth > 0 ? 0 : field.name === config.seo.titleField ? config.seo.title : field.name === config.seo.descriptionField ? config.seo.description : 0;
       const change = (v: string) => onChange(v);
       const counter = limit > 0 && text && <span className={text.length > limit ? 'count over' : 'count'} title={`Search engines show about ${limit} characters`}>{text.length}/{limit}</span>;
       return frame(
-        field.single || field.type === 'slug' || (field.name === config.seo.titleField && !text.includes('\n')) ? (
+        field.single || field.type === 'slug' || ((slug || field.name === config.seo.titleField) && !text.includes('\n')) ? (
           <input id={id} value={text} disabled={disabled} onChange={(e) => change(e.target.value)} />
         ) : (
           <textarea id={id} rows={2} value={text} disabled={disabled} onChange={(e) => change(e.target.value)} />
         ),
-        counter,
+        slug && depth === 0 ? (
+          <button type="button" className="ghost hint" disabled={disabled || !props.onGenerateSlug} onClick={() => props.onGenerateSlug?.(field.name)}>
+            <RefreshCw size={14} /> {text ? 'Update slug' : 'Generate slug'}
+          </button>
+        ) : counter,
       );
     }
   }

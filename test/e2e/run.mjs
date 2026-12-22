@@ -79,6 +79,143 @@ const script = async ({ page }, name) => {
 };
 
 const scenarios = {
+  async 'local recovery: restore a new page with an upload, then discard it'(t) {
+    const { page, github } = t;
+    await page.getByRole('button', { name: 'New page' }).click();
+    await page.getByLabel('Title', { exact: true }).fill('Fresh soup');
+    await page.getByRole('dialog').getByRole('button', { name: 'Create' }).click();
+    await append(t, 'Lunch.');
+    await paste(t, ['soup.png']);
+    await page.getByRole('button', { name: 'Plain image' }).click();
+    await page.getByRole('button', { name: 'Insert', exact: true }).click();
+    await page.getByText('Saved on this device').waitFor();
+    page.once('dialog', (d) => d.accept());
+    await page.reload();
+    await page.getByRole('button', { name: 'Restore local edits' }).click();
+    await page.getByRole('button', { name: 'Preview', exact: true }).click();
+    assert.equal(await page.locator('.preview img').evaluate((img) => img.decode().then(() => img.naturalWidth)), 1);
+    page.once('dialog', (d) => d.accept());
+    await page.getByRole('button', { name: 'Discard', exact: true }).click();
+    await page.getByRole('button', { name: 'New page' }).waitFor();
+    await page.reload();
+    await checked(t);
+    assert.equal(await page.getByText('Restore local edits').count(), 0);
+    assert.deepEqual(github.drafts(), []);
+  },
+
+  async 'local recovery: restore unsaved text and fields after a failed save'(t) {
+    const { page, github } = t;
+    await openLoaf(t);
+    await page.getByLabel('Title *').fill('Still here');
+    await append(t, 'Local only.');
+    await page.getByText('Saved on this device').waitFor();
+    github.denyCreateRef = true;
+    await page.getByRole('button', { name: 'Save draft' }).click();
+    await page.getByRole('alert').filter({ hasText: 'GitHub denied' }).waitFor();
+    page.once('dialog', (dialog) => dialog.accept());
+    await page.reload();
+    await page.getByRole('button', { name: 'Restore local edits' }).click();
+    await page.locator('.cm-content').getByText('Local only.').waitFor();
+    assert.equal(await page.getByLabel('Title *').inputValue(), 'Still here');
+    assert.deepEqual(github.drafts(), []);
+    github.denyCreateRef = false;
+    await saveDraft(t);
+    await reopen(t);
+    await checked(t);
+    assert.equal(await page.getByText('Restore local edits').count(), 0);
+  },
+
+  async 'Markdown links to another page heading and the current document'(t) {
+    const { page, github } = t;
+    github.push('content/pages/about.md', '---\ntitle: About the bakery\n---\n\n## Opening hours\n\n## Opening hours');
+    await openLoaf(t);
+    await page.locator('.cm-content').click();
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.insertText('# Our bread\n\n');
+    await page.getByRole('button', { name: 'Link', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Insert link' });
+    await dialog.getByLabel('Search pages').fill('bakery');
+    await dialog.getByRole('button', { name: /About the bakery/ }).click();
+    await dialog.getByLabel('Link to heading').selectOption('#opening-hours-1');
+    await dialog.getByRole('button', { name: 'Insert link' }).click();
+    await page.locator('.cm-content').getByText('[About the bakery](/journal/about#opening-hours-1)').waitFor();
+    await page.keyboard.press('ControlOrMeta+k');
+    await dialog.getByLabel('Link to heading').selectOption('#our-bread');
+    await dialog.getByRole('button', { name: 'Insert link' }).click();
+    await page.locator('.cm-content').getByText('[Our bread](#our-bread)').waitFor();
+  },
+
+  async 'Markdown outline, focus mode and reading time'(t) {
+    const { page } = t;
+    await openLoaf(t);
+    await page.locator('.cm-content').click();
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.insertText(`# Start\n\n${'One two\n\n'.repeat(100)}## End\n\n\`\`\`\n# Not a heading\n\`\`\``);
+    await page.getByText('202 words · 2 min read').waitFor();
+    const outline = page.getByLabel('Outline', { exact: true });
+    assert.equal(await outline.locator('option').count(), 3);
+    await page.getByLabel('Focus mode').click();
+    assert.equal(await page.locator('.fields').isVisible(), false);
+    assert.equal(await page.locator('.header').isVisible(), false);
+    await outline.selectOption('0');
+    await page.keyboard.type('Here ');
+    await page.locator('.cm-content').getByText('Here # Start').waitFor();
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('.fields').isVisible(), true);
+  },
+
+  async 'Markdown controls stay visible while scrolling long pages'(t) {
+    const { page } = t;
+    await openLoaf(t);
+    await page.locator('.cm-content').click();
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.insertText('A paragraph.\n\n'.repeat(100));
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.locator('.markdown').evaluate((el) => window.scrollTo(0, el.getBoundingClientRect().bottom + scrollY - innerHeight));
+      await page.getByRole('button', { name: 'Bold', exact: true }).click({ trial: true });
+      const top = await page.locator('.markdown-head').evaluate((el) => el.getBoundingClientRect().top);
+      const bottom = await page.locator(width > 900 ? '.editor-head' : '.header').evaluate((el) => el.getBoundingClientRect().bottom);
+      assert.ok(Math.abs(top - bottom) < 1, `${top} vs ${bottom}`);
+      await page.getByRole('button', { name: 'Preview', exact: true }).click();
+      assert.equal(await page.getByRole('toolbar', { name: 'Formatting' }).count(), 0);
+      await page.waitForFunction((y) => document.querySelector('.markdown-head').getBoundingClientRect().top >= y - 1, bottom);
+      await page.getByRole('button', { name: 'Write', exact: true }).click();
+    }
+  },
+
+  async 'Markdown formatting buttons and shortcuts'(t) {
+    await openLoaf(t);
+    const { page } = t;
+    const text = page.locator('.cm-content');
+    await text.click();
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.type('Loaf');
+    await page.getByRole('button', { name: 'Heading 1', exact: true }).click();
+    assert.equal(await text.innerText(), '# Loaf');
+    for (const level of [2, 3, 4]) {
+      await page.keyboard.press(`ControlOrMeta+Alt+${level}`);
+      assert.equal(await text.innerText(), `${'#'.repeat(level)} Loaf`);
+    }
+    await page.getByRole('button', { name: 'Heading 4', exact: true }).click();
+    for (const [key, prefix] of [['8', '- '], ['.', '> ']]) {
+      await page.keyboard.press(`ControlOrMeta+Shift+${key}`);
+      assert.equal(await text.innerText(), `${prefix}Loaf`);
+      await page.keyboard.press(`ControlOrMeta+Shift+${key}`);
+    }
+    await page.keyboard.press('ControlOrMeta+a');
+    for (const [key, mark] of [['b', '**'], ['i', '_'], ['e', '`']]) {
+      await page.keyboard.press(`ControlOrMeta+${key}`);
+      assert.equal(await text.innerText(), `${mark}Loaf${mark}`);
+      await page.keyboard.press(`ControlOrMeta+${key}`);
+      assert.equal(await text.innerText(), 'Loaf');
+    }
+    await page.keyboard.press('ControlOrMeta+k');
+    await page.getByLabel('URL', { exact: true }).fill('/bread');
+    await page.keyboard.press('Enter');
+    await text.getByText('[Loaf](/bread)').waitFor();
+  },
+
   async 'edit fields and text, one commit with only those lines'(t) {
     await openLoaf(t);
     await t.page.screenshot({ path: `${OUT}editor.png` });
@@ -140,6 +277,46 @@ const scenarios = {
     // And served from GitHub afterwards.
     assert.match(await t.page.locator('.images img').getAttribute('src'), /^\/api\/asset/);
     assert.equal(await t.page.locator('.images img').evaluate((i) => i.decode().then(() => i.naturalWidth)), 1);
+  },
+
+  async 'fields: generate and update a slug from the current title and page template'(t) {
+    const { page, github } = t;
+    github.push('frontmatter.json', JSON.stringify({
+      'frontMatter.content.pageFolders': [{ path: '[[workspace]]/content/journal' }],
+      'frontMatter.file.slugSeparator': '_',
+      'frontMatter.taxonomy.slugPrefix': '/posts/',
+      'frontMatter.taxonomy.slugSuffix': '/',
+      'frontMatter.taxonomy.slugTemplate': '{{title}}',
+      'frontMatter.taxonomy.contentTypes': [{
+        name: 'default',
+        slugTemplate: '{{fm.date|format:yyyy}}/{{seoTitle}}',
+        fields: [
+          { name: 'title', title: 'Title', type: 'string', required: true },
+          { name: 'slug', title: 'Slug', type: 'slug' },
+          { name: 'alias', title: 'Alias', type: 'string', default: '{{slug}}' },
+        ],
+      }],
+    }));
+    await page.reload();
+    await checked(t);
+    await openLoaf(t);
+    const title = page.getByLabel('Title *');
+    const slug = page.getByLabel('Slug', { exact: true });
+    const generate = page.getByRole('button', { name: 'Generate slug' });
+    await title.fill('');
+    assert.ok(await generate.isDisabled());
+    await title.fill('The secrets of a bakery');
+    assert.ok((await generate.boundingBox()).y < (await slug.boundingBox()).y);
+    await generate.click();
+    assert.equal(await slug.inputValue(), '/posts/2026/secrets_bakery/');
+    assert.equal(await page.getByLabel('Alias').inputValue(), '2026/secrets_bakery');
+    await slug.fill('manual');
+    await title.fill('Fresh bread!');
+    assert.equal(await slug.inputValue(), 'manual');
+    await page.getByRole('button', { name: 'Update slug' }).click();
+    assert.equal(await slug.inputValue(), '/posts/2026/fresh_bread/');
+    await saveDraft(t);
+    assert.match(String(github.draft(LOAF)), /slug: \/posts\/2026\/fresh_bread\//);
   },
 
   async 'fields: tags, choices, dates, nested, conditional, read-only'(t) {
@@ -1178,6 +1355,20 @@ const scenarios = {
     assert.match(String(t.github.read(LOAF)), /title: "?Small/);
   },
 
+  async 'draft: GitHub denies branch creation, retry after permission approval'(t) {
+    const { page, github } = t;
+    await openLoaf(t);
+    await page.getByLabel('Title *').fill('Still editing');
+    github.denyCreateRef = true;
+    await page.getByRole('button', { name: 'Save draft' }).click();
+    await page.getByText(`GitHub denied POST git/refs on ${github.owner}/${github.repo}.`).waitFor();
+    await page.getByText(/Contents: Read and write/).waitFor();
+    assert.deepEqual(github.drafts(), []);
+    assert.equal(await page.getByLabel('Title *').inputValue(), 'Still editing');
+    github.denyCreateRef = false;
+    await saveDraft(t);
+  },
+
   async 'draft: save, go on after a reload, publish'(t) {
     const { page, github } = t;
     await openLoaf(t);
@@ -1453,6 +1644,7 @@ const scenarios = {
     await page.getByLabel('Title', { exact: true }).fill('Typed early');
     await checked(t);
     assert.equal(await page.getByLabel('Title', { exact: true }).inputValue(), 'Typed early');
+    await page.getByText('Saved on this device').waitFor();
     page.once('dialog', (d) => d.accept());
 
     // GitHub is away: the site stays, and says how old it is.
@@ -1469,14 +1661,17 @@ const scenarios = {
     const kept = () => page.evaluate(() => new Promise((resolve) => {
       const open = indexedDB.open('frontmatter');
       open.onsuccess = () => {
-        const count = open.result.transaction('sites').objectStore('sites').count();
-        count.onsuccess = () => (open.result.close(), resolve([count.result, Object.keys(localStorage).filter((k) => k.startsWith('recent:')).length]));
+        const tx = open.result.transaction(['sites', 'copies']);
+        const count = tx.objectStore('sites').count();
+        const copies = tx.objectStore('copies').count();
+        tx.oncomplete = () => (open.result.close(), resolve([count.result, copies.result, Object.keys(localStorage).filter((k) => k.startsWith('recent:')).length]));
       };
     }));
-    assert.deepEqual(await kept(), [2, 1]);
+    assert.deepEqual(await kept(), [2, 1, 1]);
+    page.once('dialog', (d) => d.accept());
     await page.getByRole('button', { name: 'Sign out' }).click();
     await page.getByRole('link', { name: 'Sign in with GitHub' }).waitFor();
-    assert.deepEqual(await kept(), [0, 0]);
+    assert.deepEqual(await kept(), [0, 0, 0]);
   },
 
   async 'a site that can no longer be opened is not shown from memory'(t) {

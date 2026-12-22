@@ -4,9 +4,12 @@ import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { EditorSelection, EditorState } from '@codemirror/state';
 import { EditorView, keymap, placeholder } from '@codemirror/view';
 import { tags as t } from '@lezer/highlight';
-import { Bold, Code, Heading2, Image, Italic, Link, List, Puzzle, Quote } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { Bold, Code, Heading1, Heading2, Heading3, Heading4, Image, Italic, Link, List, Maximize2, Minimize2, Puzzle, Quote } from 'lucide-react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import type { Site } from '../core/types';
 import { type Picked, useImages } from './images';
+import { LinkDialog } from './LinkDialog';
+import { writingStats } from './writing';
 
 const highlight = HighlightStyle.define([
   { tag: t.heading, fontWeight: '700', color: 'var(--ink)' },
@@ -38,13 +41,32 @@ function prefixLines(view: EditorView, prefix: string) {
   const { from, to } = view.state.selection.main;
   const { doc } = view.state;
   const lines = [];
-  for (let n = doc.lineAt(from).number; n <= doc.lineAt(to).number; n++) {
-    lines.push(doc.line(n));
+  const last = doc.lineAt(to > from ? to - 1 : to);
+  for (let n = doc.lineAt(from).number; n <= last.number; n++) {
+    const { from, text } = doc.line(n);
+    const marker = prefix.startsWith('#') ? text.match(/^#{1,6}(?:[ \t]+|$)/)?.[0] : undefined;
+    lines.push({ from, marker, matches: marker ? marker.trimEnd() === prefix.trimEnd() : text.startsWith(prefix) });
   }
-  const remove = lines.every((l) => l.text.startsWith(prefix));
-  view.dispatch({ changes: lines.map((l) => (remove ? { from: l.from, to: l.from + prefix.length } : { from: l.from, insert: prefix })) });
+  const remove = lines.every((l) => l.matches);
+  const changes = view.state.changes(lines.map(({ from, marker }) => ({
+    from, to: from + (marker?.length ?? (remove ? prefix.length : 0)), insert: remove ? '' : prefix,
+  })));
+  view.dispatch({ changes, selection: view.state.selection.map(changes, 1) });
   view.focus();
 }
+
+const formatting = (link: (v: EditorView) => void) => [
+  ...[Heading1, Heading2, Heading3, Heading4].map((Icon, index) => ({
+    label: `Heading ${index + 1}`, Icon, key: `Mod-Alt-${index + 1}`,
+    run: (v: EditorView) => prefixLines(v, '#'.repeat(index + 1) + ' '),
+  })),
+  { label: 'Bold', Icon: Bold, key: 'Mod-b', run: (v: EditorView) => wrap(v, '**') },
+  { label: 'Italic', Icon: Italic, key: 'Mod-i', run: (v: EditorView) => wrap(v, '_') },
+  { label: 'Link', Icon: Link, key: 'Mod-k', run: link },
+  { label: 'List', Icon: List, key: 'Mod-Shift-8', run: (v: EditorView) => prefixLines(v, '- ') },
+  { label: 'Quote', Icon: Quote, key: 'Mod-Shift-.', run: (v: EditorView) => prefixLines(v, '> ') },
+  { label: 'Code', Icon: Code, key: 'Mod-e', run: (v: EditorView) => wrap(v, '`') },
+];
 
 function insert(view: EditorView, text: string) {
   view.dispatch(view.state.replaceSelection(text), { scrollIntoView: true });
@@ -52,6 +74,10 @@ function insert(view: EditorView, text: string) {
 }
 
 interface Props {
+  site: Site;
+  path: string;
+  preview: boolean;
+  onPreview: (preview: boolean) => void;
   value: string;
   readOnly: boolean;
   nonce: string;
@@ -63,11 +89,27 @@ interface Props {
   onSnippet?: (selection: string, insert: (text: string) => void) => void;
 }
 
-/** `value` is the starting text; give the component a new key to replace it. */
-export function MarkdownEditor({ value, readOnly, nonce, onChange, onError, onMedia, onSnippet }: Props) {
+/** Give the component a new key to replace the text from outside. */
+export function MarkdownEditor({ site, path, preview, onPreview, value, readOnly, nonce, onChange, onError, onMedia, onSnippet }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const images = useImages();
+  const [focus, setFocus] = useState(false);
+  useEffect(() => {
+    if (!focus) return;
+    const exit = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !document.querySelector('dialog[open]')) setFocus(false);
+    };
+    document.addEventListener('keydown', exit);
+    return () => document.removeEventListener('keydown', exit);
+  }, [focus]);
+  const [link, setLink] = useState<string | null>(null);
+  const tools = useMemo(() => formatting((v) => {
+    const { from, to } = v.state.selection.main;
+    setLink(v.state.sliceDoc(from, to));
+  }), []);
+  const text = useDeferredValue(value);
+  const { headings, words, minutes } = useMemo(() => writingStats(text), [text]);
   // The view outlives renders, so its handlers read the latest props from here.
   const latest = useRef({ onChange, onError, onMedia, images });
   useEffect(() => {
@@ -100,8 +142,14 @@ export function MarkdownEditor({ value, readOnly, nonce, onChange, onError, onMe
           EditorView.cspNonce.of(initial.current.nonce),
           history(),
           keymap.of([
-            { key: 'Mod-b', run: (v) => (wrap(v, '**'), true) },
-            { key: 'Mod-i', run: (v) => (wrap(v, '_'), true) },
+            ...tools.map(({ key, run }) => ({
+              key,
+              run(v: EditorView) {
+                if (v.state.readOnly) return false;
+                run(v);
+                return true;
+              },
+            })),
             ...markdownKeymap,
             ...defaultKeymap,
             ...historyKeymap,
@@ -132,25 +180,66 @@ export function MarkdownEditor({ value, readOnly, nonce, onChange, onError, onMe
     });
     view.current = editor;
     return () => editor.destroy();
-  }, []);
+  }, [tools]);
 
-  const tool = (label: string, Icon: typeof Bold, run: (v: EditorView) => void) => (
-    <button key={label} className="ghost" aria-label={label} title={label} disabled={readOnly} onClick={() => view.current && run(view.current)}><Icon size={17} /></button>
+  const jump = (index: number) => {
+    const editor = view.current;
+    const heading = headings[index];
+    if (!editor || !heading) return;
+    if (preview) {
+      host.current?.nextElementSibling?.querySelectorAll('h1,h2,h3,h4,h5,h6')[index]?.scrollIntoView({ block: 'center' });
+    } else {
+      editor.dispatch({ selection: { anchor: heading.from }, effects: EditorView.scrollIntoView(heading.from, { y: 'center' }) });
+      editor.focus();
+    }
+  };
+
+  const switchView = (preview: boolean) => {
+    onPreview(preview);
+    // A shorter view can leave the viewport in the fields below the editor.
+    requestAnimationFrame(() => {
+      const sheet = host.current?.closest('.sheet');
+      if (!sheet) return;
+      const { top, bottom } = sheet.getBoundingClientRect();
+      if (top < 0 && bottom < window.innerHeight) sheet.scrollIntoView({ block: 'end' });
+    });
+  };
+  const tool = (label: string, Icon: typeof Bold, run: (v: EditorView) => void, key?: string) => (
+    <button key={label} className="ghost" aria-label={label} title={key ? `${label} (${key.replace('Mod', 'Ctrl/Cmd').replaceAll('-', '+')})` : label} disabled={readOnly} onClick={() => view.current && run(view.current)}><Icon size={17} /></button>
   );
   return (
     <>
-      <div className="toolbar" role="toolbar" aria-label="Formatting">
-        {tool('Heading', Heading2, (v) => prefixLines(v, '## '))}
-        {tool('Bold', Bold, (v) => wrap(v, '**'))}
-        {tool('Italic', Italic, (v) => wrap(v, '_'))}
-        {tool('Link', Link, (v) => wrap(v, '[', '](https://)'))}
-        {tool('List', List, (v) => prefixLines(v, '- '))}
-        {tool('Quote', Quote, (v) => prefixLines(v, '> '))}
-        {tool('Code', Code, (v) => wrap(v, '`'))}
-        {tool('Insert image', Image, (v) => images.choose((picked) => onMedia(picked, (text) => insert(v, text)), true))}
-        {onSnippet && tool('Insert snippet', Puzzle, (v) => onSnippet(v.state.sliceDoc(v.state.selection.main.from, v.state.selection.main.to), (text) => insert(v, text)))}
+      <div className="markdown-head">
+        <div className="tabs" role="group" aria-label="View">
+          <button aria-pressed={!preview} onClick={() => switchView(false)}>Write</button>
+          <button aria-pressed={preview} onClick={() => switchView(true)}>Preview</button>
+          <span className="grow" />
+          <span className="hint">{words} {words === 1 ? 'word' : 'words'} · {minutes} min read</span>
+          {headings.length > 0 && (
+            <select aria-label="Outline" value="" onChange={(e) => jump(Number(e.target.value))}>
+              <option value="" disabled>Outline</option>
+              {headings.map((h, i) => <option key={h.from} value={i}>{'— '.repeat(h.level - 1)}{h.title}</option>)}
+            </select>
+          )}
+          <button className="ghost focus-toggle" aria-label="Focus mode" title={focus ? 'Exit focus mode' : 'Focus mode'} aria-pressed={focus} onClick={() => setFocus(!focus)}>
+            {focus ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+          </button>
+        </div>
+        <div hidden={preview} className="toolbar" role="toolbar" aria-label="Formatting">
+          {tools.map(({ label, Icon, run, key }) => tool(label, Icon, run, key))}
+          {tool('Insert image', Image, (v) => images.choose((picked) => onMedia(picked, (text) => insert(v, text)), true))}
+          {onSnippet && tool('Insert snippet', Puzzle, (v) => onSnippet(v.state.sliceDoc(v.state.selection.main.from, v.state.selection.main.to), (text) => insert(v, text)))}
+        </div>
       </div>
-      <div ref={host} className="markdown" />
+      <div hidden={preview} ref={host} className="markdown" />
+      {link !== null && <LinkDialog site={site} path={path} selection={link} headings={headings} onClose={(markdown) => {
+        setLink(null);
+        requestAnimationFrame(() => {
+          if (!view.current) return;
+          if (markdown) insert(view.current, markdown);
+          else view.current.focus();
+        });
+      }} />}
     </>
   );
 }

@@ -10,6 +10,7 @@ import { MediaView } from './MediaView';
 import type { Published } from './publish';
 import { PublishDialog } from './PublishDialog';
 import { forget, recall, recentKey, remember } from './remember';
+import { restoreDraft, useRecovery } from './recovery';
 import { RepoPicker } from './RepoPicker';
 import { ScriptRun } from './ScriptRun';
 import { afterSave, type Draft, freshDraft, isDirty, isUnsaved, openPage, type Saved, store, stored, withText } from './site';
@@ -60,6 +61,8 @@ export function App({ nonce, user }: { nonce: string; user: string }) {
   const [stale, setStale] = useState('');
   // Kept per file, so moving between files never loses work.
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const [signingOut, setSigningOut] = useState(false);
+  const recovery = useRecovery(user, signingOut ? null : site, drafts);
   const [dataDirty, setDataDirty] = useState(false);
   const [run, setRun] = useState<PendingRun | null>(null);
   const [publishing, setPublishing] = useState(false);
@@ -88,13 +91,13 @@ export function App({ nonce, user }: { nonce: string; user: string }) {
   }, []);
 
   useEffect(() => {
-    if (!unsaved) {
+    if (!unsaved || signingOut) {
       return;
     }
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
     addEventListener('beforeunload', warn);
     return () => removeEventListener('beforeunload', warn);
-  }, [unsaved]);
+  }, [unsaved, signingOut]);
 
   const { repo, branch, file, view = 'content' } = route;
   /** `step` is for something to go back from, like another page. A search or a filter is not. */
@@ -269,7 +272,7 @@ export function App({ nonce, user }: { nonce: string; user: string }) {
   };
 
   const leaveSite = () => {
-    if (!unsaved || confirm('You have unsaved changes in this site. Leave and lose them?')) {
+    if (!unsaved || confirm('Leave this site? Changes not saved on this device or GitHub will be lost.')) {
       go({});
     }
   };
@@ -311,7 +314,14 @@ export function App({ nonce, user }: { nonce: string; user: string }) {
             <CloudUpload size={16} /> Publish {changed.length} {changed.length === 1 ? 'change' : 'changes'}
           </button>
         )}
-        <button className="ghost" aria-label="Sign out" title="Sign out" onClick={() => (!unsaved || confirm('You have unsaved changes. Sign out and lose them?')) && void signOut()}>
+        <button className="ghost" aria-label="Sign out" title="Sign out" disabled={signingOut} onClick={() => {
+          if ((unsaved || recovery.copies.length) && !confirm('Sign out and clear all local edits on this device? Only changes saved to GitHub will remain.')) return;
+          setSigningOut(true);
+          void signOut().catch((e: Error) => {
+            setSigningOut(false);
+            setStale(`Sign out failed: ${e.message}`);
+          });
+        }}>
           <LogOut size={16} />
         </button>
       </header>
@@ -329,6 +339,23 @@ export function App({ nonce, user }: { nonce: string; user: string }) {
         </nav>
       )}
       </div>
+      {recovery.failed && <p className="notice bad old" role="alert">Local recovery is unavailable. Save your changes to GitHub before leaving.</p>}
+      {checked === place && recovery.copies.filter((copy) => !file || file === copy.path).map((copy) => (
+        <div className="notice old" key={copy.id}>
+          <p>Local edits to <strong>{copy.path}</strong> from {new Date(copy.at).toLocaleString()} are on this device.</p>
+          <div className="row">
+            <button className="button primary" disabled={unsavedPages.includes(copy.path)} onClick={() => {
+              const restored = restoreDraft(copy, (drafts[copy.path]?.revision ?? 0) + 1);
+              recovery.dismiss(copy, true);
+              setDraft(copy.path, () => restored);
+              if (file !== copy.path) openFile(copy.path);
+            }}>Restore local edits</button>
+            <button className="button" onClick={() => {
+              if (confirm('Permanently discard these local edits?')) recovery.dismiss(copy, false);
+            }}>Discard local copy</button>
+          </div>
+        </div>
+      ))}
       {site && stale && (
         <div className="notice bad old" role="alert">
           <span>This is the site as this browser last saw it. {stale}</span>
@@ -357,7 +384,7 @@ export function App({ nonce, user }: { nonce: string; user: string }) {
           <button className="button" onClick={() => go({ repo, branch })}>All content</button>
         </div>
       ) : open ? (
-        <Editor key={open.path} site={site} checked={checked === place} page={open} draft={drafts[open.path]} setDraft={setDraft} setStored={setStored} onSaved={onSaved} nonce={nonce} workspace={workspace} onRun={setRun} onGone={() => go({ repo, branch })} />
+        <Editor key={open.path} site={site} checked={checked === place} page={open} draft={drafts[open.path]} localSaved={!!drafts[open.path] && recovery.saved[open.path] === drafts[open.path]} setDraft={setDraft} setStored={setStored} onSaved={onSaved} nonce={nonce} workspace={workspace} onRun={setRun} onGone={() => go({ repo, branch })} />
       ) : view === 'media' ? (
         <MediaView site={site} query={route} onQuery={onQuery} onSaved={onSaved} canRun={workspace.available} onRun={setRun} />
       ) : view === 'snippets' ? (

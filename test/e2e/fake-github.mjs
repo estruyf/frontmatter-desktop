@@ -105,6 +105,9 @@ function createRepo({ files, owner, repo, push = true }) {
     }],
     ['POST', new RegExp(`^${root}/git/commits$`), (_, b) => ({ sha: addCommit(b.tree, b.parents, b.message) })],
     ['POST', new RegExp(`^${root}/git/refs$`), (_, b) => {
+      if (state.denyCreateRef) {
+        return { status: 403, message: 'Resource not accessible by integration' };
+      }
       const name = b.ref.replace('refs/heads/', '');
       if (refs.has(name)) {
         return { status: 422, message: 'Reference already exists' };

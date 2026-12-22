@@ -67,7 +67,7 @@ export async function raw(token: string, path: string, init?: RequestInit): Prom
       // Not JSON; keep the text.
     }
     // GitHub also uses 403 for this, which otherwise means no access.
-    throw new GitHubError(friendly(res, detail), isLimited(res, detail) ? 429 : res.status, detail);
+    throw new GitHubError(friendly(res, detail, path, init?.method), isLimited(res, detail) ? 429 : res.status, detail);
   }
   return res;
 }
@@ -75,9 +75,16 @@ export async function raw(token: string, path: string, init?: RequestInit): Prom
 const isLimited = (res: Response, detail: string) =>
   res.status === 429 || (res.status === 403 && (res.headers.get('x-ratelimit-remaining') === '0' || /rate limit/i.test(detail)));
 
-function friendly(res: Response, detail: string): string {
+function friendly(res: Response, detail: string, path?: string, method = 'GET'): string {
   if (isLimited(res, detail)) {
     return 'GitHub is limiting requests for your account. Try again in a few minutes.';
+  }
+  if (res.status === 403 && detail === 'Resource not accessible by integration') {
+    const git = path?.match(/^\/repos\/([^/]+\/[^/]+)\/git\/([^/?]+)/);
+    if (git) {
+      const permission = method === 'GET' ? 'Read' : 'Read and write';
+      return `GitHub denied ${method} git/${git[2]} on ${git[1]}. Check that the Front Matter GitHub App is installed on this repository with Contents: ${permission}, and that your account has the same access.`;
+    }
   }
   if (res.status === 404) {
     return 'GitHub could not find this. It may not exist, or the Front Matter app has no access to it.';

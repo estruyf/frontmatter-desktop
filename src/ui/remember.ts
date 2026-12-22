@@ -17,7 +17,7 @@ interface Kept {
 }
 
 const idOf = (user: string, ref: Ref) => `${user} ${ref.owner}/${ref.repo} ${ref.branch ?? ''}`;
-const done = <T,>(request: IDBRequest<T>) =>
+export const done = <T,>(request: IDBRequest<T>) =>
   new Promise<T>((resolve, reject) => {
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
@@ -26,14 +26,24 @@ const done = <T,>(request: IDBRequest<T>) =>
 /** Some browsers let a database wait forever. The rest of the app shouldn't. */
 const soon = <T,>(work: Promise<T>) => Promise.race([work, new Promise<null>((resolve) => setTimeout(resolve, 1000, null))]);
 
-const inSites = <T,>(mode: IDBTransactionMode, run: (sites: IDBObjectStore) => Promise<T>) => soon(tryUse(mode, run));
-async function tryUse<T>(mode: IDBTransactionMode, run: (sites: IDBObjectStore) => Promise<T>): Promise<T | null> {
+const inSites = <T,>(mode: IDBTransactionMode, run: (sites: IDBObjectStore) => Promise<T>) => soon(tryUse('sites', mode, run));
+export const inCopies = <T,>(mode: IDBTransactionMode, run: (copies: IDBObjectStore) => Promise<T>) => soon(tryUse('copies', mode, run));
+async function tryUse<T>(store: string, mode: IDBTransactionMode, run: (sites: IDBObjectStore) => Promise<T>): Promise<T | null> {
   try {
-    const opening = indexedDB.open('frontmatter', 1);
-    opening.onupgradeneeded = () => opening.result.createObjectStore('sites', { keyPath: 'id' }).createIndex('at', 'at');
+    const opening = indexedDB.open('frontmatter', 2);
+    opening.onupgradeneeded = (e) => {
+      if (e.oldVersion < 1) opening.result.createObjectStore('sites', { keyPath: 'id' }).createIndex('at', 'at');
+      opening.result.createObjectStore('copies', { keyPath: 'id' }).createIndex('scope', 'scope');
+    };
     const db = await done(opening);
     try {
-      return await run(db.transaction('sites', mode).objectStore('sites'));
+      const tx = db.transaction(store, mode);
+      const committed = new Promise<void>((resolve, reject) => {
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(tx.error);
+      });
+      const [result] = await Promise.all([run(tx.objectStore(store)), committed]);
+      return result;
     } finally {
       db.close();
     }
@@ -65,7 +75,7 @@ export function forgetAll() {
   } catch {
     // Nothing is kept there either.
   }
-  return inSites('readwrite', (sites) => done(sites.clear()));
+  return Promise.all([inSites('readwrite', (sites) => done(sites.clear())), inCopies('readwrite', (copies) => done(copies.clear()))]);
 }
 
 /** Where these are, for `stored` and `store`: new folders for images, which Git only knows

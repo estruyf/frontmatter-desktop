@@ -3,6 +3,8 @@
 Front Matter CMS in the browser: sign in with GitHub, pick a repository, and work on your site. It reads the same `frontmatter.json` as the VS Code extension.
 
 - **Content**: search and filter your pages, create, edit and delete them. Save a draft and go on later, or publish. Publishing is one commit, also for several pages: the button at the top lists everything you changed.
+- **Writing**: use the outline to jump to a heading in Write or Preview. Focus mode hides the side panel. The editor estimates reading time at 200 words per minute, excluding code blocks. Press Ctrl/Cmd+K to paste a URL, search published pages by title or path, or link to a heading. Page links use the site's preview path settings and Markdown-style heading anchors; check the result if your site generates custom URLs or heading IDs.
+- **Slugs**: click **Generate slug** or **Update slug** above a slug field to use the current title and the content type's slug template, falling back to the site's settings. The slug gets the configured prefix and suffix; other fields with `{{slug}}` as their default get the bare slug. This does not rename the file.
 - **Media, Snippets, Data, Taxonomy**: the other dashboards.
 - **Site**: runs your site's own dev server and shows it next to the text, with changes you have not saved yet.
 - **Settings**: content types, folders, snippets and the general settings in `frontmatter.json`. A repository without that file gets a setup screen that looks at what is there.
@@ -90,10 +92,12 @@ To add containers later, follow the steps above from the second domain on. The a
 
 - **The app stores nothing.** The GitHub tokens are in one encrypted cookie that scripts in the page can't read. Content only exists in GitHub, in your browser, and in the running copy of your site.
 - **Your browser remembers the last five sites**: their settings, the front matter of their pages and the names of their files, not the texts. So a site shows right away, while the app asks GitHub what changed and reads only that. Signing out clears it.
+- **Local recovery** is separate from that cache. “Saved on this device” means this browser has a copy of the edited page, including its fields and pending uploads. Reopen the repository with the same account and branch to restore or discard it. Saving the draft to GitHub, publishing or discarding removes that local copy. Signing out clears all local copies. Use **Save draft** to keep work across devices or protect it from browser storage being cleared.
 - **Lists show small versions of photos,** made by Cloudflare Images. On its free plan, 5,000 photos a month cost nothing and after that the lists show the originals. A paid Images plan charges for more.
 - **The running copy never gets a GitHub token.** It receives download links that work for a few minutes. What a script changes there only reaches GitHub when you choose to save it.
 - **You decide who gets in,** with `ALLOWED_USERS`. The server checks it on every request.
 - **GitHub decides on access.** Every request uses the signed-in person's own token, limited to repositories where the app is installed.
+- **If GitHub says “Resource not accessible by integration” when saving a draft**, check that the GitHub App installation includes the repository containing the page (including a submodule if applicable). Saving needs **Contents: Read and write** and a user with write access. After changing app permissions, the installation owner must approve the update on GitHub.
 - **Saving changes only what you changed.** Only the lines of an edited field are rewritten, so comments, order and quotes in the rest of the front matter stay. The text and new images go into the same commit.
 - **Nobody's work is overwritten.** If someone else changed the file, edits to different fields are combined. For the same field, or the text, you choose.
 - **Only content can be written.** The server accepts Markdown files, PNG, JPEG, GIF, WebP and AVIF images up to 8 MB, MP4 and WebM videos up to 15 MB, and the data files named in the site's settings. It refuses everything else, such as workflows and scripts. `frontmatter.json` can only be changed under Settings.
@@ -137,4 +141,4 @@ The plans are in [BACKLOG.md](BACKLOG.md).
 - Page folders with `{{placeholders}}`, and Hexo post asset folders.
 - More than 3000 content files, or content files over 1 MB: the rest is not listed.
 - Choosing a branch in the app. Adding `&branch=<name>` to the address works.
-- Edits you did not save as a draft are lost when the tab closes. The browser warns first.
+- Local recovery covers pages, not unsaved settings or data files.

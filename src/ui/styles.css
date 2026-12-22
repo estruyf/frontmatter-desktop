@@ -127,7 +127,17 @@ textarea { resize: vertical; field-sizing: content; min-height: 4.2em; max-heigh
 .saved { color: var(--accent); font-weight: 550; }
 .panes { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 28px; align-items: start; }
 .sheet { background: var(--sheet); border: 1px solid var(--line); border-radius: 8px; min-width: 0; }
-.sheet > .tabs { padding: 8px 10px 0; }
+.markdown-head { position: sticky; top: calc(var(--header) + var(--editor-head-height, 0px)); z-index: 4; background: var(--sheet); border-radius: 8px 8px 0 0; }
+.markdown-head .tabs { padding: 8px 10px 0; align-items: center; }
+.markdown-head select { width: 7em; padding: 4px; }
+.markdown-head .hint { margin: 0 6px; }
+.panes:has(.focus-toggle[aria-pressed="true"]) { grid-template-columns: minmax(0, 860px); justify-content: center; }
+.panes:has(.focus-toggle[aria-pressed="true"]) > .fields { display: none; }
+.app:has(.focus-toggle[aria-pressed="true"]) { --header: 0px; }
+.app:has(.focus-toggle[aria-pressed="true"]) > .header { display: none; }
+.link-results { max-height: 28vh; overflow: auto; }
+.link-results button { display: grid; width: 100%; text-align: left; padding: 6px 10px; border-radius: 6px; }
+.link-results button:hover, .link-results button[aria-pressed="true"] { background: var(--accent-soft); }
 .toolbar { display: flex; flex-wrap: wrap; padding: 4px 8px; border-bottom: 1px solid var(--line); }
 .markdown .cm-editor { min-height: 60vh; outline: none; }
 .markdown .cm-scroller { font: 15px/1.7 var(--mono); padding: 14px 0 40px; }
@@ -333,6 +343,9 @@ details > .result { margin-top: 10px; }
 @media (max-width: 1150px) {
   .with-preview { grid-template-columns: minmax(0, 1fr); }
   .form-preview { position: static; max-height: none; }
+}
+@media (max-width: 900px), (max-height: 480px) {
+  .markdown-head { top: var(--header); }
 }
 @media (max-width: 900px) {
   .panes { grid-template-columns: minmax(0, 1fr); }
