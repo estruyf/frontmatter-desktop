@@ -1,4 +1,4 @@
-import { isAllowed } from '../src/core/access';
+import { isAllowed, secureUrl } from '../src/core/access';
 import { describe, expect, it } from 'vitest';
 import { buildConfig, configFiles, findConfigFile, folderFor } from '../src/core/config';
 import { formatDate, fromInput, isDateOnly, parseDate, toInput } from '../src/core/dates';
@@ -166,5 +166,15 @@ describe('who may use the app', () => {
       expect(isAllowed(list, 'octocat', true)).toBe(true);
     }
     expect(isAllowed('*', 'octocat', false)).toBe(true);
+  });
+});
+
+describe('encryption', () => {
+  it('is asked for everywhere but on your own computer', () => {
+    expect(secureUrl('http://app.example.com/app?repo=a/b&x=1')).toBe('https://app.example.com/app?repo=a/b&x=1');
+    expect(secureUrl('http://localhost.example.com/')).toBe('https://localhost.example.com/');
+    for (const own of ['https://app.example.com/', 'http://localhost:4330/app', 'http://127.0.0.1:4322/', 'http://[::1]:4330/']) {
+      expect(secureUrl(own), own).toBeNull();
+    }
   });
 });

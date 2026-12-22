@@ -4,6 +4,7 @@
 
 import { defineMiddleware } from 'astro:middleware';
 import { env } from 'cloudflare:workers';
+import { secureUrl } from './core/access';
 
 const INLINE = /<(script|style)([^>]*)>([\s\S]*?)<\/\1>/gi;
 const DEV = import.meta.env.DEV;
@@ -46,6 +47,11 @@ async function policy(html: string, nonce: string): Promise<string> {
 export const onRequest = defineMiddleware(async (context, next) => {
   const { request } = context;
   const url = new URL(request.url);
+  // The session cookie is only protected over https.
+  const secure = env.RUNNER_URL ? null : secureUrl(request.url);
+  if (secure) {
+    return new Response(null, { status: 308, headers: { Location: secure } });
+  }
   if (url.pathname.startsWith('/api/') && !['GET', 'HEAD'].includes(request.method)) {
     const origin = request.headers.get('origin');
     if (request.headers.get('sec-fetch-site') !== 'same-origin' && origin !== url.origin) {
@@ -60,6 +66,9 @@ export const onRequest = defineMiddleware(async (context, next) => {
   headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
   headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
   headers.set('X-Frame-Options', 'DENY');
+  if (url.protocol === 'https:') {
+    headers.set('Strict-Transport-Security', 'max-age=15552000');
+  }
   const init = { status: response.status, statusText: response.statusText, headers };
 
   if (!(headers.get('content-type') ?? '').includes('text/html')) {
