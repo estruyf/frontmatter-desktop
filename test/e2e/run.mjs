@@ -1024,6 +1024,29 @@ const scenarios = {
     assert.equal(github.pointer('shared'), content.head());
   },
 
+  async 'a sign-in that fails says why'(t) {
+    const { page, github, url } = t;
+    const message = (text) => page.getByRole('alert').filter({ hasText: text }).waitFor();
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await page.getByRole('link', { name: 'Sign in with GitHub' }).waitFor();
+    github.refuse = 'incorrect_client_credentials';
+    await page.getByRole('link', { name: 'Sign in with GitHub' }).click();
+    await message('client ID and client secret don’t belong together');
+    github.refuse = 'bad_verification_code';
+    await page.getByRole('link', { name: 'Sign in with GitHub' }).click();
+    await message('GitHub didn’t complete the sign-in');
+    github.refuse = null;
+    await page.goto(`${url}/api/auth/callback?code=x&state=made-up`);
+    await message('This sign-in took too long');
+    await page.goto(`${url}/api/auth/callback?error=access_denied&state=x`);
+    await message('You cancelled');
+    await page.goto(`${url}/?error=constructor`);
+    assert.equal(await page.getByRole('alert').count(), 0);
+    // From installing the app: that code is not used, but a normal sign-in follows.
+    await page.goto(`${url}/api/auth/callback?code=from-elsewhere&installation_id=1&setup_action=install`);
+    await page.getByRole('button', { name: /my-site/ }).waitFor();
+  },
+
   async 'the header stays at the top'(t) {
     const { page } = t;
     const box = async (selector) => page.locator(selector).evaluate((e) => { const { top, bottom } = e.getBoundingClientRect(); return [Math.round(top), Math.round(bottom)]; });

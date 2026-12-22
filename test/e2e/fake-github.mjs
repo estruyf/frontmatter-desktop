@@ -217,7 +217,7 @@ export function createGitHub({ files, id = 'demo', owner = 'demo', repo = 'my-si
       if (body.grant_type === 'refresh_token' && !refreshTokens.delete(body.refresh_token)) {
         return send(200, { error: 'bad_refresh_token', error_description: 'The refresh token is invalid.' });
       }
-      return send(200, issue());
+      return send(200, state.refuse ? { error: state.refuse, error_description: 'Refused.' } : issue());
     }
     const archive = /^\/archive\/([^/]+)\/([^/]+)\/(\w+)$/.exec(url.pathname);
     if (archive) {

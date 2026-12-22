@@ -2,15 +2,23 @@
 import Layout from '../layouts/Layout.astro';
 import { hasSession } from '../server/session';
 const signedIn = hasSession(Astro);
-const error = Astro.url.searchParams.get('error');
+const messages: Record<string, string> = {
+  access: 'This GitHub account is not on the list of people who can use this app. Ask the person who runs it to add you. To use another account, sign out on GitHub first.',
+  signin: 'GitHub didn’t complete the sign-in. Please try again.',
+  cancelled: 'You cancelled the sign-in on GitHub.',
+  expired: 'This sign-in took too long, or was started in another window or browser. Please try again.',
+  incorrect_client_credentials: 'GitHub refused this app: its client ID and client secret don’t belong together. The person who runs it has to correct GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET.',
+  redirect_uri_mismatch: 'GitHub refused this address. The person who runs this app has to add it as callback URL in the GitHub App.',
+};
+const code = Astro.url.searchParams.get('error') ?? '';
+const error = Object.hasOwn(messages, code) ? messages[code] : null;
 ---
 <Layout title="Front Matter CMS, in the browser" description="Edit your Front Matter CMS site without opening VS Code.">
   <main class="landing">
     <img src="/icon.svg" alt="" width="56" height="56" />
     <h1>Your site’s content, editable from any browser</h1>
     <p class="lead">Front Matter CMS without installing anything: set your site up here or in VS Code, and use the same content types and fields in both. Every save is a commit in your own GitHub repository.</p>
-    {error === 'access' && <p class="notice bad" role="alert">This GitHub account is not on the list of people who can use this app. Ask the person who runs it to add you. To use another account, sign out on GitHub first.</p>}
-    {error === 'signin' && <p class="notice bad" role="alert">GitHub didn’t complete the sign-in. Please try again.</p>}
+    {error && <p class="notice bad" role="alert">{error}</p>}
     <a class="button primary large" href={signedIn ? '/app' : '/api/auth/login'}>{signedIn ? 'Open the editor' : 'Sign in with GitHub'}</a>
     <p class="hint">You choose which repositories it may use.</p>
   </main>

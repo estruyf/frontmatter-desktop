@@ -121,12 +121,16 @@ export async function requestTokens(context: APIContext, grant: Record<string, s
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify({ client_id: env.GITHUB_CLIENT_ID, client_secret: env.GITHUB_CLIENT_SECRET, ...grant }),
   });
+  if (res.status === 404) {
+    // GitHub knows no app with this client ID.
+    throw new TokenError('Unknown client ID.', 'incorrect_client_credentials');
+  }
   if (!res.ok) {
     throw new Error(`GitHub sign-in is unavailable (${res.status}).`);
   }
   const data = (await res.json()) as TokenResponse;
   if (!data.access_token) {
-    throw new TokenError(data.error_description ?? data.error ?? 'unknown error');
+    throw new TokenError(data.error_description ?? data.error ?? 'unknown error', data.error);
   }
   // Asked again on every renewal, because a login can change hands. The old refresh token is
   // used up by now, so when GitHub doesn't answer the session goes on with what it knew.
@@ -158,4 +162,8 @@ export class AccessError extends Error {
 }
 
 /** GitHub refused the grant, so retrying is pointless. */
-export class TokenError extends Error {}
+export class TokenError extends Error {
+  constructor(message: string, readonly code?: string) {
+    super(message);
+  }
+}
