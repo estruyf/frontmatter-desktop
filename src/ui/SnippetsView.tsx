@@ -14,7 +14,7 @@ export function SnippetsView({ site }: { site: Site }) {
     <main className="list">
       <div className="list-head"><h1>Snippets</h1></div>
       {snippets.length === 0 ? (
-        <p className="hint">This site has no snippets yet. They are set in frontmatter.json, under “frontMatter.content.snippets”.</p>
+        <p className="hint">This site has no snippets yet. Add one under Settings.</p>
       ) : (
         <>
           <p className="hint">Insert these while writing, with the puzzle button above the text. Snippets for images and videos are also offered when you add one. Here you can fill one in and copy it.</p>

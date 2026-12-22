@@ -5,7 +5,7 @@
 // images are most of its bytes. Saving goes through the Git Data API as one commit.
 
 import { env } from 'cloudflare:workers';
-import { allDataFiles, buildConfig, ConfigError, configFiles, findConfigFile, folderFor, localExtends } from '../core/config';
+import { allDataFiles, buildConfig, configFiles, findConfigFile, folderFor, localExtends, NoConfigError } from '../core/config';
 import { frontMatterHead } from '../core/frontmatter';
 import { mediaMeta } from '../core/media';
 import { dirname, isInside, isMedia, isWritablePath } from '../core/paths';
@@ -193,7 +193,7 @@ export async function openSite(token: string, owner: string, repo: string, branc
 
   const configPath = findConfigFile([...files.keys()]);
   if (!configPath) {
-    throw new ConfigError('There is no frontmatter.json in this repository. Set the site up once with the Front Matter extension in VS Code, then open it here.');
+    throw new NoConfigError('There is no frontmatter.json in this repository yet.');
   }
   await read([configPath, '.gitmodules']);
   const modules = own.submodules.length > 0 ? parseModules(texts['.gitmodules'] ?? '', owner) : [];
@@ -281,7 +281,7 @@ async function siteDrafts(token: string, own: Omit<Mount, 'path'>, mounts: Mount
   return lists.flat().filter((d) => folderFor(d.path, config));
 }
 
-async function readTexts(token: string, owner: string, repo: string, paths: string[], shas: Map<string, string>): Promise<Record<string, string>> {
+export async function readTexts(token: string, owner: string, repo: string, paths: string[], shas: Map<string, string>): Promise<Record<string, string>> {
   const wanted = [...new Set(paths.map((p) => shas.get(p)!))];
   const text = new Map<string, string>();
   const chunks = Array.from({ length: Math.ceil(wanted.length / BATCH) }, (_, i) => wanted.slice(i * BATCH, (i + 1) * BATCH));
@@ -343,15 +343,23 @@ export async function saveSite(token: string, owner: string, repo: string, branc
   const own = changes.filter((c) => !moduleOf(c.path));
   const used = modules.filter((m) => changes.some((c) => moduleOf(c.path) === m));
 
-  if (own.length > 0 && used.length > 0) {
+  const inside = (m: (typeof modules)[number]) => changes.filter((c) => moduleOf(c.path) === m).map((c) => ({ ...c, path: c.path.slice(m.path.length + 1) }));
+  const targets = await Promise.all(used.map((m) => mountOf(token, m)));
+  if (used.length + (own.length > 0 ? 1 : 0) > 1) {
     // Find a conflict before anything is written, so that a save is not left half done.
-    await checkUnchanged(token, owner, repo, `refs/heads/${branch}`, own);
+    const checks = [
+      checkUnchanged(token, owner, repo, `refs/heads/${branch}`, own).then(() => [], conflictsIn('')),
+      ...used.map((m, i) => checkUnchanged(token, targets[i].owner, targets[i].repo, `refs/heads/${targets[i].branch}`, inside(m)).then(() => [], conflictsIn(`${m.path}/`))),
+    ];
+    const moved = (await Promise.all(checks)).flat();
+    if (moved.length > 0) {
+      throw new ConflictError(moved);
+    }
   }
   const shas: Record<string, string> = {};
   const pointers: Array<{ path: string; sha: string }> = [];
-  for (const m of used) {
-    const target = await mountOf(token, m);
-    const inner = changes.filter((c) => moduleOf(c.path) === m).map((c) => ({ ...c, path: c.path.slice(m.path.length + 1) }));
+  for (const [i, m] of used.entries()) {
+    const [target, inner] = [targets[i], inside(m)];
     const done = await commit(token, target.owner, target.repo, target.branch, inner, message).catch((e) => {
       throw e instanceof ConflictError ? new ConflictError(e.paths.map((p) => `${m.path}/${p}`)) : e;
     });
@@ -369,6 +377,13 @@ export async function saveSite(token: string, owner: string, repo: string, branc
     return { commitSha: pointers[0].sha, shas, warning: `Saved, but ${owner}/${repo} could not be updated to the new version: ${(e as Error).message}` };
   }
 }
+
+const conflictsIn = (folder: string) => (e: unknown): string[] => {
+  if (e instanceof ConflictError) {
+    return e.paths.map((p) => folder + p);
+  }
+  throw e;
+};
 
 export async function checkUnchanged(token: string, owner: string, repo: string, rev: string, changes: FileChange[]) {
   const current = changes.length > 0 ? await currentShas(token, owner, repo, rev, changes.map((c) => c.path)) : [];

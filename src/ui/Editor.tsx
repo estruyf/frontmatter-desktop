@@ -4,21 +4,21 @@ import remarkGfm from 'remark-gfm';
 import { ExternalLink, MonitorPlay, Play, Trash2 } from 'lucide-react';
 import { folderFor } from '../core/config';
 import { previewPath } from '../core/create';
-import { formatDate } from '../core/dates';
 import { contentTypeFor, draftState, missingRequired } from '../core/fields';
-import { frontMatterHead, parseFile, sameValue, updateFile } from '../core/frontmatter';
+import { frontMatterHead, parseFile, sameValue } from '../core/frontmatter';
 import { imageMarkdown, imageValue, mediaFolders, resolveImage, uploadPath } from '../core/media';
 import { basename, isUploadable, isVideo } from '../core/paths';
 import { rebase } from '../core/rebase';
 import { scriptsFor } from '../core/scripts';
 import type { DraftFile, FileChange, FrontMatterData, PageFile, Site, Snippet } from '../core/types';
-import { type ApiError, assetUrl, getPage, removeDraft, saveDraft, saveFiles } from './api';
+import { type ApiError, assetUrl, removeDraft, saveDraft, saveFiles } from './api';
 import type { PendingRun } from './App';
 import { Confirm } from './Confirm';
 import { Fields } from './Fields';
 import { checkUpload, type Images, ImagesContext, type Picked, toBase64 } from './images';
 import { MarkdownEditor } from './MarkdownEditor';
 import { MediaDialog } from './MediaDialog';
+import { combine, dropDraft, filesFor, NAME_TAKEN } from './publish';
 import { type Draft, freshDraft as fresh, isDirty, isUnsaved, openPage, type SetDraft, type Saved } from './site';
 import { SiteFrame } from './SiteFrame';
 import { MediaInsert, SnippetDialog } from './SnippetsView';
@@ -160,24 +160,14 @@ export function Editor({ site, page, draft, setDraft, setStored, onSaved, nonce,
     setSaving(note === undefined ? 'Saving…' : 'Publishing…');
     setError(null);
     setSaved('');
-    let { sha, original, body } = draft;
-    const changes = { ...draft.changes };
-    if (config.autoUpdateDate && note !== undefined) {
-      const modified = type.fields.find((f) => f.type === 'datetime' && f.isModifiedDate);
-      if (modified && parsed.editable) {
-        changes[modified.name] = formatDate(new Date(), parsed.data[modified.name], { format: modified.dateFormat || config.dateFormat, timezone: config.timezone });
-      }
-    }
+    let next = draft;
     let merged = false;
     try {
       for (;;) {
-        const text = updateFile(original, changes, body, config);
-        // An image that was added and then removed from the text again isn't committed.
-        const used = draft.uploads.filter((u) => text.includes(basename(u.path)));
-        const files: FileChange[] = [{ path, baseSha: sha, content: text }, ...used.map((u) => ({ path: u.path, baseSha: null, base64: u.base64 }))];
+        const { text, files, used } = filesFor(site, path, next, note !== undefined);
         try {
           if (note === undefined) {
-            await keep({ ...draft, sha, original, changes, body, uploads: used }, files, text, merged);
+            await keep({ ...next, uploads: used }, files, text, merged);
           } else {
             await publish(files, text, note, merged);
           }
@@ -188,22 +178,19 @@ export function Editor({ site, page, draft, setDraft, setStored, onSaved, nonce,
             setNewer(api.draft);
             return;
           }
-          if (api.status === 409 && sha === null) {
-            throw new Error('A file with this name was added on GitHub in the meantime. Make a new page with another title, and copy your text over.');
+          if (api.status === 409 && next.sha === null) {
+            throw new Error(NAME_TAKEN);
           }
           if (api.status !== 409 || !api.conflicts.includes(path) || merged) {
             throw e;
           }
           // Someone else published this file. Edits to different things can simply be combined.
-          const theirs = await getPage(site, path);
-          const next = rebase(original, theirs.text, changes, body);
-          const fields = next.clashes.filter((f) => f === null || f in draft.changes);
-          if (fields.length > 0) {
-            setClash({ theirs, fields });
+          const { draft: combined, theirs, clashes } = await combine(site, path, next);
+          if (clashes.length > 0) {
+            setClash({ theirs, fields: clashes });
             return;
           }
-          ({ sha, text: original } = theirs);
-          body = next.body;
+          next = combined;
           merged = true;
         }
       }
@@ -218,7 +205,7 @@ export function Editor({ site, page, draft, setDraft, setStored, onSaved, nonce,
   const publish = async (files: FileChange[], text: string, note: string, merged: boolean) => {
     const result = await saveFiles(site, files, note);
     onSaved(files, result.shas);
-    const left = draft.stored && (await dropDraft(draft.stored.commit));
+    const left = draft.stored && (await forget(draft.stored.commit));
     setDraft(path, (d) => fresh(result.shas[path], text, (d?.revision ?? 0) + (merged ? 1 : 0)));
     setSaved(result.warning || left || `Published to ${site.branch}${merged ? together : '.'}`);
   };
@@ -238,15 +225,13 @@ export function Editor({ site, page, draft, setDraft, setStored, onSaved, nonce,
     setSaved(`Draft saved${merged ? together : '.'}`);
   };
 
-  /** Remove the draft after its page was published or deleted. That already succeeded, so a
-   *  problem here is only mentioned. */
-  const dropDraft = async (commit: string): Promise<string | undefined> => {
-    try {
-      await removeDraft(site, path, commit);
-      setStored(path, null);
-    } catch (e) {
-      return (e as ApiError).draft ? `Published to ${site.branch}. Someone else saved a newer draft, which is still there.` : `Published to ${site.branch}, but the draft could not be removed: ${(e as Error).message}`;
+  /** Remove the draft of this page, and say it when that did not work. */
+  const forget = async (commit: string): Promise<string | undefined> => {
+    const problem = await dropDraft(site, path, commit);
+    if (problem) {
+      return `Published to ${site.branch}. ${problem}`;
     }
+    setStored(path, null);
   };
 
   const openNewer = async () => {
@@ -464,7 +449,7 @@ export function Editor({ site, page, draft, setDraft, setStored, onSaved, nonce,
               const files: FileChange[] = [{ path, baseSha: draft.sha, remove: true }];
               await saveFiles(site, files, `Delete “${title}”`);
               if (draft.stored) {
-                await dropDraft(draft.stored.commit);
+                await forget(draft.stored.commit);
               }
               onGone();
               onSaved(files);

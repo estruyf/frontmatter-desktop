@@ -1,5 +1,5 @@
 import type { APIContext } from 'astro';
-import { ConfigError } from '../core/config';
+import { ConfigError, NoConfigError } from '../core/config';
 import { NewerDraftError } from './drafts';
 import { ConflictError, GitHubError } from './github';
 import { fingerprint, isExpired, mayUse, NO_ACCESS, readSession, type Session } from './session';
@@ -27,6 +27,9 @@ export async function withToken(context: APIContext, run: (token: string, query:
     }
     if (e instanceof BadRequest) {
       return fail(400, e.message);
+    }
+    if (e instanceof NoConfigError) {
+      return Response.json({ error: e.message, setup: true }, { status: 422 });
     }
     if (e instanceof ConfigError) {
       return fail(422, e.message);

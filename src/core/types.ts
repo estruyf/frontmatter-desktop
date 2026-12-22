@@ -215,6 +215,23 @@ export interface Site {
   drafts: DraftFile[];
 }
 
+/** The settings file, and what is in the repository to fill it with. */
+export interface SettingsInfo {
+  branch: string;
+  canPush: boolean;
+  path: string;
+  /** null when there is no settings file yet. */
+  sha: string | null;
+  text: string;
+  /** Folders that look like content, with the front matter of some of their pages. */
+  folders: Array<{ path: string; count: number; likely: boolean; heads: string[] }>;
+  /** Every folder in the repository. */
+  directories: string[];
+  framework: { id: string; folder: string } | null;
+  /** Astro's collections file, and the local files it imports. */
+  astro: { path: string; files: Record<string, string> } | null;
+}
+
 /** One file in a save. `baseSha` is the version the edit started from; null = new file. */
 export interface FileChange {
   path: string;

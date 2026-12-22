@@ -1,0 +1,212 @@
+// What is in frontmatter.json, what is wrong with it, and what may be changed from here.
+// Changes are made in its text (see jsonc.ts), so comments and order stay as they are.
+
+import { parse, type ParseError } from 'jsonc-parser';
+import { frameworks } from './frameworks';
+import { setAt } from './jsonc';
+import { renderSnippet } from './snippets';
+import type { ContentType, Field, Snippet } from './types';
+
+export type Raw = Record<string, unknown>;
+
+export const TYPES = 'frontMatter.taxonomy.contentTypes';
+export const FOLDERS = 'frontMatter.content.pageFolders';
+export const SNIPPETS = 'frontMatter.content.snippets';
+export const SCHEMA = 'https://frontmatter.codes/frontmatter.schema.json';
+
+/** null when the text is not a JSON object. */
+export function readSettings(text: string): Raw | null {
+  const errors: ParseError[] = [];
+  const value: unknown = parse(text, errors, { allowTrailingComma: true });
+  return errors.length === 0 && value && typeof value === 'object' && !Array.isArray(value) ? (value as Raw) : null;
+}
+
+const list = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
+export const ownTypes = (raw: Raw) => list<ContentType>(raw[TYPES]);
+export const ownFolders = (raw: Raw) => list<Raw>(raw[FOLDERS]);
+export const ownSnippets = (raw: Raw) => (raw[SNIPPETS] && typeof raw[SNIPPETS] === 'object' ? (raw[SNIPPETS] as Record<string, Partial<Snippet>>) : {});
+
+export function snippetFrom(raw: Raw, name: string): Snippet {
+  const s = ownSnippets(raw)[name] ?? {};
+  const body: unknown = s.body;
+  return { ...s, title: s.title || name, body: Array.isArray(body) ? body.join('\n') : typeof body === 'string' ? body : '', fields: list<Field>(s.fields) };
+}
+
+/** Rename a content type, also in the folders that use it. */
+export function renameType(text: string, index: number, to: string): string {
+  const raw = readSettings(text) ?? {};
+  const from = ownTypes(raw)[index]?.name;
+  let next = setAt(text, [TYPES, index, 'name'], to);
+  ownFolders(raw).forEach((f, i) =>
+    list<string>(f.contentTypes).forEach((name, j) => {
+      if (name === from) {
+        next = setAt(next, [FOLDERS, i, 'contentTypes', j], to);
+      }
+    }),
+  );
+  return next;
+}
+
+/** Delete a content type, also from the folders that use it. */
+export function removeType(text: string, index: number): string {
+  const raw = readSettings(text) ?? {};
+  const name = ownTypes(raw)[index]?.name;
+  let next = setAt(text, [TYPES, index], undefined);
+  ownFolders(raw).forEach((f, i) => {
+    const names = list<string>(f.contentTypes);
+    if (names.includes(name)) {
+      const left = names.filter((n) => n !== name);
+      next = setAt(next, [FOLDERS, i, 'contentTypes'], left.length > 0 ? left : undefined);
+    }
+  });
+  return next;
+}
+
+export interface Problem {
+  text: string;
+  /** Front Matter can't work with this, so it must be fixed before saving. */
+  serious: boolean;
+}
+
+/** What is wrong in the settings, in words. `known` are the content types from other files,
+ *  `exists` tells whether a folder (from the site's own folder) has files. */
+export function findProblems(raw: Raw, known: string[], exists: (folder: string) => boolean): Problem[] {
+  const out: Problem[] = [];
+  const add = (serious: boolean, text: string) => out.push({ serious, text });
+  const types = ownTypes(raw);
+  const names = types.map((t) => t.name);
+  const twice = (all: string[]) => [...new Set(all.filter((n, i) => n && all.indexOf(n) !== i))];
+  const checkFields = (fields: Field[], where: string) => {
+    const real = fields.filter((f) => f.type !== 'divider' && f.type !== 'heading');
+    if (real.some((f) => !f.name?.trim())) {
+      add(true, `${where} has a field without a name.`);
+    }
+    twice(real.map((f) => f.name)).forEach((n) => add(true, `${where} has two fields named “${n}”.`));
+    for (const f of real) {
+      if (f.type === 'choice' && list(f.choices).length === 0) {
+        add(false, `“${f.title || f.name}” in ${where} has no choices yet.`);
+      }
+      if (f.type === 'fields') {
+        checkFields(list(f.fields), `${where} → ${f.title || f.name}`);
+      }
+      if (f.when && !fields.some((x) => x.name === f.when!.fieldRef)) {
+        add(false, `“${f.title || f.name}” in ${where} depends on “${f.when.fieldRef}”, which isn’t there.`);
+      }
+    }
+    for (const [flag, label] of [['isPublishDate', 'publishing date'], ['isModifiedDate', 'date of the last change'], ['isPreviewImage', 'preview image']] as const) {
+      if (real.filter((f) => f[flag]).length > 1) {
+        add(false, `${where} has more than one ${label}; the first one counts.`);
+      }
+    }
+  };
+  if (names.some((n) => !n?.trim())) {
+    add(true, 'A content type has no name.');
+  }
+  twice(names).forEach((n) => add(true, `There are two content types named “${n}”.`));
+  types.forEach((t) => checkFields(list(t.fields), `“${t.name}”`));
+  for (const name of Object.keys(ownSnippets(raw))) {
+    try {
+      renderSnippet(snippetFrom(raw, name), {});
+    } catch {
+      add(true, `The text of the snippet “${name}” has a placeholder that is not closed.`);
+    }
+  }
+  for (const f of ownFolders(raw)) {
+    const title = String(f.title || f.path || 'without a name');
+    const path = plainPath(f.path);
+    if (typeof f.path !== 'string' || !f.path.trim()) {
+      add(true, `The folder “${title}” has no path.`);
+    } else if (!path.includes('*') && !path.includes('{{') && !exists(path)) {
+      add(false, `The folder “${title}” (${path || '/'}) has no content yet.`);
+    }
+    list<string>(f.contentTypes)
+      .filter((n) => ![...names, ...known, 'default'].includes(n))
+      .forEach((n) => add(false, `The folder “${title}” uses the content type “${n}”, which doesn’t exist.`));
+  }
+  return out;
+}
+
+/** A path as people write it: from the site's own folder, without `[[workspace]]`. */
+export const plainPath = (path: unknown) => String(path ?? '').replace('[[workspace]]', '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+export const workspacePath = (path: string) => `[[workspace]]/${plainPath(path)}`;
+
+/** The settings that can be changed here. */
+const CHANGEABLE = new Set([
+  '$schema', TYPES, FOLDERS, SNIPPETS,
+  ...['content.publicFolder', 'content.autoUpdateDate', 'content.defaultFileType', 'content.draftField', 'framework.id', 'framework.startCommand', 'preview.host', 'preview.pathName',
+    'preview.trailingSlash', 'website.host', 'global.timezone', 'taxonomy.dateFormat', 'taxonomy.seoTitleLength', 'taxonomy.seoDescriptionLength', 'templates.prefix'].map((k) => `frontMatter.${k}`),
+]);
+/** Parts of a content type that run something. */
+const RUNS = new Set(['postScript', 'actions', 'script', 'command', 'nodeBin']);
+
+/** Whether a save is something this app does. Settings can name commands that run on the
+ *  computers of everyone who works on the site, so the server lets no new ones through.
+ *  Returns what is wrong, or null. */
+export function refuseSettings(before: string | null, after: string): string | null {
+  const old = before === null ? {} : readSettings(before);
+  const next = readSettings(after);
+  if (!old || !next) {
+    return 'These settings are not valid JSON.';
+  }
+  for (const key of new Set([...Object.keys(old), ...Object.keys(next)])) {
+    if (!CHANGEABLE.has(key) && JSON.stringify(old[key]) !== JSON.stringify(next[key])) {
+      return `“${key}” can not be changed from here.`;
+    }
+  }
+  const command = 'frontMatter.framework.startCommand';
+  if (next[command] !== undefined && next[command] !== old[command] && !frameworks.some((f) => f.start === next[command])) {
+    return 'This start command can not be set from here.';
+  }
+  const known = new Set(commands(old));
+  return commands(next).some((c) => !known.has(c)) ? 'Scripts can not be added from here.' : null;
+}
+
+/** Everything in the settings that runs something, wherever it is. */
+function commands(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value.flatMap(commands);
+  }
+  if (!value || typeof value !== 'object') {
+    return [];
+  }
+  return Object.entries(value).flatMap(([k, v]) => (RUNS.has(k) && v ? [`${k} ${JSON.stringify(v)}`] : commands(v)));
+}
+
+/** Lines that were removed and added, with where they are. */
+export function changedLines(before: string, after: string): Array<{ sign: '-' | '+' | ' '; text: string }> {
+  const [a, b] = [before ? before.split('\n') : [], after.split('\n')];
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) {
+    start++;
+  }
+  let end = 0;
+  while (end < a.length - start && end < b.length - start && a[a.length - 1 - end] === b[b.length - 1 - end]) {
+    end++;
+  }
+  const [x, y] = [a.slice(start, a.length - end), b.slice(start, b.length - end)];
+  const out: Array<{ sign: '-' | '+' | ' '; text: string }> = [];
+  if (x.length * y.length > 2_000_000) {
+    x.forEach((text) => out.push({ sign: '-', text }));
+    y.forEach((text) => out.push({ sign: '+', text }));
+    return out;
+  }
+  // Longest common part, from the back, so that reading it forwards is simple.
+  const long = Array.from({ length: x.length + 1 }, () => new Uint32Array(y.length + 1));
+  for (let i = x.length - 1; i >= 0; i--) {
+    for (let j = y.length - 1; j >= 0; j--) {
+      long[i][j] = x[i] === y[j] ? long[i + 1][j + 1] + 1 : Math.max(long[i + 1][j], long[i][j + 1]);
+    }
+  }
+  let [i, j] = [0, 0];
+  while (i < x.length || j < y.length) {
+    if (i < x.length && j < y.length && x[i] === y[j]) {
+      out.push({ sign: ' ', text: x[i++] });
+      j++;
+    } else if (j >= y.length || (i < x.length && long[i + 1][j] >= long[i][j + 1])) {
+      out.push({ sign: '-', text: x[i++] });
+    } else {
+      out.push({ sign: '+', text: y[j++] });
+    }
+  }
+  return out;
+}

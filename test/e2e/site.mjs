@@ -251,3 +251,32 @@ kind: Story
   'content/pages/about.md': post(`title: About the bakery\ndescription: Who we are.\ndraft: false\n`, `Three bakers, one oven, no hurry.`),
   'content/pages/legal.md': `+++\ntitle = "Terms"\n+++\n\nThe small print.\n`,
 };
+
+/** An Astro site that was never set up. */
+export const newSite = {
+  'package.json': '{ "name": "new-site", "dependencies": { "astro": "^7.0.0" } }\n',
+  'README.md': '# New site\n',
+  'src/content.config.ts': `import { defineCollection, z } from 'astro:content';
+import { glob } from 'astro/loaders';
+import { LEVELS } from './levels';
+
+const guides = defineCollection({
+  loader: glob({ pattern: '**/*.md', base: './src/content/guides' }),
+  schema: ({ image }) => z.object({
+    title: z.string(),
+    summary: z.string().describe('One or two sentences'),
+    pubDate: z.coerce.date(),
+    cover: image().optional(),
+    level: z.enum(LEVELS).default('Easy'),
+    tags: z.array(z.string()).default([]),
+    ratings: z.record(z.string(), z.number()).optional(),
+  }),
+});
+export const collections = { guides };
+`,
+  'src/levels.ts': "export const LEVELS = ['Easy', 'Hard'] as const;\n",
+  'src/assets/oven.svg': svg('#f2dcb8', '#a8622a', loaf),
+  'src/content/guides/first.md': post('title: Your first loaf\nsummary: Start here.\npubDate: 2026-04-01\ncover: ../../assets/oven.svg\nlevel: Easy\n', 'Flour first.'),
+  'src/content/guides/second.md': post('title: Your second loaf\nsummary: Go on.\npubDate: 2026-05-01\nlevel: Hard\n', 'More flour.'),
+  'notes/ideas.md': 'Not a page of the site.\n',
+};

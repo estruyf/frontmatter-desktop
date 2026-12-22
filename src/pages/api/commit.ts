@@ -1,5 +1,5 @@
 import type { APIRoute } from 'astro';
-import { isMedia, isSafePath, isWritablePath } from '../../core/paths';
+import { basename, isMedia, isSafePath, isWritablePath } from '../../core/paths';
 import type { FileChange } from '../../core/types';
 import { openSite, saveSite } from '../../server/github';
 import { BadRequest, branchFrom, readBody, repoFrom, withToken } from '../../server/respond';
@@ -17,7 +17,8 @@ export const POST: APIRoute = (context) =>
     const others = files.filter((f) => !isWritablePath(f.path) && !(f.remove && isMedia(f.path)));
     if (others.length > 0) {
       const { config } = await openSite(token, owner, repo, branch);
-      if (!others.every((f) => !f.remove && typeof f.content === 'string' && config.dataFiles.some((d) => d.file === f.path))) {
+      // The settings can name commands, so they only go through /api/settings.
+      if (!others.every((f) => !f.remove && basename(f.path) !== 'frontmatter.json' && typeof f.content === 'string' && config.dataFiles.some((d) => d.file === f.path))) {
         throw new BadRequest(`“${others[0].path}” can not be saved from here.`);
       }
     }

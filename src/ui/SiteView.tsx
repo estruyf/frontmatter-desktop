@@ -34,7 +34,7 @@ export function SiteView({ site, pages, workspace, onRun }: Props) {
       <div className="list-head">
         <h1>Site</h1>
         <span className="grow" />
-        <button className="button" onClick={() => setEditing(true)}><Settings size={15} /> Settings</button>
+        <button className="button" onClick={() => setEditing(true)}><Settings size={15} /> Start settings</button>
         {state === 'running' && <button className="button" onClick={() => void workspace.restart()}><RotateCw size={15} /> Restart</button>}
         {(state === 'running' || status?.server.state === 'starting') && <button className="button" onClick={() => void workspace.stop()}><Square size={15} /> Stop</button>}
         {(state === 'running' || state === 'failed' || workspace.ready) && <button className="button" title="Download the site from GitHub again and start it" onClick={() => void workspace.open()}><Play size={15} /> Get the latest</button>}

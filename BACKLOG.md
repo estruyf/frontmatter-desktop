@@ -10,6 +10,8 @@ Not planned yet, most useful first.
 
 ## Settings
 
+- **Change settings that are in other files**: extended ones, and the parts in `.frontmatter/config`. Now only `frontmatter.json` itself can be changed.
+- Data files, taxonomies and field groups in the settings editor.
 - **`frontmatter.config.js`.** A site can build its settings with JavaScript, and those are skipped now, with a notice. The code can't run in the Worker. It can run in the site's own container, which is already where its scripts run: read the settings without it first, and offer to load the rest once the site is started. Remember the result per commit, so it isn't needed on every visit.
 - Settings extended from a URL (`frontMatter.extends`).
 - Page folders with `{{placeholders}}`, and Hexo post asset folders.

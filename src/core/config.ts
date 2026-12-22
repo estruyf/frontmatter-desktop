@@ -11,6 +11,8 @@ const KEY = 'frontMatter.';
 const CONFIG_FILE = 'frontmatter.json';
 
 export class ConfigError extends Error {}
+/** The repository is fine, but was never set up. */
+export class NoConfigError extends ConfigError {}
 
 export const DEFAULT_CONTENT_TYPE: ContentType = {
   name: 'default',
@@ -304,7 +306,7 @@ function pageFolders(list: Raw[], i18n: Raw[], root: string, notices: string[]):
   return out;
 }
 
-const stripWorkspace = (p: string) => p.replace('[[workspace]]', '').replace(/\\/g, '/').replace(/^\/+/, '');
+export const stripWorkspace = (p: string) => p.replace('[[workspace]]', '').replace(/\\/g, '/').replace(/^\/+/, '');
 const array = <T = Raw>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
 const unique = (v: string[]) => [...new Set(v.filter((x) => typeof x === 'string'))].sort((a, b) => a.localeCompare(b));
 

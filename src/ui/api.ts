@@ -1,5 +1,5 @@
 import { basename, isInside } from '../core/paths';
-import type { FileChange, Site } from '../core/types';
+import type { FileChange, SettingsInfo, Site } from '../core/types';
 
 export interface Repo {
   owner: string;
@@ -16,7 +16,7 @@ export interface RepoList {
 }
 
 export class ApiError extends Error {
-  constructor(message: string, readonly status: number, readonly conflicts: string[] = [], readonly draft?: string) {
+  constructor(message: string, readonly status: number, readonly conflicts: string[] = [], readonly draft?: string, readonly setup = false) {
     super(message);
   }
 }
@@ -35,12 +35,12 @@ async function call<T>(url: string, init?: RequestInit, retried = false): Promis
   } catch {
     throw new ApiError('No connection. Your changes are still here; try again when you are back online.', 0);
   }
-  const body = (await res.json().catch(() => ({}))) as { error?: string; conflicts?: string[]; draft?: string; stale?: string };
+  const body = (await res.json().catch(() => ({}))) as { error?: string; conflicts?: string[]; draft?: string; setup?: boolean; stale?: string };
   if (res.status === 401 && !retried && (await refresh(body.stale).catch(() => false))) {
     return call(url, init, true);
   }
   if (!res.ok) {
-    throw new ApiError(body.error ?? `Something went wrong (${res.status}).`, res.status, body.conflicts, body.draft);
+    throw new ApiError(body.error ?? `Something went wrong (${res.status}).`, res.status, body.conflicts, body.draft, body.setup);
   }
   return body as T;
 }
@@ -120,6 +120,9 @@ export async function getAsset(site: Site, path: string, sha: string): Promise<B
   }
   return res.blob();
 }
+export const getSettings = (ref: Ref) => call<SettingsInfo>(`/api/settings?${query(ref)}`);
+export const saveSettings = (ref: Ref, file: Pick<SettingsInfo, 'path' | 'sha'>, text: string, message: string) =>
+  post<{ sha: string }>('/api/settings', { ...place(ref), path: file.path, baseSha: file.sha, text, message });
 export const signOut = () => fetch('/api/auth/logout', { method: 'POST' }).then(() => location.assign('/'));
 
 export const workspaceGet = <T>(site: Site, action: string, more: Record<string, string> = {}) => call<T>(`/api/workspace/${action}?${query(place(site), more)}`);

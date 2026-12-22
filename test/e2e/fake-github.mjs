@@ -161,11 +161,7 @@ export function createGitHub({ files, id = 'demo', owner = 'demo', repo = 'my-si
   const routes = [
     ['GET', /^\/user$/, () => ({ id: 1000 + (Number(id.replace(/\D/g, '')) || 0), login: state.login, name: 'Demo user', avatar_url: '' })],
     ['GET', /^\/user\/installations$/, () => ({ installations: state.installed ? [{ id: 1 }] : [] })],
-    ['GET', /^\/user\/installations\/1\/repositories$/, () => ({ repositories: [info, { ...info, name: 'no-config', pushed_at: '2026-01-01T00:00:00Z' }] })],
-    ['GET', /^\/repos\/[^/]+\/no-config$/, () => ({ ...info, name: 'no-config' })],
-    ['GET', /^\/repos\/[^/]+\/no-config\/git\/ref\/heads\/main$/, () => ({ object: { sha: 'e'.repeat(40) } })],
-    ['GET', /^\/repos\/[^/]+\/no-config\/git\/commits\//, () => ({ tree: { sha: 'e'.repeat(40) } })],
-    ['GET', /^\/repos\/[^/]+\/no-config\/git\/trees\//, () => ({ truncated: false, tree: [] })],
+    ['GET', /^\/user\/installations\/1\/repositories$/, () => ({ repositories: [info, ...(repos.some((r) => r.repo === 'new-site') ? [{ ...info, name: 'new-site', pushed_at: '2026-01-01T00:00:00Z' }] : [])] })],
     ...repos.flatMap((r) => r.routes),
     // Repositories the app has no access to look like they don't exist.
     ['GET', /^\/repos\/[^/]+\/secret$/, () => null],

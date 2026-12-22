@@ -2,9 +2,10 @@
 
 Front Matter CMS in the browser: sign in with GitHub, pick a repository, and work on your site. It reads the same `frontmatter.json` as the VS Code extension.
 
-- **Content**: search and filter your pages, create, edit and delete them. Save a draft and go on later, or publish. Publishing is one commit.
+- **Content**: search and filter your pages, create, edit and delete them. Save a draft and go on later, or publish. Publishing is one commit, also for several pages: the button at the top lists everything you changed.
 - **Media, Snippets, Data, Taxonomy**: the other dashboards.
 - **Site**: runs your site's own dev server and shows it next to the text, with changes you have not saved yet.
+- **Settings**: content types, folders, snippets and the general settings in `frontmatter.json`. A repository without that file gets a setup screen that looks at what is there.
 - **Scripts**: your custom scripts, with questions, field updates and the files they make.
 
 This is a first version, meant to try out with a few people.
@@ -36,7 +37,9 @@ Try it on a test repository first: publishing commits straight to the branch.
 
 ## Putting it online
 
-Online, every person and site gets its own Cloudflare container. You need the Workers Paid plan, and Docker running on your computer to build the container image.
+Online, every person and site gets its own Cloudflare container. You need the Workers Paid plan, also without containers: the free plan allows 50 requests to GitHub at a time, and too little computing time for a site with many pages. To build the container image, Docker has to run on your computer.
+
+You can start without containers and add them later. See the end of this part.
 
 Only the GitHub accounts you name in `ALLOWED_USERS` can use it. Without that list, nobody can sign in: anyone who gets in can start containers that you pay for.
 
@@ -68,7 +71,20 @@ Only the GitHub accounts you name in `ALLOWED_USERS` can use it. Without that li
 
 A container stops ten minutes after the last request, and at most ten run at once (`max_instances`). When it stops, its copy of the site is gone; the next start downloads it again. Changing the client secret signs everyone out and makes saved variables unreadable.
 
-Without containers, `npm run build && npx wrangler deploy` gives you everything except **Site** and scripts.
+### Without containers
+
+This gives you everything except **Site** and scripts. It needs no Docker, and only the domain of the app. Create the GitHub App as above, and then:
+
+```sh
+npx wrangler login
+npx wrangler secret put GITHUB_CLIENT_ID
+npx wrangler secret put GITHUB_CLIENT_SECRET
+npx wrangler secret put GITHUB_APP_SLUG
+npx wrangler secret put ALLOWED_USERS
+npm run build && npx wrangler deploy --domain app.example.com
+```
+
+To add containers later, follow the steps above from the second domain on. The app keeps its name and secrets.
 
 ## How it works
 
@@ -78,11 +94,13 @@ Without containers, `npm run build && npx wrangler deploy` gives you everything 
 - **GitHub decides on access.** Every request uses the signed-in person's own token, limited to repositories where the app is installed.
 - **Saving changes only what you changed.** Only the lines of an edited field are rewritten, so comments, order and quotes in the rest of the front matter stay. The text and new images go into the same commit.
 - **Nobody's work is overwritten.** If someone else changed the file, edits to different fields are combined. For the same field, or the text, you choose.
-- **Only content can be written.** The server accepts Markdown files, PNG, JPEG, GIF, WebP and AVIF images up to 8 MB, MP4 and WebM videos up to 15 MB, and the data files named in the site's settings. It refuses everything else, such as workflows and scripts.
+- **Only content can be written.** The server accepts Markdown files, PNG, JPEG, GIF, WebP and AVIF images up to 8 MB, MP4 and WebM videos up to 15 MB, and the data files named in the site's settings. It refuses everything else, such as workflows and scripts. `frontmatter.json` can only be changed under Settings.
+- **Changing settings leaves the rest of the file alone.** Comments and order stay, and you see the changed lines before you save. The server refuses a change that adds a script or another command, because those run on the computers of everyone who works on the site. Add them in VS Code.
+- **Astro's collections are read, not run.** The app parses `src/content.config.ts` and the local files it imports, and makes fields from the Zod schemas. What has no counterpart in a form is listed.
 - **A draft is a branch.** "Save draft" puts the page and its new images on a branch of their own, `frontmatter-drafts/<page>-<code>`, in the repository the page is in. Everyone who can open the site sees it as "Unpublished changes". Publishing commits the page to the site's branch and removes the draft. Draft commits say `[skip ci]`, so a GitHub workflow that runs on every push doesn't deploy them. Some hosts make a preview of every branch and may ignore that.
 - **Images go in the way your site wants.** Adding an image or video offers the snippets marked with `isMediaSnippet`, filled in with the caption the extension saved. As in the extension, `[[caption]]` is escaped for HTML and `[[&mediaUrl]]` is not.
 - **Submodules work.** Changes are committed to the submodule's own repository, and the site's repository then points at that commit. The app needs access to both.
-- **Variables for your site** (API keys and the like) are set under Site → Settings. The server encrypts them and your browser keeps the result.
+- **Variables for your site** (API keys and the like) are set under Site → Start settings. The server encrypts them and your browser keeps the result.
 
 | Folder | What is in it |
 | --- | --- |
@@ -108,6 +126,7 @@ npm run test:e2e -- upload    # only scenarios with "upload" in their name
 The plans are in [BACKLOG.md](BACKLOG.md).
 
 - Changing titles and captions of images, renaming or merging tags, and renaming or moving pages.
+- Changing settings in other files: `extends`, and `.frontmatter/config`. They are shown, but locked. The same goes for scripts, data files and taxonomies in `frontmatter.json`.
 - Editing these field types: `block`, `json`, `file`, `dataFile`, `contentRelationship`, `customField`. They are shown, but locked.
 - Editing fields in TOML or JSON front matter. The text can be edited.
 - Settings extended from a URL, and `frontmatter.config.js`.

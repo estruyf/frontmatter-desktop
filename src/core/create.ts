@@ -180,6 +180,8 @@ export function newFile(data: FrontMatterData, body: string, config: SiteConfig)
 export function previewPath(path: string, data: FrontMatterData, type: ContentType, folder: PageFolder | undefined, config: SiteConfig): string {
   const { naming, preview } = config;
   let base = (type.previewPath || folder?.previewPath || preview.path) ?? '';
+  // The extension writes a fixed path in quotes when it makes one from an Astro collection.
+  base = base.replace(/^'([^']*)'$/, '$1');
   const name = stem(path);
   const isIndex = name.toLowerCase() === 'index' || name === '_index';
   const title = String(data[config.seo.titleField] ?? '');
