@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { ExternalLink, Play, Trash2 } from 'lucide-react';
+import { ExternalLink, MonitorPlay, Play, Trash2 } from 'lucide-react';
 import { folderFor } from '../core/config';
 import { previewPath } from '../core/create';
 import { formatDate } from '../core/dates';
@@ -55,6 +55,7 @@ export function Editor({ site, page, draft, setDraft, onSaved, nonce, workspace,
   const [snippet, setSnippet] = useState<{ selection: string; insert: (text: string) => void } | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [side, setSide] = useState<'fields' | 'site'>('fields');
+  const sidePanel = useRef<HTMLElement>(null);
   const messageDialog = useRef<HTMLDialogElement>(null);
   const reserved = useRef(new Set<string>());
 
@@ -214,6 +215,15 @@ export function Editor({ site, page, draft, setDraft, onSaved, nonce, workspace,
     setClash(null);
   };
 
+  const startSite = () => {
+    setSide('site');
+    void workspace.open();
+    // On a small screen the site is below the text.
+    if (matchMedia('(max-width: 900px)').matches) {
+      requestAnimationFrame(() => sidePanel.current?.scrollIntoView());
+    }
+  };
+
   const what = [...Object.keys(draft.changes).map((k) => type.fields.find((f) => f.name === k)?.title || k), ...(draft.body !== parsed.body ? ['text'] : [])];
   return (
     <ImagesContext value={images}>
@@ -235,6 +245,9 @@ export function Editor({ site, page, draft, setDraft, onSaved, nonce, workspace,
               setDraft(path, (d) => d && fresh(d.sha, d.original, d.revision + 1));
             }
           }}>Discard</button>}
+          {workspace.available && side === 'fields' && (workspace.state === 'off' || workspace.state === 'failed') && (
+            <button className="button" title="Run your site and show this page next to the text" onClick={startSite}><MonitorPlay size={15} /> Start site</button>
+          )}
           {scripts.length > 0 && workspace.available && (
             <details className="menu" onClick={(e) => (e.target as HTMLElement).closest('button') && (e.currentTarget.open = false)} onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && (e.currentTarget.open = false)}>
               <summary className="button"><Play size={15} /> Scripts</summary>
@@ -297,7 +310,7 @@ export function Editor({ site, page, draft, setDraft, onSaved, nonce, workspace,
             )}
           </section>
 
-          <aside className="fields" aria-label={side === 'site' ? 'Site' : 'Fields'}>
+          <aside ref={sidePanel} className="fields" aria-label={side === 'site' ? 'Site' : 'Fields'}>
             {workspace.available && (
               <div className="tabs" role="group" aria-label="Side">
                 <button aria-pressed={side === 'fields'} onClick={() => setSide('fields')}>Fields</button>

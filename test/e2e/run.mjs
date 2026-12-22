@@ -318,6 +318,30 @@ const scenarios = {
     await page.getByRole('button', { name: 'Start the site' }).waitFor();
   },
 
+  async 'start the site from a post, also one that is not saved yet'(t) {
+    const { page, github } = t;
+    await openLoaf(t);
+    await page.screenshot({ path: `${OUT}start-from-post.png` });
+    await page.getByRole('button', { name: 'Start site' }).click();
+    await site(page).getByRole('heading', { name: 'Our country loaf, step by step' }).waitFor({ timeout: 20000 });
+    await page.getByRole('group', { name: 'Side' }).getByRole('button', { name: 'Fields' }).click();
+    assert.equal(await page.getByRole('button', { name: 'Start site' }).count(), 0, 'it already runs');
+    await page.getByRole('button', { name: /Site running/ }).click();
+    await page.getByRole('button', { name: 'Stop' }).click();
+    await page.getByRole('button', { name: 'Start the site' }).waitFor();
+    await tab(t, 'Content');
+    await page.getByRole('button', { name: 'New page' }).click();
+    await page.getByLabel('Title', { exact: true }).fill('Fresh today');
+    await page.getByRole('dialog').getByRole('button', { name: 'Create' }).click();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole('button', { name: 'Start site' }).click();
+    await site(page).getByRole('heading', { name: 'Fresh today' }).waitFor({ timeout: 20000 });
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: `${OUT}start-phone.png` });
+    assert.ok((await page.locator('iframe').boundingBox()).y < 600, 'the site is in view');
+    assert.equal(github.history().length, 1);
+  },
+
   async 'a script asks questions and fills in a field'(t) {
     const { page, github } = t;
     await openLoaf(t);

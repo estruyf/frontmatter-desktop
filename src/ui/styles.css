@@ -139,7 +139,7 @@ textarea { resize: vertical; field-sizing: content; min-height: 4.2em; max-heigh
 .preview table { border-collapse: collapse; display: block; overflow: auto; }
 .preview td, .preview th { border: 1px solid var(--line); padding: 5px 9px; }
 
-.fields { display: grid; gap: 18px; }
+.fields { display: grid; gap: 18px; scroll-margin-top: 175px; }
 .field { display: grid; gap: 5px; min-width: 0; }
 .field label, .field .label { font-weight: 550; }
 .required { color: var(--bad); }
