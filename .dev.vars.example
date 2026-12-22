@@ -1,4 +1,4 @@
-# Copy to .dev.vars. The README explains how to create the GitHub App.
+# `npm run dev` creates .dev.vars for you. Only copy this file to use an existing GitHub App.
 GITHUB_CLIENT_ID=
 GITHUB_CLIENT_SECRET=
 GITHUB_APP_SLUG=

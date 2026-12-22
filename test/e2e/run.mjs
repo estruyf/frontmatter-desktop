@@ -4,7 +4,8 @@
 //   npm run test:e2e -- save    only scenarios with "save" in their name
 
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
@@ -607,6 +608,50 @@ const scenarios = {
     assert.ok([401, 403].includes((await fetch(`${t.runner}/w/${'a'.repeat(24)}/status`)).status));
   },
 
+  async 'first start: create the GitHub App, then sign in with it'(t) {
+    const { page, github } = t;
+    const file = join(folder, 'first-start.vars');
+    // While the page waits for the editor to start, and after it stopped.
+    t.expected = /ERR_CONNECTION_REFUSED/;
+    const api = vars.GITHUB_API_URL;
+    writeFileSync(file, `# Mine\nGITHUB_API_URL=${api}\nGITHUB_WEB_URL=${api}\nGITHUB_CLIENT_ID=\n`);
+    const port = 20000 + Math.floor(Math.random() * 20000);
+    const dev = spawn(process.execPath, ['scripts/dev.mjs'], { env: { ...process.env, FM_VARS_FILE: file, PORT: String(port) } });
+    let output = '';
+    [dev.stdout, dev.stderr].forEach((s) => s.on('data', (d) => (output += d)));
+    try {
+      const url = `http://localhost:${port}`;
+      while (!output.includes(url)) {
+        assert.equal(dev.exitCode, null, output);
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      assert.equal((await fetch(`${url}/created?code=code_x_app&state=guessed`)).status, 400);
+      await page.goto(url);
+      await page.screenshot({ path: `${OUT}setup.png` });
+      await page.getByLabel('Organization').fill('bakery-org');
+      await page.getByRole('button', { name: 'Continue on GitHub' }).click();
+      await page.getByRole('link', { name: 'Sign in with GitHub' }).waitFor({ timeout: 30000 });
+      const { manifest } = github;
+      assert.equal(manifest.from, '/organizations/bakery-org/settings/apps/new');
+      assert.deepEqual(manifest.default_permissions, { contents: 'write', metadata: 'read' });
+      assert.equal(manifest.public, false);
+      const kept = readFileSync(file, 'utf8');
+      assert.match(kept, /^# Mine\n[^]*GITHUB_CLIENT_ID=Iv1\.made\nGITHUB_CLIENT_SECRET=made-secret\nGITHUB_APP_SLUG=made-here\n$/);
+      assert.ok(!kept.includes('PRIVATE'));
+      assert.equal(statSync(file).mode & 0o077, 0, 'only readable by its owner');
+      assert.ok(!output.includes('made-secret'));
+      // GitHub only accepts the address the app was registered with.
+      const login = await fetch(`${url}/api/auth/login`, { redirect: 'manual' });
+      assert.ok(manifest.callback_urls.includes(new URL(login.headers.get('location')).searchParams.get('redirect_uri')));
+      await page.getByRole('link', { name: 'Sign in with GitHub' }).click();
+      await page.getByRole('button', { name: /my-site/ }).waitFor();
+      assert.match(await page.getByRole('link', { name: 'Add another repository' }).getAttribute('href'), /\/apps\/made-here\/installations\/new$/);
+    } finally {
+      dev.kill('SIGINT');
+      await new Promise((r) => (dev.exitCode === null ? dev.once('exit', r) : r()));
+    }
+  },
+
   async 'phone'(t) {
     await t.page.setViewportSize({ width: 390, height: 844 });
     await t.page.screenshot({ path: `${OUT}phone-list.png` });
@@ -650,8 +695,9 @@ async function runOne([name, run], index) {
     await page.getByRole('link', { name: 'Sign in with GitHub' }).click();
     await page.getByRole('button', { name: /my-site/ }).click();
     await page.getByRole('heading', { name: 'Content' }).waitFor();
-    await run({ page, context, github: own, url: app.url, runner: app.runner });
-    assert.deepEqual(problems, [], 'errors in the browser console');
+    const t = { page, context, github: own, url: app.url, runner: app.runner };
+    await run(t);
+    assert.deepEqual(problems.filter((p) => !t.expected?.test(p)), [], 'errors in the browser console');
     console.log(`✓ ${name}`);
   } catch (e) {
     failed++;

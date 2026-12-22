@@ -20,21 +20,15 @@ This opens a sample site on http://127.0.0.1:4322, with a fake GitHub on your ow
 
 ## Use it with real repositories
 
-1. Create a GitHub App at https://github.com/settings/apps/new:
+```sh
+npm run dev
+```
 
-   | Setting | Value |
-   | --- | --- |
-   | Callback URL | `http://localhost:4330/api/auth/callback`, and `https://<your domain>/api/auth/callback` once deployed |
-   | Expire user authorization tokens | On |
-   | Request user authorization (OAuth) during installation | Off. That flow has no `state` value, so the app refuses it |
-   | Setup URL | `https://<your domain>/app` (`http://localhost:4330/app` while developing) |
-   | Webhook → Active | Off |
-   | Repository permissions → Contents | Read and write. "Metadata: read" is added by itself |
-   | Where can this app be installed | "Any account" if other people will use it |
+The first time, this opens a page that creates a GitHub App for you: confirm its name on GitHub, and the credentials land in `.dev.vars`. Git ignores that file; keep it that way. Then sign in and choose the repositories the app may use.
 
-2. Generate a client secret on the app's page.
-3. Copy `.dev.vars.example` to `.dev.vars` and fill in the client ID, the secret, and the app's slug (the last part of its public address, `github.com/apps/<slug>`). Git ignores `.dev.vars`; keep it that way.
-4. Run `npm run dev`, open http://localhost:4330 and sign in. The app asks you to install it on the repositories you want to edit.
+The app is private, so it can only be installed on the account that owns it. If your repositories belong to an organization, enter that on the setup page. A submodule needs the same: give the app access to that repository too.
+
+To start over, delete the app in [your GitHub Apps](https://github.com/settings/apps) and remove `.dev.vars`.
 
 Try it on a test repository first: saving commits straight to the branch.
 
@@ -44,9 +38,21 @@ Try it on a test repository first: saving commits straight to the branch.
 
 Online, every person and site gets its own Cloudflare container. You need the Workers Paid plan, and Docker running on your computer to build the container image.
 
+1. Create a second GitHub App for the online version at https://github.com/settings/apps/new, and generate a client secret for it:
+
+   | Setting | Value |
+   | --- | --- |
+   | Callback URL | `https://<your domain>/api/auth/callback` |
+   | Expire user authorization tokens | On |
+   | Request user authorization (OAuth) during installation | Off. That flow has no `state` value, so the app refuses it |
+   | Setup URL | `https://<your domain>/app`, with "Redirect on update" on |
+   | Webhook → Active | Off |
+   | Repository permissions → Contents | Read and write. "Metadata: read" is added by itself |
+   | Where can this app be installed | "Any account" if other people will use it |
+
 1. Have two domains on Cloudflare: one for the app, and a **separate** one for running sites, so a site's code can't get at the app's cookies. Give the second one a proxied wildcard DNS record (`*`).
-2. Fill in `routes` and `PREVIEW_HOST` in `wrangler.production.jsonc`.
-3. Deploy, and set the secrets once:
+1. Fill in `routes` and `PREVIEW_HOST` in `wrangler.production.jsonc`.
+1. Deploy, and set the secrets once:
 
    ```sh
    npm run deploy

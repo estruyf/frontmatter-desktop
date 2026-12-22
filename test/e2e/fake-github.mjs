@@ -171,6 +171,17 @@ export function createGitHub({ files, id = 'demo', owner = 'demo', repo = 'my-si
       res.writeHead(status, { 'content-type': 'application/json' });
       res.end(JSON.stringify(value));
     };
+    if (req.method === 'POST' && /^\/(organizations\/[\w-]+\/)?settings\/apps\/new$/.test(url.pathname)) {
+      state.manifest = { ...JSON.parse(body.manifest), from: url.pathname };
+      const back = new URL(state.manifest.redirect_url);
+      back.searchParams.set('code', `code_${id}_app`);
+      back.searchParams.set('state', url.searchParams.get('state'));
+      res.writeHead(302, { location: back.href });
+      return res.end();
+    }
+    if (req.method === 'POST' && url.pathname === `/app-manifests/code_${id}_app/conversions`) {
+      return send(201, { id: 1, slug: 'made-here', name: state.manifest.name, client_id: 'Iv1.made', client_secret: 'made-secret', webhook_secret: null, pem: 'PRIVATE' });
+    }
     if (url.pathname === '/login/oauth/authorize') {
       const back = new URL(url.searchParams.get('redirect_uri'));
       back.searchParams.set('code', `code_${id}_`);
@@ -224,8 +235,10 @@ export async function serve(accounts) {
     for await (const c of req) {
       chunks.push(c);
     }
-    const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : undefined;
-    const marked = body?.code ?? body?.refresh_token ?? req.headers.authorization ?? '';
+    const text = Buffer.concat(chunks).toString();
+    const form = /urlencoded/.test(req.headers['content-type'] ?? '');
+    const body = form ? Object.fromEntries(new URLSearchParams(text)) : text ? JSON.parse(text) : undefined;
+    const marked = /^\/app-manifests\/(.*)\//.exec(url.pathname)?.[1] ?? body?.code ?? body?.refresh_token ?? req.headers.authorization ?? '';
     const id = /(?:code|gh[ur])_([^_]+)_/.exec(marked)?.[1] ?? url.searchParams.get('account') ?? req.headers['x-account'];
     (accounts.find((a) => a.id === id) ?? accounts[0]).handle(req, res, url, body);
   });

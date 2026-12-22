@@ -28,6 +28,8 @@ async function policy(html: string, nonce: string): Promise<string> {
     // and the code editor's (by nonce) are allowed.
     DEV ? "style-src 'self' 'unsafe-inline'" : `style-src 'self' 'nonce-${nonce}' ${await hashes(inline.style)}`.trim(),
     "style-src-attr 'unsafe-inline'",
+    // Vite waits in a worker for the dev server to come back.
+    ...(DEV ? ["worker-src 'self' blob:"] : []),
     // Posts may show images from anywhere; blob: is an image waiting to be saved.
     "img-src 'self' https: data: blob:",
     "connect-src 'self'",
