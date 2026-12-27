@@ -1,16 +1,17 @@
 import { frameworks } from '../core/frameworks';
 import { dirname, isInside, relative } from '../core/paths';
 import { setAt } from '../core/jsonc';
-import { plainPath, workspacePath } from '../core/settings';
+import { originOf, plainPath, workspacePath } from '../core/settings';
 import { PathText, Select, Switch, Text } from './Form';
 import { fileTypes, type PanelProps, Prefix } from './TypesEditor';
 
 const key = (name: string) => `frontMatter.${name}`;
 
-export function GeneralEditor({ site, info, raw, disabled, onEdit }: PanelProps) {
+export function GeneralEditor({ site, info, sources, file, disabled, onEdit }: PanelProps) {
   const { config } = site;
-  const get = (name: string) => raw[key(name)];
-  const set = (name: string, value: unknown) => onEdit((t) => setAt(t, [key(name)], value));
+  // Each setting is read from, and goes back to, the file it is in; a new one to the main file.
+  const get = (name: string) => originOf(sources, key(name))?.raw[key(name)];
+  const set = (name: string, value: unknown) => onEdit((t) => setAt(t, [key(name)], value), originOf(sources, key(name))?.path ?? file);
   const text = (name: string) => (v: string) => set(name, v || undefined);
   const number = (name: string) => (v: string) => set(name, v === '' ? undefined : Number(v));
   const root = dirname(info.path);

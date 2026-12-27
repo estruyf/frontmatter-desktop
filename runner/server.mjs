@@ -13,7 +13,7 @@ import { existsSync } from 'node:fs';
 import { lstat, mkdir, readdir, readFile, readlink, realpath, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import { createServer, request as httpRequest } from 'node:http';
 import { connect } from 'node:net';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
@@ -31,10 +31,16 @@ const inside = (root, path) => path === root || path.startsWith(root + sep);
 const plain = (text) => text.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\r(?!\n)/g, '\n');
 
 export class Workspace {
-  constructor(dir, { onUse = () => {} } = {}) {
+  /**
+   * `inPlace`: the folder is the person's own copy of the site, on their own computer.
+   * Nothing is downloaded into it or cleared from it, programs get the person's own
+   * environment, and a script can run without the site being started.
+   */
+  constructor(dir, { onUse = () => {}, inPlace = false } = {}) {
     this.dir = dir;
     this.onUse = onUse;
-    this.phase = 'new';
+    this.inPlace = inPlace;
+    this.phase = inPlace ? 'ready' : 'new';
     this.error = null;
     this.server = { state: 'off', port: null, base: '/', error: null };
     this.lines = [];
@@ -84,6 +90,10 @@ export class Workspace {
     const { PATH, HOME, USER, LANG, TMPDIR, PUPPETEER_SKIP_DOWNLOAD, PUPPETEER_EXECUTABLE_PATH } = process.env;
     // Only what a program needs to run. Everything else, such as keys in the runner's own
     // environment, stays out of reach of the site's code.
+    if (this.inPlace) {
+      const own = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(ELECTRON_|FM_)/.test(k)));
+      return { ...own, NO_COLOR: '1', BROWSER: 'none', ASTRO_TELEMETRY_DISABLED: '1', NEXT_TELEMETRY_DISABLED: '1', ...this.spec?.env };
+    }
     const base = { PATH, HOME, USER, LANG: LANG ?? 'C.UTF-8', TMPDIR, PUPPETEER_SKIP_DOWNLOAD, PUPPETEER_EXECUTABLE_PATH, NO_COLOR: '1', BROWSER: 'none', ASTRO_TELEMETRY_DISABLED: '1', NEXT_TELEMETRY_DISABLED: '1' };
     return { ...Object.fromEntries(Object.entries(base).filter(([, v]) => v !== undefined)), ...this.spec?.env };
   }
@@ -97,7 +107,7 @@ export class Workspace {
     this.error = null;
     void this.queue(async () => {
       try {
-        const fresh = this.spec?.version !== spec.version || !existsSync(join(this.dir, '.git'));
+        const fresh = !this.inPlace && (this.spec?.version !== spec.version || !existsSync(join(this.dir, '.git')));
         await this.stopServer();
         this.spec = spec;
         if (fresh) {
@@ -227,6 +237,13 @@ export class Workspace {
     if (!command) {
       return;
     }
+    if (this.inPlace) {
+      // Their own packages: only installed when there are none yet.
+      if (!existsSync(join(this.root, 'node_modules'))) {
+        await this.command('install', command);
+      }
+      return;
+    }
     const hash = createHash('sha256').update(command);
     for (const f of ['package.json', 'package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb']) {
       hash.update(await readFile(join(this.root, f)).catch(() => ''));
@@ -317,6 +334,10 @@ export class Workspace {
 
   /** Put the editor's version of files in the working copy; `null` removes one. */
   async write(files) {
+    if (this.inPlace) {
+      // Unsaved edits stay in the app: this folder only gets what the person saves.
+      return;
+    }
     for (const f of files) {
       const path = join(this.dir, String(f.path));
       const name = relative(this.dir, path);
@@ -343,6 +364,9 @@ export class Workspace {
 
   /** Files that differ from the start, with a hash of what they hold now. */
   async dirty() {
+    if (this.inPlace) {
+      return this.dirtyInPlace();
+    }
     const out = await this.git(['status', '--porcelain', '-z', '-uall', '--no-renames']);
     const map = new Map();
     for (const entry of out.split('\0').filter(Boolean)) {
@@ -353,13 +377,83 @@ export class Workspace {
     return map;
   }
 
+  /** The site's own repository and its submodules, as folders inside the site. */
+  async repos() {
+    if (!existsSync(join(this.dir, '.git'))) {
+      return [];
+    }
+    const modules = await readFile(join(this.dir, '.gitmodules'), 'utf8').catch(() => '');
+    const paths = [...modules.matchAll(/^\s*path\s*=\s*(.+?)\s*$/gm)].map((m) => m[1].replace(/\/+$/, ''));
+    return ['', ...paths.filter((p) => p && !p.split('/').includes('..') && existsSync(join(this.dir, p, '.git')))];
+  }
+
+  /** As `dirty`, in the person's own folder: asked of their own Git, submodules included.
+   *  Without Git, every file with its size and time, which is enough to see what changed. */
+  async dirtyInPlace() {
+    const map = new Map();
+    const repos = await this.repos();
+    for (const repo of repos) {
+      const { code, stdout } = await run('git', ['status', '--porcelain', '-z', '-uall', '--no-renames'], { cwd: join(this.dir, repo), env: this.env(), limit: 50_000_000 });
+      if (code !== 0) {
+        continue;
+      }
+      for (const entry of stdout.split('\0').filter(Boolean)) {
+        const path = repo ? `${repo}/${entry.slice(3)}` : entry.slice(3);
+        const info = await lstat(join(this.dir, path)).catch(() => null);
+        if (info?.isFile()) {
+          map.set(path, createHash('sha1').update(await readFile(join(this.dir, path))).digest('hex'));
+        } else if (!info) {
+          map.set(path, null);
+        }
+      }
+    }
+    if (repos.length === 0) {
+      const visit = async (dir, prefix) => {
+        for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
+          if (entry.isDirectory()) {
+            if (entry.name !== 'node_modules' && entry.name !== '.git') {
+              await visit(join(dir, entry.name), `${prefix}${entry.name}/`);
+            }
+          } else if (entry.isFile()) {
+            const info = await stat(join(dir, entry.name)).catch(() => null);
+            map.set(`${prefix}${entry.name}`, info ? `${info.size}:${info.mtimeMs}` : null);
+          }
+        }
+      };
+      await visit(this.dir, '');
+    }
+    return map;
+  }
+
+  /** The program a script names. On the person's own computer that is theirs: a path as it
+   *  is written, with `~` for their home folder, and else the one their shell would find. */
+  program(command) {
+    const given = String(command || 'node').trim();
+    if (!this.inPlace) {
+      const name = basename(given);
+      return { name, program: name === 'node' ? process.execPath : name, env: {} };
+    }
+    const path = given.startsWith('~/') ? join(process.env.HOME ?? '', given.slice(2)) : given;
+    if (isAbsolute(path) && existsSync(path)) {
+      return { name: basename(path), program: path, env: {} };
+    }
+    // A path that is not on this computer, such as Node in someone else's home folder.
+    const name = basename(path);
+    const found = (process.env.PATH ?? '').split(delimiter).map((dir) => join(dir, name)).find((p) => existsSync(p));
+    if (found) {
+      return { name, program: found, env: {} };
+    }
+    // Without Node of their own, the one this app runs on.
+    return name === 'node' ? { name, program: process.execPath, env: { ELECTRON_RUN_AS_NODE: '1' } } : { name, program: name, env: {} };
+  }
+
   /** Start a script and return its id. The arguments are the ones the extension passes. */
   script({ command, script, targets = [], answers = [] }) {
     const id = String(this.jobs.size + 1);
     const job = { id, done: false };
     this.jobs.set(id, job);
     void this.queue(async () => {
-      if (this.phase !== 'ready') {
+      if (this.phase !== 'ready' && !this.inPlace) {
         throw new Error('Start the site first.');
       }
       const file = resolve(this.root, String(script).replace(/^\[\[workspace\]\]\/?/, ''));
@@ -373,23 +467,28 @@ export class Workspace {
         ...(target?.data ? [JSON.stringify(target.data).replace(/'/g, '%27')] : []),
       ];
       // Settings often hold the path of Node on someone's computer.
-      const name = basename(String(command || 'node'));
-      const program = name === 'node' ? process.execPath : name;
+      const { name, program, env: extra } = this.program(command);
       const before = await this.dirty();
       const kept = new Map();
-      for (const path of before.keys()) {
+      // Without Git every file is in the list, and that is too much to keep.
+      const keeps = !this.inPlace || existsSync(join(this.dir, '.git'));
+      for (const path of keeps ? before.keys() : []) {
         kept.set(path, await readFile(join(this.dir, path)).catch(() => null));
       }
       this.log('script', `$ ${name} ${relative(this.root, file)}`);
       const result = { code: 0, timedOut: false, stdout: '', stderr: '' };
+      const outputs = [];
       // A bulk script runs once for every page, as in the extension.
       for (const target of targets.length > 0 ? targets : [undefined]) {
-        const one = await run(program, [file, ...argsFor(target), ...answers.map(String)], { cwd: this.root, env: this.env(), timeout: SCRIPT_TIMEOUT });
+        const one = await run(program, [file, ...argsFor(target), ...answers.map(String)], { cwd: this.root, env: { ...this.env(), ...extra }, timeout: SCRIPT_TIMEOUT });
         result.code ||= one.code ?? 1;
         result.timedOut ||= one.timedOut;
         result.stdout += one.stdout;
         result.stderr += one.stderr;
-        if (one.timedOut) {
+        job.finished = outputs.length + 1;
+        outputs.push({ path: target?.path ?? '', code: one.code ?? 1, stdout: one.stdout.replace(/\n$/, '') });
+        // One that wants to know something first asks once, not for every page.
+        if (job.stop || one.timedOut || /^\s*\{\s*"questions"/.test(one.stdout)) {
           break;
         }
       }
@@ -411,7 +510,7 @@ export class Workspace {
           skipped.push(path);
         }
       }
-      Object.assign(job, { done: true, code: result.code, timedOut: result.timedOut, stdout: result.stdout.replace(/\n$/, ''), stderr: result.stderr.slice(-4000), folder: this.dir, changed, skipped });
+      Object.assign(job, { done: true, code: result.code, timedOut: result.timedOut, stdout: result.stdout.replace(/\n$/, ''), stderr: result.stderr.slice(-4000), folder: this.dir, changed, skipped, outputs });
       Object.defineProperty(job, 'kept', { value: kept });
     }).catch((e) => Object.assign(job, { done: true, error: e.message }));
     // Results can be large; the last few are enough.
@@ -419,6 +518,14 @@ export class Workspace {
       this.jobs.set(old, { id: old, done: true, error: 'This result is no longer available.' });
     }
     return { id };
+  }
+
+  /** Don't go on to the next page or file. The one that runs now is finished. */
+  stopScript(id) {
+    const job = this.jobs.get(String(id));
+    if (job && !job.done) {
+      job.stop = true;
+    }
   }
 
   /** Put back the files a script changed. */
@@ -429,6 +536,17 @@ export class Workspace {
       const bytes = job.kept.get(path);
       if (bytes) {
         await writeFile(join(this.dir, path), bytes);
+      } else if (this.inPlace) {
+        // Their own repository, or the submodule the file is in.
+        const repo = (await this.repos()).filter((r) => r === '' || path.startsWith(`${r}/`)).sort((a, b) => b.length - a.length)[0];
+        const inner = repo ? path.slice(repo.length + 1) : path;
+        const cwd = join(this.dir, repo ?? '');
+        const tracked = repo !== undefined && !job.kept.has(path) && (await run('git', ['ls-files', '-z', '--', inner], { cwd, env: this.env() })).stdout;
+        if (tracked) {
+          await run('git', ['checkout', '-q', 'HEAD', '--', inner], { cwd, env: this.env() });
+        } else if (repo !== undefined) {
+          await rm(join(this.dir, path), { force: true });
+        }
       } else if (!job.kept.has(path) && (await this.git(['ls-files', '-z', '--', path]))) {
         await this.git(['checkout', '-q', 'HEAD', '--', path]);
       } else {
@@ -554,6 +672,14 @@ async function waitForPort(port, wanted) {
   return false;
 }
 
+/** The address the running site is shown on: a server of its own that passes requests on. */
+export async function servePreview(ws, host = '127.0.0.1', port = 0) {
+  ws.preview = createServer((req, res) => ws.proxy(req, res)).on('upgrade', (req, socket, head) => ws.upgrade(req, socket, head));
+  await new Promise((ok, no) => (ws.preview.once('error', no), ws.preview.listen(port, host, ok)));
+  ws.previewPort = ws.preview.address().port;
+  return ws;
+}
+
 /**
  * Serve workspaces over HTTP.
  * @param {{ folder: string, key?: string, port?: number, previewPort?: number, host?: string, idle?: number }} options
@@ -573,9 +699,7 @@ export async function startRunner({ folder, key, port = 0, previewPort = 0, host
     const ws = new Workspace(join(base, id), { onUse: () => (ws.used = Date.now()) });
     ws.used = Date.now();
     workspaces.set(id, ws);
-    ws.preview = createServer((req, res) => ws.proxy(req, res)).on('upgrade', (req, socket, head) => ws.upgrade(req, socket, head));
-    await new Promise((ok, no) => (ws.preview.once('error', no), ws.preview.listen(previewPort, host, ok)));
-    ws.previewPort = ws.preview.address().port;
+    await servePreview(ws, host, previewPort);
     return ws;
   };
 

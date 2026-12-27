@@ -42,6 +42,18 @@ export interface Field {
   dateFormat?: string;
   numberOptions?: { isDecimal?: boolean; min?: number; max?: number; step?: number };
   when?: WhenClause;
+  /** For `contentRelationship`: which pages, and what is kept of the one chosen. */
+  contentTypeName?: string;
+  contentTypeValue?: 'path' | 'slug';
+  sameContentLocale?: boolean;
+  /** For `dataFile`: the file, and the properties that are the value and the label. */
+  dataFileId?: string;
+  dataFileKey?: string;
+  dataFileValue?: string;
+  /** For `file`. */
+  fileExtensions?: string[];
+  /** For `customField`: the name the site's script registered the field under. */
+  customType?: string;
 }
 
 export interface ContentType {
@@ -68,6 +80,8 @@ export interface PageFolder {
   excludePaths?: string[];
   contentTypes?: string[];
   locale?: string;
+  /** Another language than the site's own: the same pages again. */
+  translation?: boolean;
   disableCreation?: boolean;
   filePrefix?: string;
   previewPath?: string;
@@ -120,7 +134,10 @@ export interface Script {
   type: 'content' | 'mediaFile' | 'mediaFolder';
   bulk?: boolean;
   contentTypes?: string[];
+  /** Another script and command for one kind of computer. */
+  environments?: Array<{ type: Platform; script: string; command: string }>;
 }
+export type Platform = 'windows' | 'macos' | 'linux';
 
 export interface SiteConfig {
   /** Folder holding frontmatter.json, repo-relative; '' at the repo root. */
@@ -152,12 +169,51 @@ export interface SiteConfig {
   preview: { path?: string; trailingSlash?: boolean };
   websiteHost?: string;
   startCommand?: string;
+  /** The site's own orders for the content list: `content.sorting`. */
+  sorting: Array<{ id: string; title: string; name: string; order: 'asc' | 'desc'; type: 'string' | 'date' | 'number' }>;
+  /** How changes go to the site's repository from a folder on this computer. */
+  git: GitRules;
   snippets: Snippet[];
   dataFiles: DataFile[];
   dataFolders: DataFolder[];
   scripts: Script[];
   /** Settings the site uses that only work in VS Code. Shown to the user. */
   notices: string[];
+}
+
+/** The extension's `frontMatter.git.*` settings. */
+export interface GitRules {
+  enabled: boolean;
+  commitMessage: string;
+  requiresCommitMessage: string[];
+  disabledBranches: string[];
+  submodule: { pull: boolean; push: boolean; branch?: string; folder?: string };
+}
+
+export interface GitChange {
+  path: string;
+  /** `folder`: a content folder (submodule) that moved to another version. */
+  state: 'new' | 'changed' | 'deleted' | 'conflict' | 'folder';
+}
+/** One repository of a folder on this computer: the site, or a content folder inside it. */
+export interface GitRepoState {
+  /** '' for the site itself. */
+  path: string;
+  /** '' when it is on no branch. */
+  branch: string;
+  remote: boolean;
+  upstream: boolean;
+  ahead: number;
+  behind: number;
+  busy: 'merge' | 'rebase' | null;
+  changes: GitChange[];
+}
+export interface GitState {
+  git: boolean;
+  /** The content folders first: the order they are published in. */
+  repos: GitRepoState[];
+  /** Set when the place it publishes to could not be asked. */
+  offline: boolean;
 }
 
 export type FrontMatterData = Record<string, unknown>;
@@ -209,10 +265,14 @@ export interface Site {
   runner: boolean;
   canPush: boolean;
   private: boolean;
+  /** Set when the site is a folder on this computer and not a repository on GitHub. */
+  local?: { name: string; folder: string; trusted: boolean; /** There is a dialog to choose files with. */ canPick?: boolean; /** What the site's own code would do here, when it is not trusted yet. */ /** The kind of computer, for scripts that differ by it. */ platform: Platform; asksTrust: string[]; /** The site's own scripts for this app, once it is trusted. */ extensions: string[] };
   config: SiteConfig;
   pages: PageFile[];
   media: MediaFile[];
   drafts: DraftFile[];
+  /** Pages that stay on top of the list. Only where they can be changed from here. */
+  pins?: string[];
 }
 
 /** The site as the server sends it: without the text of pages the browser still has. */
@@ -228,8 +288,15 @@ export interface SettingsInfo {
   /** null when there is no settings file yet. */
   sha: string | null;
   text: string;
+  /** The other files the settings are spread over: the ones the site extends, and the ones
+   *  under `.frontmatter/config`. Only where they can be changed from here. */
+  others?: Array<{ path: string; sha: string; text: string; kind: 'extends' | 'split' }>;
   /** Folders that look like content, with the front matter of some of their pages. */
   folders: Array<{ path: string; count: number; likely: boolean; heads: string[] }>;
+  /** There is a dialog to choose files and folders of the site with. */
+  canPick?: boolean;
+  /** Files that can be a script of the site. */
+  scripts: string[];
   /** Every folder in the repository. */
   directories: string[];
   framework: { id: string; folder: string } | null;

@@ -3,6 +3,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { isMedia, isWritablePath } from '../core/paths';
+import { scriptFor } from '../core/config';
 import type { FileChange, Script, Site } from '../core/types';
 import { ApiError, workspaceGet, workspacePost } from './api';
 import { type Draft, draftText, store, stored } from './site';
@@ -43,6 +44,9 @@ export interface JobResult {
   folder: string;
   changed: Array<{ path: string; base64: string | null }>;
   skipped: string[];
+  /** What was printed for each page or file; a runner of before this has it only as one text. */
+  finished?: number;
+  outputs?: Array<{ path: string; code: number; stdout: string }>;
 }
 
 export interface Workspace {
@@ -58,7 +62,9 @@ export interface Workspace {
   open: () => Promise<void>;
   restart: () => Promise<void>;
   stop: () => Promise<void>;
-  run: (script: Script, targets: Target[], answers: string[]) => Promise<JobResult>;
+  run: (script: Script, targets: Target[], answers: string[], onProgress?: (id: string, finished: number) => void) => Promise<JobResult>;
+  /** Let a run stop after the page or file it is at. Only in the desktop app. */
+  cancel: (id: string) => Promise<void>;
   /** Put back these files as they were before a script ran. */
   undo: (id: string, paths: string[]) => Promise<void>;
   /** Give the running site the files that were just saved. */
@@ -94,7 +100,18 @@ export function useWorkspace(site: Site | null, drafts: Record<string, Draft>): 
     // A new machine counts from the start again.
     const restarted = next.last < last.current;
     last.current = next.last;
-    setStatus(next);
+    // Asked every few seconds: the same answer must not draw the whole app again.
+    const { lines: _, ...state } = next;
+    const key = JSON.stringify(state);
+    setStatus((old) => {
+      if (old) {
+        const { lines: __, ...before } = old;
+        if (JSON.stringify(before) === key) {
+          return old;
+        }
+      }
+      return next;
+    });
     if (next.lines.length > 0 || restarted) {
       setLines((old) => {
         const seen = restarted ? 0 : (old.at(-1)?.n ?? 0);
@@ -226,12 +243,13 @@ export function useWorkspace(site: Site | null, drafts: Record<string, Draft>): 
     setOpening(false);
   };
 
-  const run = async (script: Script, targets: Target[], answers: string[]): Promise<JobResult> => {
+  const run = async (script: Script, targets: Target[], answers: string[], onProgress?: (id: string, finished: number) => void): Promise<JobResult> => {
     await flush();
-    const { id } = await workspacePost<{ id: string }>(site!, 'script', { script: script.script, command: script.command, targets, answers });
+    const { id } = await workspacePost<{ id: string }>(site!, 'script', { ...scriptFor(script, site!.local?.platform), targets, answers });
     for (;;) {
       await wait(400);
       const job = await workspaceGet<JobResult>(site!, 'job', { id });
+      onProgress?.(id, job.finished ?? 0);
       if (job.done) {
         if (job.error) {
           throw new Error(job.error);
@@ -250,6 +268,7 @@ export function useWorkspace(site: Site | null, drafts: Record<string, Draft>): 
     },
     restart: () => act('restart'),
     stop: () => act('stop'),
+    cancel: async (id) => void (await workspacePost(site!, 'cancel', { id })),
     undo: async (id, paths) => void (await workspacePost(site!, 'undo', { id, paths })),
     put,
   };

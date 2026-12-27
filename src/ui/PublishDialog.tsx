@@ -33,6 +33,8 @@ export function PublishDialog({ site, changed: now, onOpen, onPublished, onClose
   useEffect(() => ref.current?.showModal(), []);
 
   const { config } = site;
+  // In a folder on this computer, this writes the files. Publishing is a step of its own.
+  const local = !!site.local;
   const rows = useMemo(() => changed.map(({ path, draft }) => {
     const stored = site.drafts.find((d) => d.path === path);
     const data = draft ? dataOf(draft) : parseFile(stored?.head ?? '').data;
@@ -81,10 +83,10 @@ export function PublishDialog({ site, changed: now, onOpen, onPublished, onClose
 
   return (
     // Typing while this runs would be lost when the published version comes back.
-    <dialog ref={ref} className="media publish" onCancel={(e) => busy && e.preventDefault()} onClose={onClose} aria-label="Publish changes">
+    <dialog ref={ref} className="media publish" onCancel={(e) => busy && e.preventDefault()} onClose={onClose} aria-label={local ? 'Save changes' : 'Publish changes'}>
       {notes.length > 0 ? (
         <>
-          <h2>Published to {site.branch}</h2>
+          <h2>{local ? 'Saved' : `Published to ${site.branch}`}</h2>
           <div className="notice"><ul>{notes.map((n) => <li key={n}>{n}</li>)}</ul></div>
           <div className="row end"><button className="button primary" onClick={() => ref.current?.close()}>Close</button></div>
         </>
@@ -95,8 +97,8 @@ export function PublishDialog({ site, changed: now, onOpen, onPublished, onClose
             void publish();
           }}
         >
-          <h2>Publish to {site.branch}</h2>
-          <p>The pages you choose go in one commit. If your site deploys from this branch, they go live.</p>
+          <h2>{local ? 'Save changes' : `Publish to ${site.branch}`}</h2>
+          <p>{local ? 'The pages you choose are written to the folder of your site.' : 'The pages you choose go in one commit. If your site deploys from this branch, they go live.'}</p>
           <ul className="choices">
             {rows.map((r) => (
               <li key={r.path}>
@@ -113,17 +115,17 @@ export function PublishDialog({ site, changed: now, onOpen, onPublished, onClose
             ))}
           </ul>
           {rows.some((r) => !r.here) && <p className="hint">A saved draft can be from someone else who works on this site.</p>}
-          {Object.keys(problems).length > 0 && <p>Nothing is published yet. You can publish the other pages now.</p>}
+          {Object.keys(problems).length > 0 && <p>{local ? 'Nothing is saved yet. You can save the other pages now.' : 'Nothing is published yet. You can publish the other pages now.'}</p>}
           {error && (
             <div className="notice bad" role="alert">
               {error.message}
               {error.status === 401 && <> <a href="/api/auth/login" target="_blank" rel="noreferrer">Sign in again in a new tab</a>, then publish. Your changes stay here.</>}
             </div>
           )}
-          <label className="field">Describe the change<input value={picked.length === 0 && message === null ? '' : note} disabled={busy} onChange={(e) => setMessage(e.target.value)} /></label>
+          {!local && <label className="field">Describe the change<input value={picked.length === 0 && message === null ? '' : note} disabled={busy} onChange={(e) => setMessage(e.target.value)} /></label>}
           <div className="row end">
             <button type="button" className="button" disabled={busy} onClick={() => ref.current?.close()}>Cancel</button>
-            <button className="button primary" disabled={busy || picked.length === 0}>{busy ? 'Publishing…' : `Publish ${picked.length} ${picked.length === 1 ? 'page' : 'pages'}`}</button>
+            <button className="button primary" disabled={busy || picked.length === 0}>{busy ? (local ? 'Saving…' : 'Publishing…') : `${local ? 'Save' : 'Publish'} ${picked.length} ${picked.length === 1 ? 'page' : 'pages'}`}</button>
           </div>
         </form>
       )}

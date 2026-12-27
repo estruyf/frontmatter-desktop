@@ -1,0 +1,201 @@
+// A stand-in for an AI tool that speaks the Agent Client Protocol on its stdio, for the tests.
+// What it does in a turn is driven by words in the prompt:
+//   read:<path>    asks the app for a file and says what came back
+//   write:<path>   asks the app to write "new text\n" to a file
+//   diff:<path>    reports a tool call that changed a file itself
+//   permission     asks for permission and says which option it got
+//   plan           sends a plan
+//   think          sends a thought
+//   hang           never ends the turn (until it is cancelled)
+//   deaf           never ends the turn, and ignores a cancel
+//   crash          prints an error and exits
+// And by its arguments: --auth (not signed in), --silent (never answers), --stubborn
+// (ignores being asked to stop), --models (offers models and modes), --child (starts a
+// process of its own and prints its pid on stderr).
+
+import { spawn } from 'node:child_process';
+import { isAbsolute, join } from 'node:path';
+import { createInterface } from 'node:readline';
+
+const flags = new Set(process.argv.slice(2));
+const sessions = new Map();
+const waiting = new Map();
+let nextId = 1;
+let nextSession = 1;
+
+const send = (message) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
+const update = (sessionId, body) => send({ method: 'session/update', params: { sessionId, update: body } });
+const say = (sessionId, text) => update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } });
+const ask = (method, params) =>
+  new Promise((resolve, reject) => {
+    const id = nextId++;
+    waiting.set(id, { resolve, reject });
+    send({ id, method, params });
+  });
+
+if (flags.has('--stubborn')) {
+  process.on('SIGTERM', () => {});
+  // Stays, also when its input closes.
+  setInterval(() => {}, 1000);
+}
+if (flags.has('--child')) {
+  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+  process.stderr.write(`child ${child.pid}\n`);
+}
+
+async function turn(id, sessionId, prompt) {
+  const session = sessions.get(sessionId);
+  const full = (path) => (isAbsolute(path) ? path : join(session.cwd, path));
+  const words = prompt.split(/\s+/);
+  const arg = (name) => words.find((w) => w.startsWith(`${name}:`))?.slice(name.length + 1);
+
+  if (words.includes('crash')) {
+    process.stderr.write('fatal: something broke inside\n');
+    process.exit(3);
+  }
+  if (words.includes('think')) {
+    update(sessionId, { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'Let me think.' } });
+  }
+  if (words.includes('plan')) {
+    update(sessionId, { sessionUpdate: 'plan', entries: [{ content: 'Read the page', status: 'completed', priority: 'high' }, { content: 'Suggest a title', status: 'pending' }] });
+  }
+  say(sessionId, 'Hello');
+  say(sessionId, ', ');
+  say(sessionId, 'world.');
+
+  const read = arg('read');
+  if (read) {
+    try {
+      const { content } = await ask('fs/read_text_file', { sessionId, path: full(read) });
+      say(sessionId, ` [read: ${content}]`);
+    } catch (error) {
+      say(sessionId, ` [read refused: ${error.message}]`);
+    }
+  }
+  const write = arg('write');
+  if (write) {
+    update(sessionId, { sessionUpdate: 'tool_call', toolCallId: 'w1', title: `Write ${write}`, kind: 'edit', status: 'pending', content: [{ type: 'diff', path: full(write), oldText: null, newText: 'new text\n' }] });
+    try {
+      await ask('fs/write_text_file', { sessionId, path: full(write), content: 'new text\n' });
+      update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: 'w1', status: 'completed' });
+      const again = await ask('fs/read_text_file', { sessionId, path: full(write) }).catch(() => ({ content: '?' }));
+      say(sessionId, ` [written, reads back: ${again.content}]`);
+    } catch (error) {
+      update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: 'w1', status: 'failed' });
+      say(sessionId, ` [write refused: ${error.message}]`);
+    }
+  }
+  const diff = arg('diff');
+  if (diff) {
+    update(sessionId, { sessionUpdate: 'tool_call', toolCallId: 'd1', title: `Edit ${diff}`, kind: 'edit', status: 'in_progress' });
+    update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: 'd1', status: 'completed', content: [{ type: 'diff', path: full(diff), oldText: 'before\n', newText: 'after\n' }] });
+  }
+  if (words.includes('permission')) {
+    update(sessionId, { sessionUpdate: 'tool_call', toolCallId: 'p1', title: 'Run “npm run build”', kind: 'execute', status: 'pending' });
+    const { outcome } = await ask('session/request_permission', {
+      sessionId,
+      toolCall: { toolCallId: 'p1', title: 'Run “npm run build”', kind: 'execute', status: 'pending' },
+      options: [
+        { optionId: 'yes', name: 'Allow', kind: 'allow_once' },
+        { optionId: 'always', name: 'Always allow', kind: 'allow_always' },
+        { optionId: 'no', name: 'Reject', kind: 'reject_once' },
+      ],
+    });
+    update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: 'p1', status: outcome.outcome === 'selected' && outcome.optionId !== 'no' ? 'completed' : 'failed' });
+    say(sessionId, ` [permission: ${outcome.outcome === 'selected' ? outcome.optionId : outcome.outcome}]`);
+  }
+  if (words.includes('hang') || words.includes('deaf')) {
+    if (session.cancelled && !words.includes('deaf')) {
+      send({ id, result: { stopReason: 'cancelled' } });
+      return;
+    }
+    session.hanging = { id, deaf: words.includes('deaf') };
+    return;
+  }
+  send({ id, result: { stopReason: 'end_turn' } });
+}
+
+function onRequest({ id, method, params }) {
+  if (flags.has('--silent')) {
+    return;
+  }
+  if (method === 'initialize') {
+    send({ id, result: { protocolVersion: 1, agentInfo: { name: 'fake', version: '1.0.0' }, agentCapabilities: {}, authMethods: [] } });
+    process.stderr.write(`fs ${JSON.stringify(params.clientCapabilities?.fs)}\n`);
+  } else if (method === 'session/new') {
+    if (flags.has('--auth')) {
+      send({ id, error: { code: -32000, message: 'Authentication required' } });
+      return;
+    }
+    const sessionId = `s${nextSession++}`;
+    sessions.set(sessionId, { cwd: params.cwd, model: 'small' });
+    send({
+      id,
+      result: {
+        sessionId,
+        ...(flags.has('--models')
+          ? {
+              models: { currentModelId: 'small', availableModels: [{ modelId: 'small', name: 'Small' }, { modelId: 'large', name: 'Large' }] },
+              modes: { currentModeId: 'ask', availableModes: [{ id: 'ask', name: 'Ask first' }, { id: 'auto', name: 'Do it' }] },
+            }
+          : {}),
+      },
+    });
+  } else if (method === 'session/set_model' || method === 'session/set_mode') {
+    const session = sessions.get(params.sessionId);
+    if (method === 'session/set_model') {
+      session.model = params.modelId;
+    } else {
+      session.mode = params.modeId;
+    }
+    send({ id, result: {} });
+  } else if (method === 'session/prompt') {
+    const session = sessions.get(params.sessionId);
+    const prompt = params.prompt.map((block) => block.text ?? '').join(' ');
+    if (prompt.includes('which-model')) {
+      say(params.sessionId, `model=${session.model} mode=${session.mode ?? 'ask'}`);
+      send({ id, result: { stopReason: 'end_turn' } });
+      return;
+    }
+    session.cancelled = false;
+    turn(id, params.sessionId, prompt).catch((error) => send({ id, error: { code: -32603, message: String(error?.message ?? error) } }));
+  } else {
+    send({ id, error: { code: -32601, message: `Method not found: ${method}` } });
+  }
+}
+
+createInterface({ input: process.stdin }).on('line', (line) => {
+  let message;
+  try {
+    message = JSON.parse(line);
+  } catch {
+    return;
+  }
+  if (message.method === 'session/cancel') {
+    const session = sessions.get(message.params.sessionId);
+    if (session) {
+      session.cancelled = true;
+    }
+    if (session?.hanging && !session.hanging.deaf) {
+      send({ id: session.hanging.id, result: { stopReason: 'cancelled' } });
+      session.hanging = null;
+    }
+  } else if (message.method) {
+    onRequest(message);
+  } else if (waiting.has(message.id)) {
+    const { resolve, reject } = waiting.get(message.id);
+    waiting.delete(message.id);
+    if (message.error) {
+      reject(new Error(message.error.message));
+    } else {
+      resolve(message.result);
+    }
+  }
+});
+
+// Like the real ones: gone when the app closes its input.
+process.stdin.on('end', () => {
+  if (!flags.has('--stubborn')) {
+    process.exit(0);
+  }
+});

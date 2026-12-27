@@ -1,5 +1,6 @@
 import type { APIRoute } from 'astro';
-import { basename, isMedia, isSafePath, isWritablePath } from '../../core/paths';
+import { isChange } from '../../core/changes';
+import { basename, isMedia, isWritablePath } from '../../core/paths';
 import type { FileChange } from '../../core/types';
 import { openSite, saveSite } from '../../server/github';
 import { BadRequest, branchFrom, readBody, repoFrom, withToken } from '../../server/respond';
@@ -26,9 +27,4 @@ export const POST: APIRoute = (context) =>
     return saveSite(token, owner, repo, branch, files, message || 'Update content');
   });
 
-export const isChange = (f: FileChange) =>
-  !!f &&
-  isSafePath(f.path) &&
-  (isWritablePath(f.path) || isMedia(f.path) || /\.(json|ya?ml)$/i.test(f.path)) &&
-  (f.baseSha === null || /^[0-9a-f]{40}$/.test(f.baseSha)) &&
-  (f.remove === true ? f.baseSha !== null && f.content === undefined && f.base64 === undefined : (typeof f.content === 'string') !== (typeof f.base64 === 'string'));
+export { isChange } from '../../core/changes';

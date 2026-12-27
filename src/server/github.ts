@@ -8,7 +8,8 @@ import { env } from 'cloudflare:workers';
 import { allDataFiles, buildConfig, configFiles, findConfigFile, folderFor, localExtends, NoConfigError } from '../core/config';
 import { frontMatterHead } from '../core/frontmatter';
 import { mediaMeta } from '../core/media';
-import { dirname, isInside, isMedia, isWritablePath } from '../core/paths';
+import { dirname, isInside } from '../core/paths';
+import { isSiteMedia, MAX_PAGES, mediaDatabase, pagesOf } from '../core/site';
 import type { DraftFile, FileChange, Mount, SiteAnswer, SiteConfig } from '../core/types';
 import { listDrafts } from './drafts';
 
@@ -18,8 +19,7 @@ const api = () => env.GITHUB_API_URL?.replace(/\/$/, '') || 'https://api.github.
 const BATCH = 100;
 const PARALLEL = 6;
 /** Above this the list would be slow to load; say so rather than fail halfway. */
-export const MAX_PAGES = 3000;
-const MAX_PAGE_BYTES = 1_000_000;
+export { MAX_PAGES };
 
 export class GitHubError extends Error {
   constructor(message: string, readonly status: number, readonly detail = '') {
@@ -239,12 +239,8 @@ export async function openSite(token: string, owner: string, repo: string, branc
 export async function loadSite(token: string, owner: string, repo: string, branchArg?: string, known = new Set<string>()): Promise<Omit<SiteAnswer, 'runner'>> {
   const { info, branch, mounts, files, texts, read, config } = await openSite(token, owner, repo, branchArg);
   const all = [...files.values()];
-  let pages = all.filter((f) => isWritablePath(f.path) && folderFor(f.path, config) && (f.size ?? 0) <= MAX_PAGE_BYTES);
-  if (pages.length > MAX_PAGES) {
-    config.notices.push(`This site has ${pages.length} files. Only the first ${MAX_PAGES} are listed.`);
-    pages = pages.slice(0, MAX_PAGES);
-  }
-  const database = `${config.root ? `${config.root}/` : ''}.frontmatter/database/mediaDb.json`;
+  const pages = pagesOf(all, config);
+  const database = mediaDatabase(config);
   const [drafts] = await Promise.all([siteDrafts(token, { owner, repo, branch }, mounts, files, config), read([...pages.filter((p) => !known.has(p.sha)).map((p) => p.path), database])]);
   const meta = mediaMeta(texts[database], config.root);
   const data = new Set(config.dataFiles.map((d) => d.file));
@@ -259,7 +255,7 @@ export async function loadSite(token: string, owner: string, repo: string, branc
     config,
     pages: pages.map(({ path, sha }) => (known.has(sha) ? { path, sha } : { path, sha, head: frontMatterHead(texts[path]) })),
     media: all
-      .filter((f) => isMedia(f.path) && (isInside(config.staticFolder, f.path) || config.folders.some((d) => !d.path.includes('*') && isInside(d.path, f.path))))
+      .filter((f) => isSiteMedia(f.path, config))
       .map(({ path, sha }) => ({ path, sha, meta: meta(path) })),
     data: all.filter((f) => data.has(f.path)).map(({ path, sha }) => ({ path, sha })),
     drafts,

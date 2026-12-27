@@ -1,6 +1,6 @@
 {
   "extends": "astro/tsconfigs/strict",
   "compilerOptions": { "jsx": "react-jsx", "jsxImportSource": "react", "verbatimModuleSyntax": true },
-  "include": ["src", ".astro/types.d.ts", "test/**/*.ts"],
-  "exclude": ["dist", "node_modules"]
+  "include": ["src", "desktop", "runner/*.d.mts", ".astro/types.d.ts", "test/**/*.ts"],
+  "exclude": ["dist", "dist-desktop", "node_modules"]
 }

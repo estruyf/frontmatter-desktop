@@ -88,3 +88,8 @@ export function globToRegExp(glob: string): RegExp {
     .join('');
   return new RegExp(`^${source}$`, 'i');
 }
+
+export const SCRIPT_TYPES = ['mjs', 'js', 'cjs', 'ts', 'mts', 'py', 'sh', 'ps1', 'rb'];
+/** A script the settings can name. Never one that Git, or an install, runs by itself. */
+export const isScriptPath = (path: string) =>
+  isSafePath(path) && SCRIPT_TYPES.includes(extname(path)) && !path.split('/').some((s) => s === 'node_modules' || s.startsWith('.git') || s === '.husky' || s === '.vscode');

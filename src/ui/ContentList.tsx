@@ -1,15 +1,21 @@
-import { FileText, LayoutGrid, List, Plus } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { CheckSquare, FileText, LayoutGrid, List, MoreHorizontal, Pin, Plus } from 'lucide-react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { folderFor } from '../core/config';
+import { createSlug } from '../core/create';
 import { isDateOnly, parseDate, toInput } from '../core/dates';
 import { asList, contentTypeFor, draftState } from '../core/fields';
 import { parseFile } from '../core/frontmatter';
 import { pageOf, statusName, statusOf } from '../core/list';
 import { basename, dirname } from '../core/paths';
-import type { PageFile, Site, SiteConfig } from '../core/types';
-import { smallUrl } from './api';
+import type { FileChange, PageFile, Site, SiteConfig } from '../core/types';
+import { saveAll, smallUrl } from './api';
+import type { PendingRun } from './App';
+import { Confirm } from './Confirm';
+import { CardSlot, type CardPart } from './extensibility';
 import { NewPage } from './NewPage';
+import { MovePage, PageMenu } from './PageActions';
 import { Pager } from './Pager';
+import { SelectionBar, useSelection } from './Selection';
 import { imageUrl, store, stored } from './site';
 
 /** Cards are large, and each has a picture to load. */
@@ -25,6 +31,29 @@ export function summarise(page: PageFile, site: Site) {
   }
   return found!.summary;
 }
+
+/** What the extension hands a site's card script: the front matter, with these always set. */
+function cardData(p: ReturnType<typeof read>, site: Site): Record<string, unknown> {
+  const { naming } = site.config;
+  const file = site.local ? `${site.local.folder}/${p.path}` : p.path;
+  return {
+    ...p.data,
+    fmFilePath: file,
+    fmRelFilePath: `/${p.path}`,
+    fmFileName: basename(p.path),
+    fmFolder: p.folder,
+    fmContentType: p.type,
+    fmTags: p.tags,
+    fmCategories: p.categories,
+    title: p.title,
+    description: p.description,
+    type: p.type,
+    date: p.date ?? '',
+    slug: p.data.slug || `${naming.slugPrefix}${createSlug(p.title, p.data, p.path, site.config, site.config.contentTypes.find((t) => t.name === p.type)?.slugTemplate)}${naming.slugSuffix}`,
+  };
+}
+
+export type Summary = ReturnType<typeof read>;
 
 function read(page: PageFile, site: Site) {
   const { data } = parseFile(page.head);
@@ -83,12 +112,26 @@ interface Props {
   recent: string[];
   onOpen: (path: string) => void;
   onCreate: (path: string, text: string) => void;
+  canRun: boolean;
+  onRun: (run: PendingRun) => void;
+  onDeleted: (files: FileChange[]) => void;
+  onPins: (pins: string[]) => void;
+  onMoved: (from: string, to: string) => Promise<void>;
+  /** Shown under the title: help for who is new here. */
+  children?: React.ReactNode;
 }
 
-export function ContentList({ site, pages: files, query, onQuery, unsaved, recent, onOpen, onCreate }: Props) {
+export function ContentList({ site, pages: files, query, onQuery, unsaved, recent, onOpen, onCreate, canRun, onRun, onDeleted, onPins, onMoved, children }: Props) {
   const { q = '', folder = '', tag = '', status = '', sort = 'date' } = query;
   const [layout, setLayout] = useState<'cards' | 'list'>(() => stored('layout', 'cards'));
   const [creating, setCreating] = useState(false);
+  /** The pages to delete, once that is confirmed. */
+  const [deleting, setDeleting] = useState<Summary[] | null>(null);
+  const [menu, setMenu] = useState<{ path: string; button: HTMLElement } | null>(null);
+  /** The menu was open when its button was pressed, which closes it. */
+  const closes = useRef(false);
+  const closeMenu = useCallback(() => setMenu(null), []);
+  const [moving, setMoving] = useState<{ page: Summary; how: 'rename' | 'title' | 'move' } | null>(null);
 
   const pages = useMemo(() => files.map((p) => summarise(p, site)), [files, site]);
   const folders = useMemo(() => {
@@ -116,10 +159,31 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, recen
     }
     const time = (p: (typeof pages)[number]) => p.date?.getTime() ?? 0;
     const order = { title: () => 0, oldest: (a, b) => time(a) - time(b), date: (a, b) => time(b) - time(a) } as Record<string, (a: (typeof pages)[number], b: (typeof pages)[number]) => number>;
+    // An order of the site's own, on any field of the front matter.
+    const own = site.config.sorting.find((o) => o.id === sort);
+    if (own) {
+      const key = (p: (typeof pages)[number]) => {
+        const v = p.data[own.name];
+        return own.type === 'number' ? Number(v) || 0 : own.type === 'date' ? (own.name === 'date' && p.date ? p.date.getTime() : Date.parse(String(v ?? '')) || 0) : String(v ?? '').toLowerCase();
+      };
+      order[own.id] = (a, b) => {
+        const [x, y] = [key(a), key(b)];
+        return (x < y ? -1 : x > y ? 1 : 0) * (own.order === 'desc' ? -1 : 1);
+      };
+    }
     const compare = order[sort] ?? order.date;
-    return { states, found: [...(states.get(status) ?? states.get('')!).found].sort((a, b) => compare(a, b) || a.title.localeCompare(b.title)) };
-  }, [pages, q, folder, tag, status, sort, drafts, unsaved, site.config]);
+    const pinned = new Set(q ? [] : site.pins);
+    const first = (p: Summary) => Number(pinned.has(p.path));
+    return { states, found: [...(states.get(status) ?? states.get('')!).found].sort((a, b) => first(b) - first(a) || compare(a, b) || a.title.localeCompare(b.title)) };
+  }, [pages, q, folder, tag, status, sort, drafts, unsaved, site.config, site.pins]);
   const shown = pageOf(found, PER_PAGE[layout], query.page);
+
+  const everything = useMemo(() => found.map((p) => p.path), [found]);
+  const selection = useSelection(everything);
+  const picked = found.filter((p) => selection.picked.has(p.path));
+  const scripts = canRun ? site.config.scripts.filter((s) => s.type === 'content') : [];
+  // In the hosted app a page can also have a draft, so there it is deleted from the page itself.
+  const canDelete = !!site.local && site.canPush;
 
   const start = !q && !folder && !tag && !status && shown.page === 1;
   const goOn = useMemo(() => {
@@ -129,8 +193,12 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, recen
 
   // The first page again, because what was on this one is somewhere else now.
   const change = (next: ListQuery) => onQuery({ page: undefined, ...next });
+  /** A part of a card that a script of the site can draw. In rows there is no room for that. */
+  const slot = (part: CardPart, p: (typeof pages)[number], children?: React.ReactNode) =>
+    layout === 'cards' ? <CardSlot part={part} path={site.local ? `${site.local.folder}/${p.path}` : p.path} page={p} data={() => cardData(p, site)}>{children}</CardSlot> : children;
   const badges = (p: (typeof pages)[number]) => (
     <>
+      {site.pins?.includes(p.path) && <span className="pill"><Pin size={11} aria-hidden /> Pinned</span>}
       {unsaved.includes(p.path) && <span className="pill warn">Unsaved</span>}
       {drafts.has(p.path) && <span className="pill info">Unpublished changes</span>}
       {p.draft && <span className="pill">{p.draft}</span>}
@@ -145,6 +213,7 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, recen
         <input type="search" aria-label="Search content" placeholder="Search by title, tag or file name" value={q} onChange={(e) => change({ q: e.target.value })} />
         {site.canPush && <button className="button primary" onClick={() => setCreating(true)}><Plus size={16} /> New page</button>}
       </div>
+      {children}
       {!site.canPush && <p className="notice">You can read this repository but not change it.</p>}
       {site.config.notices.length > 0 && (
         <details className="notice">
@@ -185,34 +254,109 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, recen
           <option value="date">Newest first</option>
           <option value="oldest">Oldest first</option>
           <option value="title">By title</option>
+          {site.config.sorting.map((o) => <option key={o.id} value={o.id}>{o.title}</option>)}
         </select>
+        {(scripts.length > 0 || canDelete) && found.length > 0 && <button className="button" aria-pressed={selection.on} onClick={() => (selection.on ? selection.stop() : selection.start())}><CheckSquare size={16} /> Select</button>}
         <div className="switcher" role="group" aria-label="Layout">
           {([['cards', LayoutGrid, 'Cards'], ['list', List, 'List']] as const).map(([id, Icon, label]) => (
             <button key={id} aria-pressed={layout === id} aria-label={label} title={label} onClick={() => (setLayout(id), store('layout', id), change({}))}><Icon size={16} /></button>
           ))}
         </div>
       </div>
+      {/* A site's own scripts can draw parts of a card, as in VS Code: only on cards. */}
       <ul className={layout === 'cards' ? 'pages cards' : 'pages rows'}>
         {shown.items.map((p) => {
           const url = layout === 'cards' ? imageUrl(site, p.image, p.path) : null;
           return (
-            <li key={p.path}>
-              <button onClick={() => onOpen(p.path)}>
-                {layout === 'cards' && <span className="thumb">{url ? <img src={smallUrl(url)} alt="" loading="lazy" decoding="async" /> : <FileText size={26} />}</span>}
+            <li key={p.path} className={selection.picked.has(p.path) ? 'picked' : undefined}>
+              <button aria-pressed={selection.on ? selection.picked.has(p.path) : undefined} onClick={(e) => (selection.on ? selection.toggle(p.path, shown.items.map((x) => x.path), e.shiftKey) : onOpen(p.path))}>
+                {selection.on && <span className="pick" aria-hidden />}
+                {layout === 'cards' && slot('Image', p, <span className="thumb">{url ? <img src={smallUrl(url)} alt="" loading="lazy" decoding="async" /> : <FileText size={26} />}</span>)}
                 <span className="page-name">
-                  <span className="page-title">{p.title}</span>
-                  {badges(p)}
+                  {slot('Title', p, <span className="page-title">{p.title}</span>)}
+                  {slot('Status', p, badges(p))}
                 </span>
-                {layout === 'cards' ? p.description && <span className="page-text">{p.description}</span> : <span className="page-path">{p.path}</span>}
-                <time>{p.day}</time>
+                {layout === 'cards' ? slot('Description', p, p.description && <span className="page-text">{p.description}</span>) : <span className="page-path">{p.path}</span>}
+                {layout === 'cards' && slot('Tags', p)}
+                {slot('Date', p, <time>{p.day}</time>)}
               </button>
+              {layout === 'cards' && slot('Footer', p)}
+              {!selection.on && (
+                <div className="page-actions">
+                  <button
+                    aria-label="Actions"
+                    aria-description={p.title}
+                    title="Actions"
+                    aria-haspopup="true"
+                    aria-expanded={menu?.path === p.path}
+                    onPointerDown={() => (closes.current = menu?.path === p.path)}
+                    onClick={(e) => {
+                      setMenu(closes.current ? null : { path: p.path, button: e.currentTarget });
+                      closes.current = false;
+                    }}
+                  >
+                    <MoreHorizontal size={18} />
+                  </button>
+                </div>
+              )}
             </li>
           );
         })}
       </ul>
       <Pager of={shown} onPage={(page) => onQuery({ page: page > 1 ? String(page) : '' }, true)} />
-      {found.length === 0 && (
-        <p className="hint">{pages.length === 0 ? 'No Markdown files were found in the folders set in frontmatter.json.' : 'Nothing matches.'}</p>
+      {found.length === 0 && (pages.length > 0 ? <p className="hint">Nothing matches.</p> : (
+        <div className="empty-list">
+          <h2>There are no pages yet</h2>
+          <p className="hint">Make the first one, or check under Settings → Folders where Front Matter looks for them: {site.config.folders.map((f) => f.path).join(', ') || 'no folder is set'}.</p>
+          {site.canPush && <button className="button primary" onClick={() => setCreating(true)}><Plus size={16} /> Write the first page</button>}
+        </div>
+      ))}
+      <SelectionBar
+        selection={selection}
+        all={everything}
+        what={['page', 'pages']}
+        scripts={scripts}
+        refuse={(s) => (s.contentTypes?.length && picked.some((p) => !s.contentTypes!.includes(p.type)) ? `Only for: ${s.contentTypes.join(', ')}` : '')}
+        onRun={(script) => onRun({ script, targets: picked.map((p) => ({ path: p.path, data: p.data })) })}
+        onDelete={canDelete ? () => setDeleting(picked) : undefined}
+      />
+      {menu && pages.some((p) => p.path === menu.path) && (
+        <PageMenu
+          key={menu.path}
+          site={site}
+          page={pages.find((p) => p.path === menu.path)!}
+          pages={pages}
+          unsaved={unsaved}
+          button={menu.button}
+          scripts={scripts}
+          onClose={closeMenu}
+          onOpen={onOpen}
+          onCreate={onCreate}
+          onRun={onRun}
+          onPins={onPins}
+          onMove={(page, how) => setMoving({ page, how })}
+          onDelete={canDelete ? (page) => setDeleting([page]) : undefined}
+        />
+      )}
+      {moving && <MovePage site={site} page={moving.page} how={moving.how} pages={pages} onClose={() => setMoving(null)} onMoved={onMoved} />}
+      {deleting && (
+        <Confirm
+          title={deleting.length === 1 ? `Delete “${deleting[0].title}”?` : `Delete ${deleting.length} pages?`}
+          action="Delete"
+          onClose={() => setDeleting(null)}
+          onConfirm={async () => {
+            const shas = new Map(files.map((f) => [f.path, f.sha]));
+            const gone = deleting.filter((p) => shas.get(p.path)).map((p): FileChange => ({ path: p.path, baseSha: shas.get(p.path)!, remove: true }));
+            if (gone.length > 0) {
+              await saveAll(site, gone, `Delete ${gone.length === 1 ? gone[0].path : `${gone.length} pages`}`);
+            }
+            selection.stop();
+            onDeleted(deleting.map((p) => ({ path: p.path, baseSha: null, remove: true })));
+          }}
+        >
+          <ul className="changed">{deleting.slice(0, 8).map((p) => <li key={p.path}>{p.title} <code>{p.path}</code></li>)}{deleting.length > 8 && <li>and {deleting.length - 8} more</li>}</ul>
+          <p>The files are removed from the folder. Pages you never published can’t be brought back.</p>
+        </Confirm>
       )}
       {creating && <NewPage site={site} paths={files.map((f) => f.path)} folder={folder} onClose={() => setCreating(false)} onCreate={onCreate} />}
     </main>

@@ -84,7 +84,7 @@ export function suggestImages(info: SettingsInfo, frameworkId: string | undefine
   return { path: statics ? join(inFolder, statics)! : ['public', 'static', 'assets'].find((d) => info.directories.includes(d)) ?? '', relative: false };
 }
 
-export function newSettings(frameworkId: string | undefined, atRoot: boolean, folders: Suggestion[], images: Images): string {
+export function newSettings(frameworkId: string | undefined, atRoot: boolean, folders: Suggestion[], images: Images, host = ''): string {
   const framework = frameworks.find((f) => f.id === frameworkId);
   const types: ContentType[] = [];
   const pageFolders = folders.map((s) => {
@@ -97,6 +97,7 @@ export function newSettings(frameworkId: string | undefined, atRoot: boolean, fo
     ...(framework ? { 'frontMatter.framework.id': framework.id, 'frontMatter.preview.host': framework.server } : {}),
     // The command runs in the top folder, so elsewhere it would not find the site.
     ...(framework && atRoot ? { 'frontMatter.framework.startCommand': framework.start } : {}),
+    ...(host.trim() ? { 'frontMatter.website.host': host.trim() } : {}),
     'frontMatter.content.publicFolder': images.relative ? { path: workspacePath(images.path), relative: true } : images.path,
     [FOLDERS]: pageFolders,
     [TYPES]: types,

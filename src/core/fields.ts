@@ -1,10 +1,10 @@
 import type { Choice, ContentType, Field, FrontMatterData, SiteConfig, WhenClause } from './types';
 import { DEFAULT_CONTENT_TYPE, expandFields, folderFor } from './config';
 
-/** Field types with an editor here. Everything else is shown read-only and left untouched. */
+/** Field types with an editor here. Anything else is shown read-only and left untouched. */
 const EDITABLE = new Set([
   'string', 'number', 'datetime', 'boolean', 'image', 'choice', 'tags', 'categories',
-  'draft', 'taxonomy', 'fields', 'list', 'slug',
+  'draft', 'taxonomy', 'fields', 'list', 'slug', 'json', 'block', 'file', 'dataFile', 'contentRelationship', 'customField',
 ]);
 export const isEditableType = (f: Field) => EDITABLE.has(f.type) && f.editable !== false;
 

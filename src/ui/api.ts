@@ -1,5 +1,5 @@
 import { basename, isInside } from '../core/paths';
-import type { FileChange, PageFile, SettingsInfo, Site, SiteAnswer } from '../core/types';
+import type { FileChange, GitState, PageFile, SettingsInfo, Site, SiteAnswer } from '../core/types';
 import { forgetAll } from './remember';
 
 export interface Repo {
@@ -8,12 +8,17 @@ export interface Repo {
   private: boolean;
   canPush: boolean;
   pushedAt: string | null;
+  /** A folder on this computer: its name and where it is. */
+  title?: string;
+  folder?: string;
 }
 export interface RepoList {
   repos: Repo[];
   installed: boolean;
   installUrl: string;
   user: { login: string; name: string | null };
+  /** Set by the desktop app, where sites are folders. `canPick`: it can show a folder dialog. */
+  local?: { canPick: boolean; /** Where a new site goes, unless they choose another place. */ parent: string };
 }
 
 export class ApiError extends Error {
@@ -65,6 +70,33 @@ export const post = <T>(url: string, body: unknown) =>
   call<T>(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
 export const getRepos = () => call<RepoList>('/api/repos');
+/** Add a folder on this computer to the list. Without one, the app asks which. */
+export const openFolder = (folder?: string) => post<{ id: string | null }>('/api/local/open', { folder });
+/** Say that the site's own code may run in this app. */
+export const trustFolder = (ref: Ref) => post('/api/local/trust', { ...place(ref), trusted: true });
+/** Ask for a folder, without opening it. */
+export const pickFolder = () => post<{ folder: string | null }>('/api/local/pick', {});
+/** Ask for a file or folder of the site. The answer is its path in the site. */
+export const choosePath = (ref: Ref, kind: 'file' | 'folder', from: string, extensions?: string[]) => post<{ path: string | null }>('/api/local/choose', { ...place(ref), kind, from, extensions });
+/** Rename or move a page's file, or the folder it is the index of. */
+export const movePage = (ref: Ref, from: string, to: string) => post<{ ok: true }>('/api/local/move', { ...place(ref), from, to });
+export const pinPage = (ref: Ref, path: string, pinned: boolean) => post<{ pins: string[] }>('/api/local/pin', { ...place(ref), path, pinned });
+export const createSite = (site: { kind: 'blog' | 'empty'; title: string; parent: string }) => post<{ id: string }>('/api/local/create', site);
+export const cloneSite = (address: string, parent: string) => post<{ id: string }>('/api/local/clone', { address, parent });
+export const getScript = (ref: Ref, path: string) => call<{ sha: string; text: string }>(`/api/local/script?${query(ref, { path })}`);
+export const saveScript = (ref: Ref, path: string, baseSha: string | null, text: string) => post<{ sha: string }>('/api/local/script', { ...place(ref), path, baseSha, text });
+export const forgetFolder = (id: string) => post('/api/local/forget', { id });
+/** What Git knows about a folder on this computer. `fetch` also asks where it publishes to. */
+export const getGit = (ref: Ref, fetch = false) => call<GitState>(`/api/git?${query(ref, fetch ? { fetch: '1' } : {})}`);
+export interface SyncStep {
+  path: string;
+  saved: number;
+  received: number;
+  sent: boolean;
+}
+/** Bring in what others published. Changes made here stay as they are, and are not sent. */
+export const pullGit = (ref: Ref) => post<{ files: number; state: GitState }>('/api/git/pull', place(ref));
+export const syncGit = (ref: Ref, message: string) => post<{ steps: SyncStep[]; state: GitState }>('/api/git/sync', { ...place(ref), message });
 /** Read a site from GitHub. Pages that are the same as in `kept` are taken from there, as the
  *  same objects, so that nothing is read or drawn again for them. */
 export async function getSite(ref: Ref, kept: Site | null = null): Promise<Site> {
@@ -142,3 +174,50 @@ export const signOut = () => Promise.all([fetch('/api/auth/logout', { method: 'P
 
 export const workspaceGet = <T>(site: Site, action: string, more: Record<string, string> = {}) => call<T>(`/api/workspace/${action}?${query(place(site), more)}`);
 export const workspacePost = <T>(site: Site, action: string, body: object = {}) => post<T>(`/api/workspace/${action}`, { ...body, ...place(site) });
+
+/** AI help in the desktop app, through a command-line tool of the person's own. */
+export interface AiState {
+  tools: Array<{ id: string; name: string; found: boolean; version?: string; reason?: string }>;
+  /** The tool in use; null when none is installed. */
+  tool: string | null;
+  model: string;
+}
+export interface AiChoices {
+  current?: string;
+  options: Array<{ id: string; name: string; description?: string }>;
+}
+export interface AiDiff {
+  path: string;
+  oldText: string | null;
+  newText: string;
+}
+export type AiEvent = { n: number } & (
+  | { type: 'text' | 'thought'; text: string }
+  | { type: 'tool'; callId: string; title: string; kind: string; status: string; diffs?: AiDiff[] }
+  | { type: 'plan'; entries: Array<{ content: string; status: string }> }
+  | { type: 'permission'; requestId: string; title: string; options: Array<{ id: string; name: string; kind: string }>; diffs?: AiDiff[] }
+  | ({ type: 'write'; applied: boolean } & AiDiff)
+  | { type: 'done'; stopReason: string }
+  | { type: 'error'; message: string }
+);
+export const getAi = (again = false) => call<AiState>(`/api/ai${again ? '?again=1' : ''}`);
+export const chooseAi = (tool: string, model: string) => post('/api/ai/prefs', { tool, model });
+export const askAi = (ref: Ref, prompt: string) => post<{ text: string }>('/api/ai/ask', { ...place(ref), prompt });
+export const chat = {
+  open: (ref: Ref) => post<{ id: string; tool: string; models?: AiChoices }>('/api/ai/chat/open', place(ref)),
+  send: (id: string, prompt: string, path: string, text: string) => post('/api/ai/chat/send', { id, prompt, path, text }),
+  events: (id: string, after: number) => call<{ events: AiEvent[]; next: number; busy: boolean; closed: boolean; models?: AiChoices }>(`/api/ai/chat/events?${new URLSearchParams({ id, after: String(after) })}`),
+  answer: (id: string, requestId: string, optionId: string | null) => post('/api/ai/chat/answer', { id, requestId, optionId }),
+  cancel: (id: string) => post('/api/ai/chat/cancel', { id }),
+  model: (id: string, model: string) => post('/api/ai/chat/model', { id, model }),
+  close: (id: string) => post('/api/ai/chat/close', { id }),
+};
+
+/** Save any number of files. One save holds 50, so more go one after the other. */
+export async function saveAll(site: Site, files: FileChange[], message: string): Promise<{ shas: Record<string, string> }> {
+  const shas: Record<string, string> = {};
+  for (let i = 0; i < files.length; i += 50) {
+    Object.assign(shas, (await saveFiles(site, files.slice(i, i + 50), message)).shas);
+  }
+  return { shas };
+}

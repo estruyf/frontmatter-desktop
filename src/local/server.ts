@@ -1,0 +1,503 @@
+// The desktop app's backend: a web server on this computer only, that answers the same
+// requests as the hosted app's API, from folders on disk. The window is its one client.
+//
+// Plain Node, no Electron: `host` is how it asks the app around it for a folder dialog and
+// the like. That is also what lets the browser tests drive it without a window.
+
+import { timingSafeEqual } from 'node:crypto';
+import { createReadStream, existsSync } from 'node:fs';
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { userInfo } from 'node:os';
+import { extname as ext, join, normalize, sep } from 'node:path';
+import { servePreview, Workspace } from '../../runner/server.mjs';
+import { ConfigError, NoConfigError } from '../core/config';
+import { extname, isMedia, isSafePath, isVideo, isWritablePath } from '../core/paths';
+import type { FileChange } from '../core/types';
+import { locate } from './files';
+import { AiError, aiStatus, createAi } from './aiApi';
+import type { AiToolSpec } from './ai/tools';
+import { GitError, gitState, pull, sync } from './git';
+import { BadRequest, ConflictError, type Project } from './project';
+import { Registry } from './registry';
+import { choosePath } from './choose';
+import { cloneSite, createSite, usualPlace } from './start';
+
+export interface Host {
+  /** Let the person choose a folder; null when they change their mind. */
+  pickFolder?: (title?: string, from?: string) => Promise<string | null>;
+  /** The same for a file. `from`: the file or folder to begin at. */
+  pickFile?: (title: string, from: string, extensions: string[]) => Promise<string | null>;
+}
+
+export interface LocalOptions {
+  /** Where the app keeps its own files, such as the list of opened folders. */
+  dataDir: string;
+  /** The built interface: `index.html` and what it loads. */
+  ui: string;
+  /** Only requests that carry this may use the server. */
+  key: string;
+  port?: number;
+  host?: Host;
+  /** AI tools besides the known ones. */
+  aiTools?: AiToolSpec[];
+}
+
+const MAX_BODY = 60_000_000;
+const COOKIE = 'fm_local';
+const TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml',
+  '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json', '.woff2': 'font/woff2', '.map': 'application/json', '.webmanifest': 'application/manifest+json',
+};
+const MEDIA: Record<string, string> = { svg: 'image/svg+xml', jpg: 'image/jpeg', mov: 'video/quicktime', m4v: 'video/mp4' };
+
+class NotFound extends Error {}
+
+export async function startLocal({ dataDir, ui, key, port = 0, host = {}, aiTools }: LocalOptions) {
+  const registry = new Registry(dataDir);
+  const ai = createAi({ dataDir, tools: aiTools });
+  const workspaces = new Map<string, Workspace>();
+  const user = userInfo().username || 'local';
+
+  const project = async (id: unknown): Promise<Project> => {
+    const found = typeof id === 'string' && /^[\w.-]{1,100}$/.test(id) ? await registry.get(id) : null;
+    if (!found) {
+      throw new NotFound('This folder is no longer on this computer, or it was moved.');
+    }
+    return found;
+  };
+
+  const workspace = async (p: Project): Promise<Workspace> => {
+    const known = workspaces.get(p.id);
+    if (known) {
+      return known;
+    }
+    const ws = await servePreview(new Workspace(p.root, { inPlace: true }));
+    workspaces.set(p.id, ws);
+    return ws;
+  };
+
+  const allowed = (req: IncomingMessage) => {
+    const given = Buffer.from(/(?:^|;\s*)fm_local=([^;]+)/.exec(req.headers.cookie ?? '')?.[1] ?? '');
+    const wanted = Buffer.from(key);
+    return given.length === wanted.length && timingSafeEqual(given, wanted);
+  };
+
+  const server = createServer(async (req, res) => {
+    const address = server.address();
+    const own = typeof address === 'object' && address ? [`127.0.0.1:${address.port}`, `localhost:${address.port}`] : [];
+    const url = new URL(req.url ?? '/', 'http://local');
+    const send = (status: number, value: unknown, headers: Record<string, string> = {}) => {
+      res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', ...headers });
+      res.end(JSON.stringify(value));
+    };
+    // A page on the internet can make a browser call this computer under another name.
+    if (!own.includes(req.headers.host ?? '')) {
+      return send(403, { error: 'Not allowed.' });
+    }
+    // The app opens this once: it trades the key for a cookie, so the key is not in every address.
+    const opening = /^\/open\/([\w-]+)$/.exec(url.pathname);
+    if (opening) {
+      const [a, b] = [Buffer.from(opening[1]), Buffer.from(key)];
+      if (a.length !== b.length || !timingSafeEqual(a, b)) {
+        return send(403, { error: 'Not allowed.' });
+      }
+      res.writeHead(302, { location: `/app${url.search}`, 'set-cookie': `${COOKIE}=${key}; HttpOnly; SameSite=Strict; Path=/` });
+      return res.end();
+    }
+    if (!allowed(req)) {
+      return send(403, { error: 'Open Front Matter from the app.' });
+    }
+    try {
+      if (url.pathname.startsWith('/api/')) {
+        if (!['GET', 'HEAD'].includes(req.method ?? '') && req.headers['sec-fetch-site'] !== 'same-origin' && req.headers.origin !== `http://${req.headers.host}`) {
+          return send(403, { error: 'Cross-site request refused.' });
+        }
+        const result = await api(req, res, url);
+        return result === undefined ? undefined : send(200, result);
+      }
+      return await page(res, url);
+    } catch (e) {
+      if (res.headersSent) {
+        return res.end();
+      }
+      if (e instanceof ConflictError) {
+        return send(409, { error: e.message, conflicts: e.paths });
+      }
+      if (e instanceof AiError) {
+        return send(aiStatus(e), { error: e.message, code: e.code });
+      }
+      if (e instanceof GitError) {
+        return send(422, { error: e.message, conflicts: e.paths });
+      }
+      if (e instanceof NoConfigError) {
+        return send(422, { error: e.message, setup: true });
+      }
+      if (e instanceof ConfigError) {
+        return send(422, { error: e.message });
+      }
+      if (e instanceof BadRequest) {
+        return send(400, { error: e.message });
+      }
+      if (e instanceof NotFound) {
+        return send(404, { error: e.message });
+      }
+      console.error(e);
+      return send(500, { error: `Something went wrong: ${(e as Error).message}` });
+    }
+  });
+
+  /** The interface itself. */
+  async function page(res: ServerResponse, url: URL) {
+    if (url.pathname === '/') {
+      res.writeHead(302, { location: '/app' });
+      return res.end();
+    }
+    if (url.pathname === '/app') {
+      const nonce = crypto.randomUUID().replace(/-/g, '');
+      // A trusted site with scripts of its own for this app: those load what they need from
+      // the internet, as they do in VS Code. Every other site gets the narrow policy.
+      const id = /^local\/([\w.-]{1,100})$/.exec(url.searchParams.get('repo') ?? '')?.[1];
+      const wide = id ? !!(await (await registry.get(id))?.loadsExtensions().catch(() => false)) : false;
+      const html = (await readFile(join(ui, 'index.html'), 'utf8')).replaceAll('__FM_NONCE__', nonce).replaceAll('__FM_USER__', user.replace(/[^\w.-]/g, '')).replaceAll('__FM_EXTENDED__', wide ? id! : '');
+      const policy = [
+        "default-src 'self'",
+        wide ? "script-src 'self' https:" : "script-src 'self'",
+        wide ? "style-src 'self' 'unsafe-inline' https:" : `style-src 'self' 'nonce-${nonce}'`,
+        "style-src-attr 'unsafe-inline'",
+        "img-src 'self' https: data: blob:",
+        wide ? "connect-src 'self' https:" : "connect-src 'self'",
+        wide ? "font-src 'self' https: data:" : "font-src 'self'",
+        // The running site, on another port of this computer.
+        'frame-src http://localhost:* http://127.0.0.1:*',
+        "object-src 'none'",
+        "base-uri 'none'",
+        "form-action 'self'",
+        "frame-ancestors 'none'",
+      ].join('; ');
+      res.writeHead(200, { 'content-type': TYPES['.html'], 'content-security-policy': policy, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' });
+      return res.end(html);
+    }
+    const file = normalize(join(ui, decodeURIComponent(url.pathname)));
+    if (!file.startsWith(ui + sep) || !existsSync(file) || !(await stat(file)).isFile()) {
+      res.writeHead(404, { 'content-type': 'text/plain' });
+      return res.end('Not found');
+    }
+    res.writeHead(200, { 'content-type': TYPES[ext(file)] ?? 'application/octet-stream', 'cache-control': url.pathname.startsWith('/assets/') ? 'max-age=31536000, immutable' : 'no-cache', 'x-content-type-options': 'nosniff' });
+    createReadStream(file).pipe(res);
+  }
+
+  async function body(req: IncomingMessage): Promise<Record<string, unknown>> {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of req) {
+      if ((size += (chunk as Buffer).length) > MAX_BODY) {
+        throw new BadRequest('This save is too large. Upload fewer or smaller images.');
+      }
+      chunks.push(chunk as Buffer);
+    }
+    let value: unknown = null;
+    try {
+      value = size ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
+    } catch {
+      // Refused below.
+    }
+    if (!value || typeof value !== 'object') {
+      throw new BadRequest('Invalid request.');
+    }
+    return value as Record<string, unknown>;
+  }
+
+  let syncing: Promise<unknown> = Promise.resolve();
+  const text = (v: unknown, max = 2000) => (typeof v === 'string' ? v.slice(0, max) : '');
+
+  /** Returns what to send as JSON, or undefined when it answered itself. */
+  async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise<unknown> {
+    const query = url.searchParams;
+    const route = `${req.method} ${url.pathname.slice(5)}`;
+    switch (route) {
+      case 'GET repos': {
+        const list = await registry.list();
+        return {
+          user: { login: user, name: null },
+          installed: true,
+          installUrl: '',
+          local: { canPick: !!host.pickFolder, parent: usualPlace(list.find((p) => !p.missing)?.folder) },
+          repos: list.filter((p) => !p.missing).map((p) => ({ owner: 'local', name: p.id, title: p.name, folder: p.folder, private: true, canPush: true, pushedAt: p.openedAt })),
+        };
+      }
+      case 'POST local/open': {
+        const given = await body(req);
+        const folder = typeof given.folder === 'string' && given.folder ? given.folder : await host.pickFolder?.();
+        if (!folder) {
+          return { id: null };
+        }
+        try {
+          return { id: (await registry.add(folder)).id };
+        } catch (e) {
+          throw new BadRequest((e as Error).message);
+        }
+      }
+      case 'POST local/pick':
+        return { folder: (await host.pickFolder?.('Choose where to put your site')) ?? null };
+      case 'POST local/choose': {
+        const given = await body(req);
+        const extensions = Array.isArray(given.extensions) ? given.extensions.filter((e): e is string => typeof e === 'string' && /^\w{1,10}$/.test(e)) : [];
+        return { path: await choosePath(await project(given.repo), host, given.kind === 'file' ? 'file' : 'folder', text(given.from), extensions) };
+      }
+      case 'POST local/create': {
+        const given = await body(req);
+        const folder = await createSite({ kind: given.kind === 'empty' ? 'empty' : 'blog', title: text(given.title, 200), parent: text(given.parent) });
+        return { id: (await registry.add(folder)).id };
+      }
+      case 'POST local/clone': {
+        const given = await body(req);
+        return { id: (await registry.add(await cloneSite({ address: text(given.address), parent: text(given.parent) }))).id };
+      }
+      case 'GET local/script': {
+        const found = await (await project(query.get('repo'))).script(query.get('path') ?? '');
+        if (!found) {
+          throw new NotFound('This script is not in the folder.');
+        }
+        return found;
+      }
+      case 'POST local/script': {
+        const given = await body(req);
+        return (await project(given.repo)).saveScript(text(given.path), typeof given.baseSha === 'string' ? given.baseSha : null, text(given.text, 1_000_000));
+      }
+      case 'POST local/forget':
+        await registry.forget(text((await body(req)).id, 100));
+        return { ok: true };
+      case 'GET local/ext': {
+        const p = await project(query.get('repo'));
+        const path = query.get('path') ?? '';
+        // Only the files the settings name, and only once the person trusts the folder.
+        if (!(await p.loadsExtensions()) || !p.extensions.includes(path)) {
+          throw new NotFound('This script is not part of the site.');
+        }
+        const file = await locate(p.root, path).catch(() => null);
+        if (!file || !existsSync(file)) {
+          throw new NotFound('This script is no longer in the folder.');
+        }
+        res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'private, max-age=31536000, immutable', 'x-content-type-options': 'nosniff' });
+        createReadStream(file).pipe(res);
+        return undefined;
+      }
+      case 'POST local/trust': {
+        const given = await body(req);
+        await registry.trust((await project(given.repo)).id, given.trusted !== false);
+        return { ok: true };
+      }
+      case 'POST local/move': {
+        const given = await body(req);
+        await (await project(given.repo)).move(String(given.from ?? ''), String(given.to ?? ''));
+        return { ok: true };
+      }
+      case 'POST local/pin': {
+        const given = await body(req);
+        return { pins: await (await project(given.repo)).pin(String(given.path ?? ''), given.pinned !== false) };
+      }
+      case 'POST site': {
+        const given = await body(req);
+        const known = Array.isArray(given.known) ? given.known.filter((s): s is string => typeof s === 'string') : [];
+        const site = await (await project(given.repo)).load(new Set(known));
+        return { ...site, ...(site.local && { local: { ...site.local, canPick: !!host.pickFile } }) };
+      }
+      case 'GET page': {
+        const path = query.get('path') ?? '';
+        if (!isWritablePath(path) && !(isSafePath(path) && /\.(json|ya?ml)$/i.test(path))) {
+          throw new BadRequest('This file can not be opened here.');
+        }
+        const found = await (await project(query.get('repo'))).page(path);
+        if (!found) {
+          throw new NotFound('This file is no longer in the folder.');
+        }
+        return found;
+      }
+      case 'GET asset': {
+        const path = query.get('path') ?? '';
+        if (!isSafePath(path) || !isMedia(path)) {
+          throw new BadRequest('This is not an image or a video.');
+        }
+        const p = await project(query.get('repo'));
+        const file = await locate(p.root, path).catch(() => null);
+        const info = file ? await stat(file).catch(() => null) : null;
+        if (!file || !info?.isFile()) {
+          throw new NotFound('This file is no longer in the folder.');
+        }
+        const kind = extname(path);
+        res.writeHead(200, {
+          'content-type': MEDIA[kind] ?? `${isVideo(path) ? 'video' : 'image'}/${kind}`,
+          'content-length': String(info.size),
+          // An SVG can carry script.
+          'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+          // The address has the file's version in it, so it never changes.
+          'cache-control': 'private, max-age=31536000, immutable',
+          'x-content-type-options': 'nosniff',
+        });
+        createReadStream(file).pipe(res);
+        return undefined;
+      }
+      case 'POST commit': {
+        const given = await body(req);
+        return (await project(given.repo)).save(given.files as FileChange[]);
+      }
+      case 'GET settings':
+        return { ...(await (await project(query.get('repo'))).settingsInfo()), canPick: !!host.pickFile };
+      case 'POST settings': {
+        const given = await body(req);
+        const { path, baseSha, text: next } = given;
+        if (typeof path !== 'string' || typeof next !== 'string' || next.length > 1_000_000 || !(baseSha === null || (typeof baseSha === 'string' && /^[0-9a-f]{40}$/.test(baseSha)))) {
+          throw new BadRequest('Invalid request.');
+        }
+        return (await project(given.repo)).saveSettings(path, baseSha, next);
+      }
+      case 'GET ai':
+        return ai.state(query.get('again') === '1');
+      case 'POST ai/prefs':
+        return ai.choose(await body(req));
+      case 'POST ai/ask': {
+        const given = await body(req);
+        return ai.ask(await project(given.repo), given);
+      }
+      case 'POST ai/chat/open':
+        return ai.open(await project((await body(req)).repo));
+      case 'POST ai/chat/send':
+        return ai.send(await body(req));
+      case 'GET ai/chat/events':
+        return ai.events(query.get('id') ?? '', Number(query.get('after')) || 0);
+      case 'POST ai/chat/answer':
+        return ai.answer(await body(req));
+      case 'POST ai/chat/cancel':
+        return ai.cancel(await body(req));
+      case 'POST ai/chat/model':
+        return ai.model(await body(req));
+      case 'POST ai/chat/close':
+        return ai.close(await body(req));
+      case 'GET git':
+        return gitState((await project(query.get('repo'))).root, { fetch: query.get('fetch') === '1' });
+      case 'POST git/pull': {
+        const p = await project((await body(req)).repo);
+        const { config } = await p.load();
+        return (syncing = syncing.catch(() => null).then(() => pull(p.root, config.git)));
+      }
+      case 'POST git/sync': {
+        const given = await body(req);
+        const p = await project(given.repo);
+        const { config } = await p.load();
+        // One at a time: two runs of Git in one folder get in each other's way.
+        return (syncing = syncing.catch(() => null).then(() => sync(p.root, config.git, text(given.message, 5000))));
+      }
+      // A folder has no drafts on GitHub: the file on disk is the draft.
+      case 'GET draft':
+        throw new NotFound('This draft no longer exists.');
+      case 'POST auth/refresh':
+      case 'POST auth/logout':
+        return { ok: true };
+    }
+
+    const action = /^workspace\/([a-z]+)$/.exec(url.pathname.slice(5))?.[1];
+    if (action && req.method === 'GET') {
+      const ws = await workspace(await project(query.get('repo')));
+      if (action === 'status') {
+        const status = ws.status(Number(query.get('after')) || 0);
+        // The other name for this computer, so the site and the app don't share cookies.
+        const other = (req.headers.host ?? '').startsWith('localhost') ? '127.0.0.1' : 'localhost';
+        return { ...status, previewPort: undefined, preview: status.previewPort ? `http://${other}:${status.previewPort}` : null };
+      }
+      if (action === 'job') {
+        return ws.jobs.get(query.get('id') ?? '') ?? { done: true, error: 'This script run is not known here.' };
+      }
+    }
+    if (action && req.method === 'POST') {
+      const given = await body(req);
+      const p = await project(given.repo);
+      const ws = await workspace(p);
+      const rootOf = () => {
+        const root = text(given.root);
+        if (root.split('/').includes('..')) {
+          throw new BadRequest('Unknown folder.');
+        }
+        return root;
+      };
+      switch (action) {
+        case 'open': {
+          let env: Record<string, string> = {};
+          try {
+            env = given.variables ? (JSON.parse(Buffer.from(text(given.variables, 400_000), 'base64').toString('utf8')) as Record<string, string>) : {};
+          } catch {
+            throw new BadRequest('The saved variables can no longer be read. Enter them again under Settings.');
+          }
+          ws.open({ version: 'local', sources: [], root: rootOf(), env, start: text(given.start), prepare: text(given.prepare, 5000) });
+          return { skipped: [] };
+        }
+        case 'variables': {
+          const values = Object.entries((given.values as Record<string, unknown>) ?? {});
+          if (values.length > 100 || !values.every(([k, v]) => /^[A-Za-z_][A-Za-z0-9_]{0,99}$/.test(k) && typeof v === 'string' && v.length <= 20_000)) {
+            throw new BadRequest('Use names with letters, numbers and underscores, such as API_KEY.');
+          }
+          // Kept by the window on this computer; there is no server to hide them from.
+          return { sealed: Buffer.from(JSON.stringify(Object.fromEntries(values))).toString('base64') };
+        }
+        case 'files':
+          return { ok: false };
+        case 'script': {
+          if (!ws.spec) {
+            const root = (await p.load().catch(() => null))?.config.root ?? '';
+            ws.spec = { root, env: {} };
+          }
+          return ws.script({ command: text(given.command), script: text(given.script), targets: Array.isArray(given.targets) ? given.targets : [], answers: Array.isArray(given.answers) ? given.answers.map((a) => text(a, 20_000)) : [] });
+        }
+        case 'cancel':
+          ws.stopScript(text(given.id, 20));
+          return { ok: true };
+        case 'undo':
+          await ws.queue(() => ws.undo(text(given.id, 20), given.paths));
+          return { ok: true };
+        case 'restart':
+          await ws.queue(() => (ws.spec ? ws.startServer() : undefined));
+          return ws.status();
+        case 'stop':
+          await ws.stopServer();
+          return ws.status();
+      }
+    }
+    throw new NotFound('Unknown request.');
+  }
+
+  // What the window remembers, such as edits that are not saved and how it is arranged, belongs
+  // to its address. So the port is the same every time, unless something else has it now.
+  const listen = (at: number) =>
+    new Promise<void>((ok, no) => {
+      server.once('error', no);
+      server.listen(at, '127.0.0.1', () => (server.off('error', no), ok()));
+    });
+  const portFile = join(dataDir, 'port.json');
+  const last = port || Number(await readFile(portFile, 'utf8').then(JSON.parse).catch(() => 0));
+  const again = Number.isInteger(last) && last > 1023 && last < 65536 ? last : 0;
+  await listen(port || again).catch((e: NodeJS.ErrnoException) => {
+    if (port || !again) {
+      throw e;
+    }
+    return listen(0);
+  });
+  const { port: chosen } = server.address() as { port: number };
+  if (!port && !again) {
+    await mkdir(dataDir, { recursive: true }).then(() => writeFile(portFile, JSON.stringify(chosen))).catch(() => {});
+  }
+  const origin = `http://127.0.0.1:${chosen}`;
+
+  const close = async () => {
+    await ai.closeAll().catch(() => {});
+    await Promise.all(
+      [...workspaces.values()].map(async (ws) => {
+        await ws.stopServer();
+        ws.preview.closeAllConnections();
+        ws.preview.close();
+      }),
+    );
+    server.closeAllConnections();
+    await new Promise((r) => server.close(r));
+  };
+  return { origin, url: `${origin}/open/${key}`, registry, close };
+}

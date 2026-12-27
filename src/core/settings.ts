@@ -12,6 +12,7 @@ export type Raw = Record<string, unknown>;
 export const TYPES = 'frontMatter.taxonomy.contentTypes';
 export const FOLDERS = 'frontMatter.content.pageFolders';
 export const SNIPPETS = 'frontMatter.content.snippets';
+export const SCRIPTS = 'frontMatter.custom.scripts';
 export const SCHEMA = 'https://frontmatter.codes/frontmatter.schema.json';
 
 /** null when the text is not a JSON object. */
@@ -24,6 +25,11 @@ export function readSettings(text: string): Raw | null {
 const list = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
 export const ownTypes = (raw: Raw) => list<ContentType>(raw[TYPES]);
 export const ownFolders = (raw: Raw) => list<Raw>(raw[FOLDERS]);
+export const ownScripts = (raw: Raw) => list<Raw>(raw[SCRIPTS]).filter((s) => s && typeof s === 'object');
+/** The file a setting is in: the main one first, then the last one it extends that has it. */
+export function originOf<T extends { raw: Raw }>([main, ...extended]: T[], key: string): T | undefined {
+  return main && main.raw[key] !== undefined ? main : [...extended].reverse().find((s) => s.raw[key] !== undefined);
+}
 export const ownSnippets = (raw: Raw) => (raw[SNIPPETS] && typeof raw[SNIPPETS] === 'object' ? (raw[SNIPPETS] as Record<string, Partial<Snippet>>) : {});
 
 export function snippetFrom(raw: Raw, name: string): Snippet {
@@ -66,6 +72,9 @@ export interface Problem {
   text: string;
   /** Front Matter can't work with this, so it must be fixed before saving. */
   serious: boolean;
+  /** Something is not filled in yet, as in everything that was just added. Only worth
+   *  saying to who wants to save it like that. */
+  unfinished?: true;
 }
 
 /** What is wrong in the settings, in words. `known` are the content types from other files,
@@ -73,18 +82,19 @@ export interface Problem {
 export function findProblems(raw: Raw, known: string[], exists: (folder: string) => boolean): Problem[] {
   const out: Problem[] = [];
   const add = (serious: boolean, text: string) => out.push({ serious, text });
+  const missing = (text: string, serious = true) => out.push({ serious, text, unfinished: true });
   const types = ownTypes(raw);
   const names = types.map((t) => t.name);
   const twice = (all: string[]) => [...new Set(all.filter((n, i) => n && all.indexOf(n) !== i))];
   const checkFields = (fields: Field[], where: string) => {
     const real = fields.filter((f) => f.type !== 'divider' && f.type !== 'heading');
     if (real.some((f) => !f.name?.trim())) {
-      add(true, `${where} has a field without a name.`);
+      missing(`${where} has a field without a name.`);
     }
     twice(real.map((f) => f.name)).forEach((n) => add(true, `${where} has two fields named “${n}”.`));
     for (const f of real) {
       if (f.type === 'choice' && list(f.choices).length === 0) {
-        add(false, `“${f.title || f.name}” in ${where} has no choices yet.`);
+        missing(`“${f.title || f.name}” in ${where} has no choices yet.`, false);
       }
       if (f.type === 'fields') {
         checkFields(list(f.fields), `${where} → ${f.title || f.name}`);
@@ -100,7 +110,7 @@ export function findProblems(raw: Raw, known: string[], exists: (folder: string)
     }
   };
   if (names.some((n) => !n?.trim())) {
-    add(true, 'A content type has no name.');
+    missing('A content type has no name.');
   }
   twice(names).forEach((n) => add(true, `There are two content types named “${n}”.`));
   types.forEach((t) => checkFields(list(t.fields), `“${t.name}”`));
@@ -111,11 +121,19 @@ export function findProblems(raw: Raw, known: string[], exists: (folder: string)
       add(true, `The text of the snippet “${name}” has a placeholder that is not closed.`);
     }
   }
+  ownScripts(raw).forEach((s) => {
+    const [title, script] = [String(s.title ?? '').trim(), String(s.script ?? '').trim()];
+    if (!title && !script) {
+      missing('A script has no name and no file yet.');
+    } else if (!title || !script) {
+      missing(title ? `The script “${title}” has no file.` : `The script “${script}” has no name.`);
+    }
+  });
   for (const f of ownFolders(raw)) {
     const title = String(f.title || f.path || 'without a name');
     const path = plainPath(f.path);
     if (typeof f.path !== 'string' || !f.path.trim()) {
-      add(true, `The folder “${title}” has no path.`);
+      missing(f.title ? `The folder “${title}” has no path.` : 'A folder has no path yet.');
     } else if (!path.includes('*') && !path.includes('{{') && !exists(path)) {
       add(false, `The folder “${title}” (${path || '/'}) has no content yet.`);
     }

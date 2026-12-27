@@ -1,9 +1,13 @@
+import { Suggest } from './ai';
+import { CustomField } from './extensibility';
+import { BlockField, DataFileField, FieldSiteContext, FileField, JsonField, RelationshipField } from './MoreFields';
 import { ImageOff, ImagePlus, RefreshCw, X } from 'lucide-react';
-import { type ReactNode, useId, useState } from 'react';
+import { type ReactNode, useContext, useId, useState } from 'react';
 import { stringify } from 'yaml';
-import { groupFields } from '../core/config';
+import { expandFields, groupFields } from '../core/config';
 import { formatDate, fromInput, isDateOnly, parseDate, toInput } from '../core/dates';
 import { asList, choicesOf, isEditableType, isEmpty, isVisible, optionsOf } from '../core/fields';
+import type { SuggestInput } from '../core/ai';
 import type { Field, FrontMatterData, SiteConfig } from '../core/types';
 import { useImages } from './images';
 
@@ -22,7 +26,7 @@ export function Fields({ fields, data, config, disabled, onChange, onGenerateSlu
   return fields
     .filter((f) => isVisible(f, data, fields))
     .map((field, i) => (
-      <FieldRow key={`${field.name}-${i}`} field={field} value={data[field.name]} config={config} disabled={disabled} onChange={(v) => onChange(field.name, v)} onGenerateSlug={onGenerateSlug} depth={depth} />
+      <FieldRow key={`${field.name}-${i}`} field={field} value={data[field.name]} config={config} disabled={disabled} onChange={(v) => onChange(field.name, v)} onGenerateSlug={onGenerateSlug} depth={depth} page={depth === 0 ? data : undefined} />
     ));
 }
 
@@ -34,12 +38,25 @@ interface RowProps {
   onChange: (value: unknown) => void;
   onGenerateSlug?: (name: string) => void;
   depth: number;
+  /** The front matter of the whole page, for a field at the top. */
+  page?: FrontMatterData;
 }
 
 function FieldRow(props: RowProps) {
   const { field, value, config, disabled, onChange, depth } = props;
   const id = useId();
   const label = field.title || field.name;
+  const at = useContext(FieldSiteContext);
+  /** A button that asks the person's AI tool for values for this field. */
+  const suggest = (kind: SuggestInput['kind'], onPick: (value: string) => void, more: Partial<SuggestInput> = {}) =>
+    at && props.page && (
+      <Suggest
+        site={at.site}
+        disabled={disabled}
+        onPick={onPick}
+        input={() => ({ kind, title: String(props.page?.[config.seo.titleField] ?? props.page?.title ?? ''), description: typeof props.page?.[config.seo.descriptionField] === 'string' ? String(props.page[config.seo.descriptionField]) : undefined, body: at.body?.() ?? '', ...more })}
+      />
+    );
 
   if (field.type === 'divider') {
     return <hr />;
@@ -104,6 +121,21 @@ function FieldRow(props: RowProps) {
         </fieldset>
       );
     }
+    case 'json':
+      return frame(<JsonField {...props} id={id} />);
+    case 'file':
+      return frame(<FileField {...props} id={id} />);
+    case 'dataFile':
+      return frame(<DataFileField {...props} id={id} />);
+    case 'contentRelationship':
+      return frame(<RelationshipField {...props} id={id} />);
+    case 'block':
+      return depth > 5 ? null : (
+        <BlockField {...props} label={label} render={(fields, data, change) => <Fields fields={expandFields(fields, config)} data={data} config={config} disabled={disabled} depth={depth + 1} onChange={change} />} />
+      );
+    case 'customField':
+      // Drawn by a script of the site; without it, the value can still be read and typed.
+      return frame(<CustomField type={field.customType} value={value} onChange={onChange} fallback={<input id={id} value={typeof value === 'string' || typeof value === 'number' ? String(value) : value === undefined ? '' : JSON.stringify(value)} disabled={disabled} onChange={(e) => onChange(e.target.value || undefined)} />} />);
     case 'boolean':
     case 'draft':
       if (field.type === 'draft' && config.draftField.type === 'choice') {
@@ -138,7 +170,12 @@ function FieldRow(props: RowProps) {
     case 'tags':
     case 'categories':
     case 'taxonomy':
-      return frame(<TagInput {...props} id={id} options={optionsOf(field, config)} free={config.freeform} limit={field.taxonomyLimit} />);
+      return frame(
+        <>
+          <TagInput {...props} id={id} options={optionsOf(field, config)} free={config.freeform} limit={field.taxonomyLimit} />
+          {depth === 0 && suggest(field.type, (v) => !asList(value).includes(v) && onChange([...asList(value), v]), { known: optionsOf(field, config), current: asList(value), name: label })}
+        </>,
+      );
     case 'list':
       return frame(<TagInput {...props} id={id} options={[]} free />);
     case 'image':
@@ -149,12 +186,16 @@ function FieldRow(props: RowProps) {
       const limit = depth > 0 ? 0 : field.name === config.seo.titleField ? config.seo.title : field.name === config.seo.descriptionField ? config.seo.description : 0;
       const change = (v: string) => onChange(v);
       const counter = limit > 0 && text && <span className={text.length > limit ? 'count over' : 'count'} title={`Search engines show about ${limit} characters`}>{text.length}/{limit}</span>;
+      const asks = depth > 0 ? null : field.name === config.seo.titleField ? 'title' : field.name === config.seo.descriptionField ? 'description' : null;
       return frame(
-        field.single || field.type === 'slug' || ((slug || field.name === config.seo.titleField) && !text.includes('\n')) ? (
-          <input id={id} value={text} disabled={disabled} onChange={(e) => change(e.target.value)} />
-        ) : (
-          <textarea id={id} rows={2} value={text} disabled={disabled} onChange={(e) => change(e.target.value)} />
-        ),
+        <>
+          {field.single || field.type === 'slug' || ((slug || field.name === config.seo.titleField) && !text.includes('\n')) ? (
+            <input id={id} value={text} disabled={disabled} onChange={(e) => change(e.target.value)} />
+          ) : (
+            <textarea id={id} rows={2} value={text} disabled={disabled} onChange={(e) => change(e.target.value)} />
+          )}
+          {asks && suggest(asks, change, { limit: limit || undefined })}
+        </>,
         slug && depth === 0 ? (
           <button type="button" className="ghost hint" disabled={disabled || !props.onGenerateSlug} onClick={() => props.onGenerateSlug?.(field.name)}>
             <RefreshCw size={14} /> {text ? 'Update slug' : 'Generate slug'}
@@ -179,6 +220,11 @@ function isUnexpected(field: Field, value: unknown): boolean {
       return typeof value !== 'number';
     case 'boolean':
       return typeof value !== 'boolean' && value !== 'true' && value !== 'false';
+    case 'json':
+    case 'customField':
+      return false;
+    case 'block':
+      return !Array.isArray(value) || !value.every((v) => v && typeof v === 'object' && !Array.isArray(v));
     default:
       return Array.isArray(value) ? !value.every(simple) : !simple(value);
   }

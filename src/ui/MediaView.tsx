@@ -1,17 +1,18 @@
-import { Copy, Folder, FolderPlus, Play, Puzzle, Trash2, Upload as UploadIcon } from 'lucide-react';
+import { CheckSquare, Copy, Folder, FolderPlus, Play, Puzzle, Trash2, Upload as UploadIcon } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_CONTENT_TYPE } from '../core/config';
 import { holdsMedia, imageValue, listFolder, mediaTop, newFolder, uploadPath } from '../core/media';
 import { pageOf } from '../core/list';
 import { basename, dirname, isInside, isVideo, join } from '../core/paths';
 import type { FileChange, Site } from '../core/types';
-import { assetUrl, saveFiles } from './api';
+import { assetUrl, saveAll, saveFiles } from './api';
 import type { PendingRun } from './App';
 import type { ListQuery, OnQuery } from './ContentList';
 import { Confirm } from './Confirm';
 import { ACCEPT, checkUpload, toBase64 } from './images';
 import { Pager } from './Pager';
 import { foldersKey } from './remember';
+import { SelectionBar, useSelection } from './Selection';
 import { mediaIndex, type Saved, store, stored } from './site';
 import { MediaInsert } from './SnippetsView';
 import { Thumb } from './Thumb';
@@ -30,6 +31,7 @@ export function MediaView({ site, query, onQuery, onSaved, canRun, onRun }: Prop
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const [naming, setNaming] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [added, setAdded] = useState(() => stored<string[]>(foldersKey(site), []));
   const index = mediaIndex(site);
   const { top, empty } = useMemo(() => {
@@ -45,6 +47,9 @@ export function MediaView({ site, query, onQuery, onSaved, canRun, onRun }: Prop
     return { folders: here.folders, shown: here.files.sort((a, b) => b.localeCompare(a, undefined, { numeric: true })) };
   }, [index, folder, words, empty]);
   const { items, ...pager } = pageOf(shown, 60, query.page);
+  const selection = useSelection(shown);
+  const picked = shown.filter((p) => selection.picked.has(p));
+  const fileScripts = canRun ? config.scripts.filter((s) => s.type === 'mediaFile') : [];
   // Above the public folder an image would not be on the site.
   const target = holdsMedia(folder, config) ? folder : config.staticFolder;
   const inTop = (f: string) => f.slice(top ? top.length + 1 : 0);
@@ -113,6 +118,7 @@ export function MediaView({ site, query, onQuery, onSaved, canRun, onRun }: Prop
         <span className="hint">{site.canPush && target !== folder && <>Uploads go to {target}.</>}</span>
         <span className="grow" />
         <span role="status" className="saved">{status}</span>
+        {shown.length > 0 && (site.canPush || fileScripts.length > 0) && <button className="button" aria-pressed={selection.on} onClick={() => (selection.on ? selection.stop() : selection.start())}><CheckSquare size={16} /> Select</button>}
         {canRun && folderScripts.map((s) => (
           <button key={s.title} className="button" onClick={() => onRun({ script: s, targets: [{ path: target }] })}><Play size={14} /> {s.title}</button>
         ))}
@@ -129,7 +135,8 @@ export function MediaView({ site, query, onQuery, onSaved, canRun, onRun }: Prop
       )}
       <div className="grid large">
         {items.map((path) => (
-          <button key={path} title={path} onClick={() => setOpen(path)}>
+          <button key={path} title={path} className={selection.picked.has(path) ? 'picked' : undefined} aria-pressed={selection.on ? selection.picked.has(path) : undefined} onClick={(e) => (selection.on ? selection.toggle(path, items, e.shiftKey) : setOpen(path))}>
+            {selection.on && <span className="pick" aria-hidden />}
             <Thumb path={path} url={assetUrl(site, path, index.get(path)!)} />
             <span>{basename(path)}</span>
             {words && <span className="page-path">{inTop(dirname(path)) || '/'}</span>}
@@ -144,6 +151,23 @@ export function MediaView({ site, query, onQuery, onSaved, canRun, onRun }: Prop
             {empty.includes(folder) && <div><button className="button" onClick={() => (keepFolders(added.filter((f) => f !== folder)), openFolder(crumbs.at(-2) ?? top))}><Trash2 size={14} /> Remove folder</button></div>}
           </div>
         )
+      )}
+      <SelectionBar selection={selection} all={shown} what={['file', 'files']} scripts={fileScripts} onRun={(script) => onRun({ script, targets: picked.map((path) => ({ path })) })} onDelete={site.canPush ? () => setDeleting(true) : undefined} />
+      {deleting && (
+        <Confirm
+          title={picked.length === 1 ? `Delete ${basename(picked[0])}?` : `Delete ${picked.length} files?`}
+          action={site.local ? 'Delete' : `Delete from ${site.branch}`}
+          onClose={() => setDeleting(false)}
+          onConfirm={async () => {
+            const gone = picked.map((path): FileChange => ({ path, baseSha: index.get(path)!, remove: true }));
+            await saveAll(site, gone, `Delete ${gone.length === 1 ? basename(gone[0].path) : `${gone.length} files`}`);
+            selection.stop();
+            onSaved(gone);
+          }}
+        >
+          <ul className="changed">{picked.slice(0, 8).map((p) => <li key={p}><code>{p}</code></li>)}{picked.length > 8 && <li>and {picked.length - 8} more</li>}</ul>
+          <p>Pages that show these will have an empty spot.</p>
+        </Confirm>
       )}
       {naming && (
         <FolderDialog

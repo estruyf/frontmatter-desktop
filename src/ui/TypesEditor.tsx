@@ -24,7 +24,11 @@ export interface PanelProps {
   /** What is in the settings files that can't be changed here. */
   elsewhere: Elsewhere;
   disabled: boolean;
-  onEdit: (change: (text: string) => string) => void;
+  /** Without a file, the change is to the one that is open. */
+  onEdit: (change: (text: string) => string, file?: string) => void;
+  /** The file that is open, and every file a setting can be in: the main one first. */
+  file: string;
+  sources: Array<{ path: string; raw: Raw }>;
 }
 export interface Elsewhere {
   types: ContentType[];

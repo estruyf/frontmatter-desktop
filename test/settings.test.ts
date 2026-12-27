@@ -61,8 +61,10 @@ describe('problems', () => {
     const f = (name: string, more = {}) => ({ name, type: 'string', ...more });
     const found = find({ [TYPES]: [{ name: 'a', fields: [f('x'), f('x'), f(''), f('y', { when: { fieldRef: 'gone', operator: 'eq', value: 1 } })] }, { name: 'a', fields: [] }], [FOLDERS]: [{ path: 'here', contentTypes: ['b'] }, {}] });
     expect(found.filter((p) => p.serious).map((p) => p.text)).toEqual([
-      'There are two content types named “a”.', '“a” has a field without a name.', '“a” has two fields named “x”.', 'The folder “without a name” has no path.',
+      'There are two content types named “a”.', '“a” has a field without a name.', '“a” has two fields named “x”.', 'A folder has no path yet.',
     ]);
+    // What is only not filled in yet is told apart from what is wrong.
+    expect(found.filter((p) => p.unfinished).map((p) => p.text)).toEqual(['“a” has a field without a name.', 'A folder has no path yet.']);
     expect(found.filter((p) => !p.serious).map((p) => p.text)).toEqual(['“y” in “a” depends on “gone”, which isn’t there.', 'The folder “here” uses the content type “b”, which doesn’t exist.']);
   });
   it('finds snippets that would not work', () => {
@@ -154,7 +156,7 @@ describe('a new site', () => {
   const info: SettingsInfo = {
     branch: 'main', canPush: true, path: 'frontmatter.json', sha: null, text: '',
     folders: contentFolders(paths).map(({ path, pages, likely }) => ({ path, likely, count: pages.length, heads: ['---\ntitle: A\nhot: true\n---'] })),
-    directories: ['src', 'src/assets', 'src/content'], framework: { id: 'astro', folder: '' }, astro: null,
+    scripts: [], directories: ['src', 'src/assets', 'src/content'], framework: { id: 'astro', folder: '' }, astro: null,
   };
   it('finds the framework, also in a folder', () => {
     expect(detectFramework(paths, '{ "devDependencies": { "astro": "7" } }')).toMatchObject({ framework: { id: 'astro' }, folder: '' });

@@ -81,8 +81,9 @@ export function typesFor(folder: PageFolder, config: SiteConfig): ContentType[] 
   return allowed.length > 0 ? allowed : usable;
 }
 
-/** The path of a new page. Throws when the name can't be used. */
-export function newPath(title: string, folder: PageFolder, type: ContentType, config: SiteConfig, siblings: string[]): string {
+/** What a page is named after: its title, with the prefix the settings ask for. Throws when
+ *  that gives no name. `is`: a page that is there already, which keeps its date and number. */
+export function nameFor(title: string, folder: PageFolder, type: ContentType, config: SiteConfig, siblings: string[], is?: { name: string; date: Date | null; data: FrontMatterData }): string {
   const { naming } = config;
   const name = title
     .normalize('NFD')
@@ -98,14 +99,25 @@ export function newPath(title: string, folder: PageFolder, type: ContentType, co
 
   let prefix = type.filePrefix ?? folder.filePrefix ?? naming.prefix ?? '';
   prefix = prefix.replace(/{{filePrefix\.index(?:\|zeros:(\d+))?}}/g, (_, zeros?: string) => {
+    const number = is?.name.match(/^\d+/)?.[0];
+    if (number) {
+      return number;
+    }
     const count = siblings.filter((p) => dirname(p) === folder.path && !basename(p).includes('_index.')).length;
     return String(count + 1).padStart(Number(zeros ?? 3), '0');
   });
-  prefix = datePlaceholders(timePlaceholders(prefix, config), config);
+  const date = is?.date ?? undefined;
+  prefix = datePlaceholders(timePlaceholders(is ? fieldPlaceholders(prefix, is.data, config) : prefix, config, undefined, date), config, date);
   if (prefix.includes('{{')) {
     throw new Error(`The file prefix "${prefix}" uses a placeholder that only works in VS Code.`);
   }
-  const full = prefix ? `${prefix}${prefix.endsWith('/') ? '' : '-'}${cased}` : cased;
+  return prefix ? `${prefix}${prefix.endsWith('/') ? '' : '-'}${cased}` : cased;
+}
+
+/** The path of a new page. Throws when the name can't be used. */
+export function newPath(title: string, folder: PageFolder, type: ContentType, config: SiteConfig, siblings: string[]): string {
+  const { naming } = config;
+  const full = nameFor(title, folder, type, config, siblings);
   const ext = (type.fileType || naming.fileType).replace(/^\./, '');
   const path = join(folder.path, type.pageBundle ? `${full}/${type.defaultFileName || 'index'}.${ext}` : `${full}.${ext}`);
   if (!path) {
@@ -125,7 +137,7 @@ export function newFields(title: string, type: ContentType, path: string, config
     );
   const empty = (f: Field): unknown => {
     switch (f.type) {
-      case 'draft': return config.draftField.type === 'choice' ? (type.clearEmpty ? undefined : '') : true;
+      case 'draft': return config.draftField.type === 'choice' ? (type.clearEmpty ? undefined : '') : !config.draftField.invert;
       case 'choice': return f.multiple ? [] : type.clearEmpty ? undefined : '';
       case 'boolean': return type.clearEmpty ? undefined : false;
       case 'number': return type.clearEmpty ? undefined : 0;

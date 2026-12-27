@@ -1,6 +1,7 @@
 import { ChevronRight, Lock, Plus } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { type ApiError, getRepos, type Repo, type RepoList, signOut } from './api';
+import { Start } from './Start';
 
 export function RepoPicker({ onPick }: { onPick: (repo: Repo) => void }) {
   const [list, setList] = useState<RepoList | null>(null);
@@ -11,6 +12,9 @@ export function RepoPicker({ onPick }: { onPick: (repo: Repo) => void }) {
     getRepos().then(setList, setError);
   }, []);
 
+  if (list?.local) {
+    return <Start list={list} onPick={onPick} onChange={() => getRepos().then(setList, setError)} />;
+  }
   const shown = list?.repos.filter((r) => `${r.owner}/${r.name}`.toLowerCase().includes(search.trim().toLowerCase())) ?? [];
   return (
     <main className="picker">

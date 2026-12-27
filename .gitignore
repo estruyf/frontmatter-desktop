@@ -8,3 +8,4 @@ node_modules/
 .DS_Store
 test/e2e/output/
 .workspaces/
+dist-desktop/
