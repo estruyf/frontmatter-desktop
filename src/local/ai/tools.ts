@@ -37,7 +37,7 @@ export const KNOWN_TOOLS: AiToolSpec[] = [
 const VERSION_TIMEOUT_MS = 3000;
 
 /** Folders tools are installed in that an app started from the Dock doesn't have on its PATH. */
-function usualFolders(env: NodeJS.ProcessEnv): string[] {
+export function usualFolders(env: NodeJS.ProcessEnv): string[] {
   const home = env.HOME || env.USERPROFILE || homedir();
   if (process.platform === 'win32') {
     return [env.APPDATA ? join(env.APPDATA, 'npm') : '', join(home, '.local', 'bin')].filter(Boolean);

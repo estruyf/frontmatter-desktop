@@ -20,20 +20,25 @@ interface Ran {
   ok: boolean;
   out: string;
   err: string;
+  /** Stopped because it took too long. */
+  late?: boolean;
 }
 
-const LOCAL = 20_000;
-const NETWORK = 120_000;
+const LOCAL = 60_000;
+const NETWORK = 180_000;
+/** Keeping a version can run the site's own checks, or wait for someone to unlock their key. */
+const COMMIT = 10 * 60_000;
 
 function run(cwd: string, args: string[], timeout = LOCAL): Promise<Ran> {
   return new Promise((resolve) => {
     execFile(
       gitBinary(),
+      // A folder's own settings can name a program to watch it: not run, as nobody was asked.
       // A pull in the site must not move the content folder on its own: that one is done first.
-      ['-c', 'submodule.recurse=false', '-c', 'core.quotepath=false', ...args],
+      ['-c', 'core.fsmonitor=false', '-c', 'submodule.recurse=false', '-c', 'core.quotepath=false', ...args],
       // Never wait for a password in a terminal nobody sees; never open an editor.
       { cwd, timeout, maxBuffer: 50_000_000, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_EDITOR: 'true', GIT_MERGE_AUTOEDIT: 'no', LC_ALL: 'C' } },
-      (error, stdout, stderr) => resolve({ ok: !error, out: String(stdout), err: String(stderr) }),
+      (error, stdout, stderr) => resolve({ ok: !error, out: String(stdout), err: String(stderr), late: !!error?.killed && String(error.code) !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' }),
     );
   });
 }
@@ -103,6 +108,9 @@ export async function gitState(root: string, { fetch = false } = {}): Promise<Gi
 
 /** Say what went wrong in words that don't need Git to understand. */
 function explain(what: string, r: Ran): string {
+  if (r.late) {
+    return `${what}: it took too long and was stopped. Perhaps Git waits for something, such as the password of a key. Try it once in a terminal.`;
+  }
   const text = `${r.err}\n${r.out}`;
   if (/Permission denied|Authentication failed|could not read Username|terminal prompts disabled|Host key verification failed|403/i.test(text)) {
     return `${what}: Git could not sign in. Check that Git on this computer can reach the site's repository, for instance with “git push” in a terminal.`;
@@ -226,7 +234,7 @@ export async function pull(root: string, rules: GitRules): Promise<{ files: numb
     }
     const cwd = join(root, repo.path);
     // With versions of its own on this computer, those go on top of what came in.
-    const done = await run(cwd, repo.ahead === 0 ? ['merge', '--ff-only', '@{upstream}'] : ['rebase', '--autostash', '@{upstream}'], NETWORK);
+    const done = await run(cwd, repo.ahead === 0 ? ['merge', '--ff-only', '@{upstream}'] : ['rebase', '--autostash', '@{upstream}'], COMMIT);
     if (!done.ok) {
       const clash = (await run(cwd, ['diff', '--name-only', '--diff-filter=U', '-z'])).out.split('\0').filter(Boolean);
       if ((await repoState(root, repo.path))?.busy === 'rebase') {
@@ -278,19 +286,24 @@ export async function sync(root: string, rules: GitRules, message: string): Prom
     }
     now = await onBranch(root, now, rules);
     const step: SyncStep = { path, saved: 0, received: 0, sent: false };
+    // A content folder that is not sent on: the site keeps pointing at what others can get.
+    const unsent = !path && !rules.submodule.push ? now.changes.filter((c) => c.state === 'folder').map((c) => c.path) : [];
     if (now.changes.length > 0) {
-      const added = await run(cwd, ['add', '-A']);
-      const committed = added.ok ? await run(cwd, ['commit', '-m', text]) : added;
+      const added = await run(cwd, ['add', '-A'], COMMIT);
+      if (added.ok && unsent.length > 0) {
+        await run(cwd, ['reset', '-q', '--', ...unsent]);
+      }
+      const committed = added.ok ? await run(cwd, ['commit', '-m', text], COMMIT) : added;
       if (!committed.ok && !/nothing to commit/i.test(committed.out)) {
         throw new GitError(explain(`${name} could not keep a version`, committed));
       }
-      step.saved = committed.ok ? now.changes.length : 0;
+      step.saved = committed.ok ? now.changes.length - unsent.length : 0;
     }
     const pull = path ? rules.submodule.pull : true;
     const push = path ? rules.submodule.push : true;
     if (now.remote && now.upstream && pull) {
       const head = (await run(cwd, ['rev-parse', 'HEAD'])).out.trim();
-      const pulled = await run(cwd, ['pull', '--rebase', '--no-tags'], NETWORK);
+      const pulled = await run(cwd, ['pull', '--rebase', '--no-tags'], COMMIT);
       if (!pulled.ok) {
         const clash = (await run(cwd, ['diff', '--name-only', '--diff-filter=U', '-z'])).out.split('\0').filter(Boolean);
         const rebasing = (await repoState(root, path))?.busy === 'rebase';

@@ -4,6 +4,7 @@ import { ArrowDown, ArrowUp, Trash2 } from 'lucide-react';
 import { type ReactNode, useId, useState } from 'react';
 import { plainPath } from '../core/settings';
 import { type PickOptions, usePickButton } from './pick';
+import { useTyped } from './typed';
 
 interface Base {
   label: string;
@@ -24,7 +25,17 @@ interface TextProps extends Base {
   onChange: (value: string) => void;
 }
 
-export function Text({ label, hint, disabled, value, placeholder, options, type = 'text', long, code, pick, onChange }: TextProps) {
+export function Text(props: TextProps) {
+  return props.type === 'number' ? <NumberText {...props} /> : <PlainText {...props} />;
+}
+
+function NumberText(props: TextProps) {
+  const given = props.value === undefined || props.value === null || props.value === '' ? undefined : Number(props.value);
+  const { value, change, leave } = useTyped<number | undefined>(given, (v) => (v === undefined ? '' : String(v)), (t) => (t.trim() === '' ? undefined : Number(t)), (v) => props.onChange(v === undefined ? '' : String(v)));
+  return <PlainText {...props} type="text" inputMode="decimal" value={value} onChange={change} onLeave={leave} />;
+}
+
+function PlainText({ inputMode, onLeave, label, hint, disabled, value, placeholder, options, type = 'text', long, code, pick, onChange }: TextProps & { inputMode?: 'decimal'; onLeave?: () => void }) {
   const id = useId();
   const lines = long ? String(value ?? '').split('\n').filter(Boolean) : [];
   const { button, problem } = usePickButton(pick ?? { kind: 'file' }, plainPath(long ? lines.at(-1) : value), (path) => {
@@ -40,7 +51,7 @@ export function Text({ label, hint, disabled, value, placeholder, options, type 
         <textarea {...common} rows={3} spellCheck={!code} onChange={(e) => onChange(e.target.value)} />
       ) : (
         <div className={pick && button ? 'row with-pick' : 'contents'}>
-          <input {...common} type={type} step="any" list={options && `${id}-options`} autoComplete="off" onChange={(e) => onChange(e.target.value)} />
+          <input {...common} type={type} inputMode={inputMode} onBlur={onLeave} list={options && `${id}-options`} autoComplete="off" onChange={(e) => onChange(e.target.value)} />
           {pick && button}
         </div>
       )}

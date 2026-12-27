@@ -27,10 +27,10 @@ async function free(parent: string, name: string): Promise<string> {
   return folder;
 }
 
-const run = (args: string[], cwd: string, timeout = 20_000) =>
+const run = (args: string[], cwd: string, timeout = 20_000, signal?: AbortSignal) =>
   new Promise<{ ok: boolean; err: string; missing: boolean }>((done) => {
     const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND || 'ssh -oBatchMode=yes', LC_ALL: 'C' };
-    execFile(gitBinary(), args, { cwd, timeout, maxBuffer: 20_000_000, windowsHide: true, env }, (error, _out, err) => done({ ok: !error, err: String(err), missing: (error as NodeJS.ErrnoException | null)?.code === 'ENOENT' }));
+    execFile(gitBinary(), args, { cwd, timeout, signal, maxBuffer: 20_000_000, windowsHide: true, env }, (error, _out, err) => done({ ok: !error, err: String(err), missing: (error as NodeJS.ErrnoException | null)?.code === 'ENOENT' }));
   });
 
 export async function createSite({ kind, title, parent }: { kind: StarterKind; title: string; parent: string }): Promise<string> {
@@ -63,7 +63,7 @@ export function cloneAddress(given: string): { url: string; name: string } | nul
   return /^[\w.-]+$/.test(name) ? { url, name } : null;
 }
 
-export async function cloneSite({ address, parent }: { address: string; parent: string }): Promise<string> {
+export async function cloneSite({ address, parent }: { address: string; parent: string }, signal?: AbortSignal): Promise<string> {
   const from = cloneAddress(address);
   if (!from) {
     throw new BadRequest('This is not the address of a repository. It looks like https://github.com/you/your-site.');
@@ -71,13 +71,16 @@ export async function cloneSite({ address, parent }: { address: string; parent: 
   const folder = await free(parent, from.name);
   const existed = !!(await stat(folder).catch(() => null));
   await mkdir(dirname(folder), { recursive: true });
-  const { ok, err, missing } = await run(['clone', '-q', '--recurse-submodules', '--', from.url, folder], dirname(folder), CLONE_MS);
+  const { ok, err, missing } = await run(['clone', '-q', '--recurse-submodules', '--', from.url, folder], dirname(folder), CLONE_MS, signal);
   if (ok) {
     return folder;
   }
   if (!existed) {
     // Only what this attempt left: the folder was not there before.
     await rm(folder, { recursive: true, force: true });
+  }
+  if (signal?.aborted) {
+    throw new BadRequest('Stopped.');
   }
   if (missing) {
     throw new BadRequest('Git is not on this computer yet. Install it from git-scm.com and try again.');

@@ -80,6 +80,9 @@ export function asList(value: unknown): string[] {
   if (Array.isArray(value)) {
     return value.filter((v) => v !== null && v !== undefined).map(String);
   }
+  if (typeof value === 'number') {
+    return [String(value)];
+  }
   return typeof value === 'string' && value ? value.split(',').map((v) => v.trim()).filter(Boolean) : [];
 }
 

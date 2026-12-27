@@ -217,7 +217,7 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, recen
       {!site.canPush && <p className="notice">You can read this repository but not change it.</p>}
       {site.config.notices.length > 0 && (
         <details className="notice">
-          <summary>Some settings of this site only work in VS Code</summary>
+          <summary>Some settings of this site don’t work here</summary>
           <ul>{site.config.notices.map((n) => <li key={n}>{n}</li>)}</ul>
         </details>
       )}
@@ -348,10 +348,10 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, recen
             const shas = new Map(files.map((f) => [f.path, f.sha]));
             const gone = deleting.filter((p) => shas.get(p.path)).map((p): FileChange => ({ path: p.path, baseSha: shas.get(p.path)!, remove: true }));
             if (gone.length > 0) {
-              await saveAll(site, gone, `Delete ${gone.length === 1 ? gone[0].path : `${gone.length} pages`}`);
+              await saveAll(site, gone, `Delete ${gone.length === 1 ? gone[0].path : `${gone.length} pages`}`, onDeleted);
             }
             selection.stop();
-            onDeleted(deleting.map((p) => ({ path: p.path, baseSha: null, remove: true })));
+            onDeleted(deleting.filter((p) => !gone.some((g) => g.path === p.path)).map((p) => ({ path: p.path, baseSha: null, remove: true })));
           }}
         >
           <ul className="changed">{deleting.slice(0, 8).map((p) => <li key={p.path}>{p.title} <code>{p.path}</code></li>)}{deleting.length > 8 && <li>and {deleting.length - 8} more</li>}</ul>

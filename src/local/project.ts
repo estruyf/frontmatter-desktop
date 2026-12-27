@@ -4,7 +4,7 @@
 import { allDataFiles, buildConfig, configFiles, dynamicConfigPath, extensibilityScripts, findConfigFile, localExtends, NoConfigError, rawConfig, remoteExtends, stripWorkspace } from '../core/config';
 import { isChangeList } from '../core/changes';
 import { frontMatterHead } from '../core/frontmatter';
-import { mediaMeta } from '../core/media';
+import { copyMediaMeta, mediaMeta } from '../core/media';
 import { afterMove, holdsPages } from '../core/move';
 import { basename, extname, isInside, isMedia, isSafePath, isScriptPath, isWritablePath } from '../core/paths';
 import { gatherSettings } from '../core/settingsInfo';
@@ -226,6 +226,20 @@ export class Project {
     const next = pins.map((p) => afterMove(p, from, to));
     if (next.some((p, i) => p !== pins[i])) {
       await this.writePins(config, next);
+    }
+  }
+
+  /** Give an image the title, alt text and caption of another one, in the extension's database. */
+  async copyMeta(from: string, to: string): Promise<void> {
+    if (![from, to].every((p) => isSafePath(p) && isMedia(p))) {
+      throw new BadRequest('Only an image or a video has a caption.');
+    }
+    const config = await this.config(await this.open());
+    const file = mediaDatabase(config);
+    const text = await this.text(file);
+    const next = text && copyMediaMeta(text, config.root, from, to);
+    if (next) {
+      await writeBytes(this.root, file, Buffer.from(next, 'utf8'));
     }
   }
 

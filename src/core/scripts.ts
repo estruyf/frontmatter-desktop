@@ -15,6 +15,7 @@ export type ScriptOutput =
   | { kind: 'fields'; fields: FrontMatterData }
   | { kind: 'open'; url?: string; path?: string }
   | { kind: 'delete'; path: string; replacedBy?: string }
+  | { kind: 'copy'; path: string; to: string }
   | { kind: 'unsupported'; action: string };
 
 export function readOutput(stdout: string, folder: string): ScriptOutput {
@@ -44,7 +45,7 @@ export function readOutput(stdout: string, folder: string): ScriptOutput {
     case 'copyMediaMetadataAndDelete':
       return { kind: 'delete', path: local(data.fmSourcePath), replacedBy: local(data.fmDestinationPath) };
     case 'copyMediaMetadata':
-      return { kind: 'text', text: '' };
+      return { kind: 'copy', path: local(data.fmSourcePath), to: local(data.fmDestinationPath) };
     default:
       return { kind: 'unsupported', action: String(data.fmAction) };
   }

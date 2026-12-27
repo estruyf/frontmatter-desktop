@@ -3,6 +3,7 @@
 // the extension. Nothing here evaluates repo content: dynamic (JavaScript) configuration
 // is reported as unsupported instead.
 
+import { isTimeZone } from './dates';
 import { parse as parseJsonc, type ParseError } from 'jsonc-parser';
 import type { ContentType, DataFile, DataFolder, Field, PageFolder, Platform, Schema, Script, SiteConfig, Snippet } from './types';
 import { basename, dirname, globToRegExp, isInside, join } from './paths';
@@ -155,6 +156,11 @@ export function buildConfig(configPath: string, files: Record<string, string>, d
   const seoTitle = Number(get('taxonomy.seoTitleLength') ?? 60);
   const seoDescription = Number(get('taxonomy.seoDescriptionLength') ?? 160);
 
+  const zone = get<string>('global.timezone') || 'UTC';
+  const timezone = typeof zone === 'string' && isTimeZone(zone) ? zone : 'UTC';
+  if (timezone !== zone) {
+    notices.push(`“${zone}” is not a time zone, so UTC is used. It is a name such as Europe/Brussels, under Settings → General.`);
+  }
   return {
     root,
     folders: pageFolders(array(get('content.pageFolders')), array(get('content.i18n')), root, notices),
@@ -166,7 +172,7 @@ export function buildConfig(configPath: string, files: Record<string, string>, d
       .map((t) => t.replace(/^\./, '').toLowerCase())
       .filter((t) => ['md', 'mdx', 'markdown'].includes(t)),
     dateFormat: get<string>('taxonomy.dateFormat') || undefined,
-    timezone: get<string>('global.timezone') || 'UTC',
+    timezone,
     draftField: { name: 'draft', type: 'boolean', ...(get<object>('content.draftField') ?? {}) },
     tags: unique([...array<string>(db.tags), ...array<string>(get('taxonomy.tags'))]),
     categories: unique([...array<string>(db.categories), ...array<string>(get('taxonomy.categories'))]),

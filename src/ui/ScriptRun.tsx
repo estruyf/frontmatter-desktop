@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { isMedia, isVideo, isWritablePath, basename } from '../core/paths';
 import { type Question, readOutput } from '../core/scripts';
 import type { FileChange, FrontMatterData, Site } from '../core/types';
-import { saveAll } from './api';
+import { copyMediaMeta, saveAll } from './api';
 import type { PendingRun } from './App';
 import type { Upload } from './images';
 import { type Saved, shaOf } from './site';
@@ -42,6 +42,8 @@ interface Result {
   applied: string[];
   failed: Array<{ path: string; why: string }>;
   stopped: boolean;
+  /** Hosted: a title, alt text or caption that should have been copied. */
+  lost: boolean;
 }
 
 const bytes = (base64: string) => Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
@@ -58,6 +60,7 @@ export function ScriptRun({ run, site, workspace, edited, onApply, onSaved, onDi
   const began = useRef(false);
   const [progress, setProgress] = useState<{ id: string; finished: number } | null>(null);
   const [stopping, setStopping] = useState(false);
+  const stopped = useRef(false);
   const what = script.type === 'content' ? 'pages' : 'files';
   const behind = site.local ? targets.filter((t) => edited.includes(t.path)).map((t) => t.path) : [];
 
@@ -74,7 +77,7 @@ export function ScriptRun({ run, site, workspace, edited, onApply, onSaved, onDi
           await onDisk(disk);
         }
         const also = disk.length > 0 ? ` It did change ${disk.join(', ')} before that.` : '';
-        return setStep({ at: 'failed', message: (job.timedOut ? 'The script took longer than five minutes and was stopped.' : `The script stopped with an error (exit code ${job.code}).`) + also, detail: job.stderr || job.stdout });
+        return setStep({ at: 'failed', message: (stopped.current ? 'You stopped the script.' : job.timedOut ? 'The script took longer than five minutes and was stopped.' : `The script stopped with an error (exit code ${job.code}).`) + also, detail: job.stderr || job.stdout });
       }
       const asked = good.find((o) => o.output.kind === 'questions')?.output;
       if (asked?.kind === 'questions') {
@@ -121,6 +124,19 @@ export function ScriptRun({ run, site, workspace, edited, onApply, onSaved, onDi
         // They are in the folder already: nothing to save, only to read again.
         await onDisk(disk);
       }
+      // What was written about an image goes along to the one that takes its place.
+      let lost = false;
+      for (const { output } of good) {
+        const [from, to] = output.kind === 'copy' ? [output.path, output.to] : output.kind === 'delete' ? [output.path, output.replacedBy] : [];
+        if (from && to) {
+          if (site.local) {
+            await copyMediaMeta(site, from, to);
+            await onDisk([]);
+          } else {
+            lost = true;
+          }
+        }
+      }
       for (const { output } of good) {
         const baseSha = output.kind === 'delete' ? shaOf(site, output.path) : null;
         if (output.kind === 'delete' && baseSha && !disk.includes(output.path) && !files.some((f) => f.path === output.path)) {
@@ -144,6 +160,7 @@ export function ScriptRun({ run, site, workspace, edited, onApply, onSaved, onDi
       setStep({
         at: 'done', job,
         result: {
+          lost,
           text: good.flatMap((o) => (o.output.kind === 'text' && o.output.text ? [o.output.text] : [])).join('\n'),
           opens: good.flatMap((o) => (o.output.kind === 'open' ? [o.output] : [])),
           files, disk, others, drafts, applied, failed,
@@ -163,21 +180,24 @@ export function ScriptRun({ run, site, workspace, edited, onApply, onSaved, onDi
     }
   }); // Runs once, as soon as the site is ready.
 
+  const writing = useRef(false);
   const save = async (files: FileChange[]) => {
+    writing.current = true;
     setSaving(true);
     setError('');
     try {
-      const result = await saveAll(site, files, `Run “${script.title}”`);
-      onSaved(files, result.shas);
+      await saveAll(site, files, `Run “${script.title}”`, onSaved);
+      writing.current = false;
       ref.current?.close();
     } catch (e) {
+      writing.current = false;
       setError((e as Error).message);
       setSaving(false);
     }
   };
   const close = () => ref.current?.close();
   return (
-    <dialog ref={ref} onClose={onClose} onCancel={(e) => step.at === 'running' && e.preventDefault()} aria-label={script.title}>
+    <dialog ref={ref} onClose={() => (step.at === 'running' || writing.current ? ref.current?.showModal() : onClose())} onCancel={(e) => (step.at === 'running' || writing.current) && e.preventDefault()} aria-label={script.title}>
       <div className="stack">
         <h2>{script.title}</h2>
         {step.at === 'start' && (
@@ -196,7 +216,13 @@ export function ScriptRun({ run, site, workspace, edited, onApply, onSaved, onDi
             <p role="status">{targets.length > 1 ? `Running for ${targets.length} ${what}…${progress ? ` ${progress.finished} done.` : ''}` : 'Running…'}</p>
             {targets.length > 1 && <progress max={targets.length} value={progress?.finished ?? 0} aria-label="Progress" />}
             {behind.length > 0 && <p className="hint">{behind.length === 1 ? 'This page has' : `${behind.length} pages have`} edits you did not save. The script sees the saved version.</p>}
-            {site.local && targets.length > 1 && progress && <div className="row end"><button className="button" disabled={stopping} onClick={() => (setStopping(true), void workspace.cancel(progress.id))}>{stopping ? 'Stopping…' : 'Stop'}</button></div>}
+            {site.local && progress && <div className="row end">{stopping && targets.length > 1 && <span className="hint grow">It stops after this one.</span>}<button className="button" onClick={() => {
+              // For several, the first press lets the one that runs finish.
+              const now = stopping || targets.length === 1;
+              setStopping(true);
+              stopped.current = now;
+              void workspace.cancel(progress.id, now).catch(() => {});
+            }}>{stopping ? 'Stop now' : 'Stop'}</button></div>}
           </>
         )}
         {step.at === 'questions' && <Questions questions={step.questions} onCancel={close} onAnswer={(given) => void execute([...step.answers, ...given])} />}
@@ -226,6 +252,7 @@ function Done({ site, job, result: r, what, saving, error, onUndo, onSave, onClo
       {r.applied.length > 1 && <p>{r.applied.length} pages are filled in, but not saved yet. Look them over, then save them with the button at the top.</p>}
       {r.text && <pre className="result">{r.text}</pre>}
       {r.opens.map((o, i) => (o.url ? <p key={i}><a href={o.url} target="_blank" rel="noreferrer">Open {o.url}</a></p> : <p key={i}>The script wants to open {o.path}.</p>))}
+      {r.lost && <p className="notice">The script also wants to copy the title, alt text and caption of an image. That is not possible here yet, so they are not copied.</p>}
       {quiet && <p>Done. Nothing changed.</p>}
       {r.disk.length > 0 && (
         <>

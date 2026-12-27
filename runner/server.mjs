@@ -21,6 +21,8 @@ const MAX_LOG = 2000;
 const MAX_OUTPUT = 5_000_000;
 /** What one script may hand back, as a save has a limit too. */
 const MAX_CHANGED = 25_000_000;
+/** What is kept in memory while a script runs in a folder without Git, to undo it. */
+const MAX_KEPT = 100_000_000;
 const MAX_BODY = 60_000_000;
 const SCRIPT_TIMEOUT = 5 * 60_000;
 /** The app's own cookies. On one computer the preview shares a host name with the app. */
@@ -50,6 +52,9 @@ export class Workspace {
     this.busy = Promise.resolve();
     this.jobs = new Map();
     this.previewPort = null;
+    // Programs that run now: getting the site ready, and scripts.
+    this.setup = new Set();
+    this.scripts = new Set();
   }
 
   log(source, text) {
@@ -110,6 +115,7 @@ export class Workspace {
         const fresh = !this.inPlace && (this.spec?.version !== spec.version || !existsSync(join(this.dir, '.git')));
         await this.stopServer();
         this.spec = spec;
+        this.halted = false;
         if (fresh) {
           await this.download(spec.sources);
         }
@@ -121,6 +127,11 @@ export class Workspace {
         this.phase = 'ready';
         await this.startServer();
       } catch (e) {
+        if (this.halted) {
+          // Stopped by the person, which is not a problem to report.
+          this.phase = this.inPlace ? 'ready' : 'new';
+          return this.log('runner', 'Stopped.');
+        }
         this.phase = 'failed';
         this.error = e.message;
         this.log('runner', e.message);
@@ -262,7 +273,7 @@ export class Workspace {
 
   async command(source, command) {
     this.log(source, `$ ${command}`);
-    const { code } = await run('sh', ['-c', command], { cwd: this.root, env: this.env(), timeout: 15 * 60_000, onText: (t) => this.log(source, t) });
+    const { code } = await run('sh', ['-c', command], { cwd: this.root, env: this.env(), timeout: 15 * 60_000, running: this.setup, onText: (t) => this.log(source, t) });
     if (code !== 0) {
       throw new Error(`"${command}" failed. See the log for the reason.`);
     }
@@ -327,9 +338,16 @@ export class Workspace {
     const child = this.child;
     this.child = null;
     this.server = { state: 'off', port: null, base: '/', error: null };
-    if (child) {
-      await killGroup(child);
+    this.halted = this.setup.size > 0;
+    await Promise.all([child, ...this.setup].filter(Boolean).map(killGroup));
+  }
+
+  /** Before the app or the runner itself stops: nothing it started may stay behind. */
+  async close() {
+    for (const job of this.jobs.values()) {
+      job.stop = true;
     }
+    await Promise.all([this.stopServer(), ...[...this.scripts].map(killGroup)]);
   }
 
   /** Put the editor's version of files in the working copy; `null` removes one. */
@@ -393,7 +411,7 @@ export class Workspace {
     const map = new Map();
     const repos = await this.repos();
     for (const repo of repos) {
-      const { code, stdout } = await run('git', ['status', '--porcelain', '-z', '-uall', '--no-renames'], { cwd: join(this.dir, repo), env: this.env(), limit: 50_000_000 });
+      const { code, stdout } = await run('git', ['-c', 'core.fsmonitor=false', 'status', '--porcelain', '-z', '-uall', '--no-renames'], { cwd: join(this.dir, repo), env: this.env(), limit: 50_000_000 });
       if (code !== 0) {
         continue;
       }
@@ -470,9 +488,8 @@ export class Workspace {
       const { name, program, env: extra } = this.program(command);
       const before = await this.dirty();
       const kept = new Map();
-      // Without Git every file is in the list, and that is too much to keep.
-      const keeps = !this.inPlace || existsSync(join(this.dir, '.git'));
-      for (const path of keeps ? before.keys() : []) {
+      const withGit = !this.inPlace || existsSync(join(this.dir, '.git'));
+      for (const path of withGit ? before.keys() : this.worthKeeping(before, targets)) {
         kept.set(path, await readFile(join(this.dir, path)).catch(() => null));
       }
       this.log('script', `$ ${name} ${relative(this.root, file)}`);
@@ -480,7 +497,7 @@ export class Workspace {
       const outputs = [];
       // A bulk script runs once for every page, as in the extension.
       for (const target of targets.length > 0 ? targets : [undefined]) {
-        const one = await run(program, [file, ...argsFor(target), ...answers.map(String)], { cwd: this.root, env: { ...this.env(), ...extra }, timeout: SCRIPT_TIMEOUT });
+        const one = await run(program, [file, ...argsFor(target), ...answers.map(String)], { cwd: this.root, env: { ...this.env(), ...extra }, timeout: SCRIPT_TIMEOUT, running: this.scripts, onStart: (child) => (job.end = () => killGroup(child)) });
         result.code ||= one.code ?? 1;
         result.timedOut ||= one.timedOut;
         result.stdout += one.stdout;
@@ -511,7 +528,15 @@ export class Workspace {
         }
       }
       Object.assign(job, { done: true, code: result.code, timedOut: result.timedOut, stdout: result.stdout.replace(/\n$/, ''), stderr: result.stderr.slice(-4000), folder: this.dir, changed, skipped, outputs });
-      Object.defineProperty(job, 'kept', { value: kept });
+      const touched = new Set([...changed.map((c) => c.path), ...skipped]);
+      for (const path of kept.keys()) {
+        if (!touched.has(path)) {
+          kept.delete(path);
+        }
+      }
+      // Without Git there is no other copy of a file that was not kept.
+      const lost = new Set(withGit ? [] : [...touched].filter((p) => before.has(p) && !kept.get(p)));
+      Object.defineProperties(job, { kept: { value: kept }, lost: { value: lost } });
     }).catch((e) => Object.assign(job, { done: true, error: e.message }));
     // Results can be large; the last few are enough.
     for (const old of [...this.jobs.keys()].slice(0, -5)) {
@@ -520,11 +545,24 @@ export class Workspace {
     return { id };
   }
 
-  /** Don't go on to the next page or file. The one that runs now is finished. */
-  stopScript(id) {
+  /** Without Git, a script can only be undone with a copy of what was there. The files it is
+   *  for come first, then the small ones, which is where the text is, up to a limit. */
+  worthKeeping(before, targets) {
+    const asked = new Set(targets.map((t) => t?.path));
+    const size = (path) => Number(String(before.get(path)).split(':')[0]) || 0;
+    const paths = [...before.keys()].sort((a, b) => Number(asked.has(b)) - Number(asked.has(a)) || size(a) - size(b));
+    let left = MAX_KEPT;
+    return paths.filter((path) => (left -= size(path)) >= 0);
+  }
+
+  /** Don't go on to the next page or file. The one that runs now is finished, unless `now`. */
+  stopScript(id, now = false) {
     const job = this.jobs.get(String(id));
     if (job && !job.done) {
       job.stop = true;
+      if (now) {
+        void job.end?.();
+      }
     }
   }
 
@@ -532,9 +570,15 @@ export class Workspace {
   async undo(id, paths) {
     const job = this.jobs.get(String(id));
     const all = [...(job?.changed ?? []).map((c) => c.path), ...(job?.skipped ?? [])];
-    for (const path of all.filter((p) => !Array.isArray(paths) || paths.includes(p))) {
+    const wanted = all.filter((p) => !Array.isArray(paths) || paths.includes(p));
+    if (Array.isArray(paths) && paths.length > 0 && wanted.length === 0) {
+      throw new Error('This can no longer be undone.');
+    }
+    const lost = wanted.filter((p) => job.lost.has(p));
+    for (const path of wanted.filter((p) => !job.lost.has(p))) {
       const bytes = job.kept.get(path);
       if (bytes) {
+        await mkdir(dirname(join(this.dir, path)), { recursive: true });
         await writeFile(join(this.dir, path), bytes);
       } else if (this.inPlace) {
         // Their own repository, or the submodule the file is in.
@@ -544,7 +588,7 @@ export class Workspace {
         const tracked = repo !== undefined && !job.kept.has(path) && (await run('git', ['ls-files', '-z', '--', inner], { cwd, env: this.env() })).stdout;
         if (tracked) {
           await run('git', ['checkout', '-q', 'HEAD', '--', inner], { cwd, env: this.env() });
-        } else if (repo !== undefined) {
+        } else {
           await rm(join(this.dir, path), { force: true });
         }
       } else if (!job.kept.has(path) && (await this.git(['ls-files', '-z', '--', path]))) {
@@ -552,6 +596,9 @@ export class Workspace {
       } else {
         await rm(join(this.dir, path), { force: true });
       }
+    }
+    if (lost.length > 0) {
+      throw new Error(`There is no earlier copy of ${lost.slice(0, 5).join(', ')}${lost.length > 5 ? ` and ${lost.length - 5} more` : ''}, as this folder has no Git. ${wanted.length > lost.length ? 'The other files are back as they were.' : ''}`.trim());
     }
   }
 
@@ -617,9 +664,12 @@ export class Workspace {
 }
 
 /** Run a program to its end, with its whole process group stopped on a timeout. */
-function run(command, args, { cwd, env, timeout, onText, limit = MAX_OUTPUT }) {
+function run(command, args, { cwd, env, timeout, onText, onStart, running, limit = MAX_OUTPUT }) {
   return new Promise((ok, no) => {
     const child = spawn(command, args, { cwd, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    onStart?.(child);
+    running?.add(child);
+    child.once('error', () => running?.delete(child)).once('close', () => running?.delete(child));
     const out = { stdout: [], stderr: [] };
     const size = { stdout: 0, stderr: 0 };
     let timedOut = false;
@@ -782,7 +832,7 @@ export async function startRunner({ folder, key, port = 0, previewPort = 0, host
   const close = async () => {
     clearInterval(timer);
     await Promise.all([...workspaces.values()].map(async (ws) => {
-      await ws.stopServer();
+      await ws.close();
       ws.preview.closeAllConnections();
       ws.preview.close();
     }));

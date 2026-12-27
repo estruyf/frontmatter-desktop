@@ -7,10 +7,11 @@ import { parseFile } from '../core/frontmatter';
 import { fieldsFromPages, missingFields } from '../core/infer';
 import { dirname, join } from '../core/paths';
 import { addTo, setAt } from '../core/jsonc';
-import { ownFolders, ownTypes, plainPath, type Raw, readSettings, removeType, renameType, TYPES } from '../core/settings';
+import { ownFolders, ownTypes, plainPath, type Raw, readSettings, removeType, renameType, TYPES, usesOfType } from '../core/settings';
 import { type Suggestion, suggestFolders, typeFor } from '../core/setup';
 import type { ContentType, Field, FrontMatterData, SettingsInfo, Site } from '../core/types';
 import { Confirm } from './Confirm';
+import type { ScriptEdit } from './SettingsView';
 import { Fields } from './Fields';
 import { FieldsEditor } from './FieldsEditor';
 import { Extras, Select, Switch, Text } from './Form';
@@ -29,6 +30,9 @@ export interface PanelProps {
   /** The file that is open, and every file a setting can be in: the main one first. */
   file: string;
   sources: Array<{ path: string; raw: Raw }>;
+  /** The code of scripts that was changed and not saved, and how to keep that. */
+  scripts: Record<string, ScriptEdit>;
+  onScript: (path: string, edit: ScriptEdit | null) => void;
 }
 export interface Elsewhere {
   types: ContentType[];
@@ -118,6 +122,7 @@ export function Origin({ suggestion: s }: { suggestion: Suggestion }) {
 
 function TypeForm({ site, info, raw, collections, elsewhere, disabled, onEdit, type, index, onGone }: PanelProps & { type: ContentType; index: number; onGone: () => void }) {
   const [removing, setRemoving] = useState(false);
+  const [uses] = useState(() => usesOfType(raw, index));
   const path = [TYPES, index];
   const text = (key: string) => (v: string) => onEdit((t) => setAt(t, [...path, key], v || undefined));
   const root = dirname(info.path);
@@ -150,7 +155,7 @@ function TypeForm({ site, info, raw, collections, elsewhere, disabled, onEdit, t
       <div className="with-preview">
         <div className="stack">
           <div className="row top">
-            <div className="grow"><Text label="Name" value={type.name} disabled={disabled} hint={used.length > 0 ? `Used for ${used.map((f) => f.title).join(', ')}.` : 'No folder uses this yet. Choose it for a folder under “Folders”.'} onChange={(v) => onEdit((t) => renameType(t, index, v))} /></div>
+            <div className="grow"><Text label="Name" value={type.name} disabled={disabled} hint={used.length > 0 ? `Used for ${used.map((f) => f.title).join(', ')}.` : 'No folder uses this yet. Choose it for a folder under “Folders”.'} onChange={(v) => onEdit((t) => renameType(t, index, v, uses))} /></div>
             <button className="button" disabled={disabled} onClick={() => setRemoving(true)}>Delete…</button>
           </div>
           {behind > 0 && <p className="notice">{behind === 1 ? 'One page has' : `${behind} pages have`} “{saved}” written in {behind === 1 ? 'it' : 'them'}, as fmContentType. {behind === 1 ? 'It does' : 'They do'} not follow the new name, and get the default form.</p>}

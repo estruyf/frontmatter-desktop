@@ -20,7 +20,7 @@ export function NewPage({ site, paths, folder: wanted, onClose, onCreate }: Prop
   const folders = config.folders.filter((f) => !f.disableCreation && !f.path.includes('*'));
   const ref = useRef<HTMLDialogElement>(null);
   const [title, setTitle] = useState('');
-  const [folderIndex, setFolderIndex] = useState(() => Math.max(0, folders.findIndex((f) => f.title === wanted)));
+  const [folderIndex, setFolderIndex] = useState(() => Math.max(0, folders.findIndex((f) => `${f.title}${f.locale ? ` (${f.locale})` : ''}` === wanted)));
   const [typeName, setTypeName] = useState('');
   const [error, setError] = useState('');
   useEffect(() => ref.current?.showModal(), []);

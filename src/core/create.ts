@@ -4,7 +4,7 @@
 
 import { Document, visit } from 'yaml';
 import { formatInTimeZone } from 'date-fns-tz';
-import { formatDate, parseDate } from './dates';
+import { formatDate, parseDate, tokens } from './dates';
 import { isVisible } from './fields';
 import { basename, dirname, extname, join } from './paths';
 import { CHARACTERS, STOP_WORDS } from './slug-tables';
@@ -70,7 +70,11 @@ export function fieldPlaceholders(text: string, data: FrontMatterData, config: S
       return all;
     }
     const date = format ? parseDate(value, { format: config.dateFormat, timezone: config.timezone }) : null;
-    return date ? formatInTimeZone(date, config.timezone, format!.trim()) : String(value);
+    try {
+      return date ? formatInTimeZone(date, config.timezone, tokens(format!.trim())) : String(value);
+    } catch {
+      return all;
+    }
   });
 }
 

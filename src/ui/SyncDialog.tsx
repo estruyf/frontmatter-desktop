@@ -58,23 +58,28 @@ export function SyncDialog({ site, unsaved, onDone, onClose }: Props) {
   const needsMessage = !!main && git.requiresCommitMessage.includes(main.branch);
   const nothing = !!state && changes.length === 0 && behind === 0 && ahead === 0 && !repos.some((r) => r.remote && !r.upstream && r.branch);
 
+  const working = useRef(false);
   const publish = async () => {
+    working.current = true;
     setBusy(true);
     setError(null);
     try {
       const done = await syncGit(site, message);
+      working.current = false;
       onDone(done.state, done.steps);
       ref.current?.close();
     } catch (e) {
       setError(e as ApiError);
       void getGit(site).then(setState, () => {});
     } finally {
+      working.current = false;
       setBusy(false);
     }
   };
 
   return (
-    <dialog ref={ref} className="media" onClose={onClose} aria-label="Publish">
+    // It stays while it works: a problem has to be seen.
+    <dialog ref={ref} className="media" onCancel={(e) => working.current && e.preventDefault()} onClose={() => (working.current ? ref.current?.showModal() : onClose())} aria-label="Publish">
       <form className="stack" onSubmit={(e) => (e.preventDefault(), void publish())}>
         <h2>{remote || !state ? 'Publish' : 'Keep a version'}</h2>
         {!state && !error && <p role="status">Looking at what changed…</p>}

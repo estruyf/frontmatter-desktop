@@ -1,7 +1,7 @@
 {
   "name": "frontmatter-web",
   "type": "module",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "private": true,
   "description": "Edit Front Matter CMS sites in the browser. GitHub-backed, driven by the same frontmatter.json as the VS Code extension.",
   "scripts": {
@@ -17,6 +17,7 @@
     "deploy": "npm run build:production && wrangler deploy",
     "desktop:build": "node scripts/build-desktop.mjs",
     "desktop": "node scripts/build-desktop.mjs && electron dist-desktop",
+    "desktop:mac": "node scripts/build-desktop.mjs && electron-builder --mac --config desktop/builder.mjs",
     "local": "node scripts/local.mjs",
     "test:local": "node test/e2e/local.mjs"
   },
@@ -52,6 +53,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.4.0",
     "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
     "eslint": "^9.39.5",
     "eslint-plugin-react-hooks": "^6.1.1",

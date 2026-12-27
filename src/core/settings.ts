@@ -38,18 +38,21 @@ export function snippetFrom(raw: Raw, name: string): Snippet {
   return { ...s, title: s.title || name, body: Array.isArray(body) ? body.join('\n') : typeof body === 'string' ? body : '', fields: list<Field>(s.fields) };
 }
 
-/** Rename a content type, also in the folders that use it. */
-export function renameType(text: string, index: number, to: string): string {
-  const raw = readSettings(text) ?? {};
-  const from = ownTypes(raw)[index]?.name;
+/** The places in the folders that name a content type. None when another one has that name. */
+export function usesOfType(raw: Raw, index: number): Array<[folder: number, at: number]> {
+  const types = ownTypes(raw);
+  const name = types[index]?.name;
+  if (!name || types.some((t, i) => i !== index && t.name === name)) {
+    return [];
+  }
+  return ownFolders(raw).flatMap((f, i) => list<string>(f.contentTypes).flatMap((n, j): Array<[number, number]> => (n === name ? [[i, j]] : [])));
+}
+
+/** Rename a content type, also in the folders that use it. `uses` are those from before the
+ *  first letter was typed: on its way, a name can be that of another content type. */
+export function renameType(text: string, index: number, to: string, uses = usesOfType(readSettings(text) ?? {}, index)): string {
   let next = setAt(text, [TYPES, index, 'name'], to);
-  ownFolders(raw).forEach((f, i) =>
-    list<string>(f.contentTypes).forEach((name, j) => {
-      if (name === from) {
-        next = setAt(next, [FOLDERS, i, 'contentTypes', j], to);
-      }
-    }),
-  );
+  uses.forEach(([i, j]) => (next = setAt(next, [FOLDERS, i, 'contentTypes', j], to)));
   return next;
 }
 

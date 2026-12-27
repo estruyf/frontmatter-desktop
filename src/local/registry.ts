@@ -2,7 +2,7 @@
 
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { Project } from './project';
 
@@ -18,6 +18,7 @@ interface Saved {
 export class Registry {
   private projects = new Map<string, Project>();
   private saved: Saved[] | null = null;
+  private writing: Promise<void> = Promise.resolve();
 
   constructor(private readonly dataDir: string) {}
 
@@ -27,19 +28,38 @@ export class Registry {
 
   async list(): Promise<Array<Saved & { missing: boolean }>> {
     if (!this.saved) {
+      const text = await readFile(this.file, 'utf8').catch((e: NodeJS.ErrnoException) => {
+        if (e.code === 'ENOENT') {
+          return '[]';
+        }
+        throw e;
+      });
+      let found: unknown = null;
       try {
-        const found: unknown = JSON.parse(await readFile(this.file, 'utf8'));
-        this.saved = Array.isArray(found) ? found.filter((p) => p && typeof p.id === 'string' && typeof p.folder === 'string') : [];
+        found = JSON.parse(text);
       } catch {
-        this.saved = [];
+        // Damaged. Kept next to the new one, as it is the only list of these folders.
       }
+      if (!Array.isArray(found)) {
+        await rename(this.file, `${this.file}.damaged`).catch(() => {});
+      }
+      this.saved ??= Array.isArray(found) ? found.filter((p) => p && typeof p.id === 'string' && typeof p.folder === 'string' && typeof p.openedAt === 'string') : [];
     }
     return this.saved.map((p) => ({ ...p, missing: !existsSync(p.folder) })).sort((a, b) => b.openedAt.localeCompare(a.openedAt));
   }
 
-  private async write() {
-    await mkdir(this.dataDir, { recursive: true });
-    await writeFile(this.file, `${JSON.stringify(this.saved, null, 2)}\n`);
+  /** One at a time, and never half a file. */
+  private write(): Promise<void> {
+    const next = async () => {
+      await mkdir(this.dataDir, { recursive: true });
+      await writeFile(`${this.file}.tmp`, `${JSON.stringify(this.saved, null, 2)}\n`);
+      await rename(`${this.file}.tmp`, this.file);
+    };
+    const done = this.writing.then(next, next);
+    this.writing = done;
+    // Whoever asked hears about a failure; the next one starts fresh.
+    void done.catch(() => {});
+    return done;
   }
 
   /** Add a folder, or move it to the top when it was opened before. */

@@ -13,21 +13,25 @@ const KNOWN = ['description', 'body', 'fields', 'isMediaSnippet'];
 export function SnippetsEditor({ raw, elsewhere, disabled, onEdit }: PanelProps) {
   const own = ownSnippets(raw);
   const names = Object.keys(own);
-  const [selected, setSelected] = useState(0);
-  const name = names[selected];
+  // By name: a name such as “2” moves to the front, so a place in the list says nothing.
+  const [selected, setSelected] = useState('');
+  const name = names.includes(selected) ? selected : names[0];
+  /** Another snippet gets another form; the same one keeps it while it is renamed. */
+  const [form, setForm] = useState(0);
+  const show = (n: string) => (setSelected(n), setForm((x) => x + 1));
   const add = () => {
     let title = 'New snippet';
     for (let i = 2; names.includes(title); i++) {
       title = `New snippet ${i}`;
     }
     onEdit((t) => setAt(t, [SNIPPETS, title], { description: '', body: ['> [[&selection]]'], fields: [{ name: 'selection', title: 'Text', type: 'string', default: 'FM_SELECTED_TEXT' }] }));
-    setSelected(names.length);
+    show(title);
   };
   return (
     <div className="data">
       <div>
         <ul className="entries" aria-label="Snippets">
-          {names.map((n, i) => <li key={i}><button aria-pressed={i === selected} onClick={() => setSelected(i)}>{n}</button></li>)}
+          {names.map((n) => <li key={n}><button aria-pressed={n === name} onClick={() => show(n)}>{n}</button></li>)}
         </ul>
         <button className="button" disabled={disabled} onClick={add}><Plus size={14} /> Add</button>
         {elsewhere.snippets.length > 0 && (
@@ -35,13 +39,13 @@ export function SnippetsEditor({ raw, elsewhere, disabled, onEdit }: PanelProps)
         )}
       </div>
       {name !== undefined
-        ? <SnippetForm key={selected} name={name} others={names.filter((n) => n !== name)} snippet={snippetFrom(raw, name)} raw={own[name]} disabled={disabled} onEdit={onEdit} onGone={() => setSelected(Math.max(0, selected - 1))} />
+        ? <SnippetForm key={`${form} ${name === selected}`} name={name} others={names.filter((n) => n !== name)} snippet={snippetFrom(raw, name)} raw={own[name]} disabled={disabled} onEdit={onEdit} onRenamed={setSelected} onGone={() => show(names[names.indexOf(name) + 1] ?? names[names.indexOf(name) - 1] ?? '')} />
         : <p className="hint">Snippets are pieces of text to insert while writing, such as a tip, a video or a shortcode.</p>}
     </div>
   );
 }
 
-function SnippetForm({ name, others, snippet, raw, disabled, onEdit, onGone }: { name: string; others: string[]; snippet: Snippet; raw: object; disabled: boolean; onEdit: PanelProps['onEdit']; onGone: () => void }) {
+function SnippetForm({ name, others, snippet, raw, disabled, onEdit, onRenamed, onGone }: { name: string; others: string[]; snippet: Snippet; raw: object; disabled: boolean; onEdit: PanelProps['onEdit']; onRenamed: (name: string) => void; onGone: () => void }) {
   // Two snippets can't have the same name, so typing one that is taken waits.
   const [title, setTitle] = useState(name);
   const path = [SNIPPETS, name];
@@ -66,6 +70,7 @@ function SnippetForm({ name, others, snippet, raw, disabled, onEdit, onGone }: {
           onChange={(v) => {
             setTitle(v);
             if (v.trim() && !others.includes(v)) {
+              onRenamed(v);
               onEdit((t) => renameKey(t, path, v));
             }
           }}

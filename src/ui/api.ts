@@ -66,8 +66,8 @@ function locate(site: Site, path: string): Ref & { path: string } {
   return m ? { owner: m.owner, repo: m.repo, branch: m.branch, path: path.slice(m.path.length + 1) } : { ...place(site), path };
 }
 
-export const post = <T>(url: string, body: unknown) =>
-  call<T>(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+export const post = <T>(url: string, body: unknown, signal?: AbortSignal) =>
+  call<T>(url, { signal, method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
 export const getRepos = () => call<RepoList>('/api/repos');
 /** Add a folder on this computer to the list. Without one, the app asks which. */
@@ -80,9 +80,11 @@ export const pickFolder = () => post<{ folder: string | null }>('/api/local/pick
 export const choosePath = (ref: Ref, kind: 'file' | 'folder', from: string, extensions?: string[]) => post<{ path: string | null }>('/api/local/choose', { ...place(ref), kind, from, extensions });
 /** Rename or move a page's file, or the folder it is the index of. */
 export const movePage = (ref: Ref, from: string, to: string) => post<{ ok: true }>('/api/local/move', { ...place(ref), from, to });
+/** Take the title, alt text and caption of an image over to another one. */
+export const copyMediaMeta = (ref: Ref, from: string, to: string) => post<{ ok: true }>('/api/local/media-meta', { ...place(ref), from, to });
 export const pinPage = (ref: Ref, path: string, pinned: boolean) => post<{ pins: string[] }>('/api/local/pin', { ...place(ref), path, pinned });
 export const createSite = (site: { kind: 'blog' | 'empty'; title: string; parent: string }) => post<{ id: string }>('/api/local/create', site);
-export const cloneSite = (address: string, parent: string) => post<{ id: string }>('/api/local/clone', { address, parent });
+export const cloneSite = (address: string, parent: string, signal?: AbortSignal) => post<{ id: string }>('/api/local/clone', { address, parent }, signal);
 export const getScript = (ref: Ref, path: string) => call<{ sha: string; text: string }>(`/api/local/script?${query(ref, { path })}`);
 export const saveScript = (ref: Ref, path: string, baseSha: string | null, text: string) => post<{ sha: string }>('/api/local/script', { ...place(ref), path, baseSha, text });
 export const forgetFolder = (id: string) => post('/api/local/forget', { id });
@@ -213,11 +215,28 @@ export const chat = {
   close: (id: string) => post('/api/ai/chat/close', { id }),
 };
 
-/** Save any number of files. One save holds 50, so more go one after the other. */
-export async function saveAll(site: Site, files: FileChange[], message: string): Promise<{ shas: Record<string, string> }> {
-  const shas: Record<string, string> = {};
-  for (let i = 0; i < files.length; i += 50) {
-    Object.assign(shas, (await saveFiles(site, files.slice(i, i + 50), message)).shas);
+/** A request holds 60 MB, of which some is for the text around the files. */
+const GROUP = 40_000_000;
+
+/** Save any number of files. One save holds 50, so more go one after the other. `onSaved` is
+ *  called for every group: when a later one fails, the ones before it are saved. */
+export async function saveAll(site: Site, files: FileChange[], message: string, onSaved: (files: FileChange[], shas: Record<string, string>) => void): Promise<void> {
+  let group: FileChange[] = [];
+  let size = 0;
+  const send = async () => {
+    const now = group;
+    [group, size] = [[], 0];
+    onSaved(now, (await saveFiles(site, now, message)).shas);
+  };
+  for (const f of files) {
+    const own = (f.base64 ?? f.content ?? '').length;
+    if (group.length > 0 && (group.length === 50 || size + own > GROUP)) {
+      await send();
+    }
+    group.push(f);
+    size += own;
   }
-  return { shas };
+  if (group.length > 0) {
+    await send();
+  }
 }

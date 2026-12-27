@@ -1,15 +1,24 @@
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { stringify } from 'yaml';
 import { emptyValue, type Entry, fits, labelOf, readData, typeOf, writeData } from '../core/data';
 import type { DataFile, FileChange, Schema, Site } from '../core/types';
 import { type ApiError, getPage, saveFiles } from './api';
 import { type Saved, shaOf } from './site';
+import { useTyped } from './typed';
 
 interface Props {
   site: Site;
   onSaved: Saved;
-  onDirty: (dirty: boolean) => void;
+  /** The edits that were left here, to go on with. */
+  kept: DataEdit | null;
+  /** Called with every edit, and with null when there are none, so that they outlive this screen. */
+  onEdit: (edit: DataEdit | null) => void;
+}
+
+export interface DataEdit {
+  loaded: Loaded;
+  value: unknown[] | Entry;
 }
 
 interface Loaded {
@@ -20,25 +29,26 @@ interface Loaded {
   problem?: string;
 }
 
-export function DataView({ site, onSaved, onDirty }: Props) {
+export function DataView({ site, onSaved, kept: before, onEdit }: Props) {
   const { dataFiles } = site.config;
-  const [loaded, setLoaded] = useState<Loaded | null>(null);
-  const [value, setValue] = useState<unknown[] | Entry>([]);
+  // What was being changed when this screen was left, unless the file is no longer in the settings.
+  const [kept] = useState(() => (before && dataFiles.some((d) => d.file === before.loaded.file.file) ? before : null));
+  const [loaded, setLoaded] = useState<Loaded | null>(kept?.loaded ?? null);
+  const [value, setValue] = useState<unknown[] | Entry>(kept?.value ?? []);
   const [selected, setSelected] = useState(0);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
   const [saving, setSaving] = useState(false);
-  const [wanted, setWanted] = useState(dataFiles[0]?.file);
+  const [wanted, setWanted] = useState(kept?.loaded.file.file ?? dataFiles[0]?.file);
   const [attempt, setAttempt] = useState(0);
   const file = dataFiles.find((d) => d.file === wanted);
   const dirty = !!loaded && JSON.stringify(value) !== JSON.stringify(loaded.value);
   useEffect(() => {
-    onDirty(dirty);
-    return () => onDirty(false);
-  }, [dirty, onDirty]);
+    onEdit(dirty ? { loaded, value } : null);
+  }, [dirty, loaded, value, onEdit]);
 
   useEffect(() => {
-    if (!file) {
+    if (!file || (kept && attempt === 0 && loaded === kept.loaded && wanted === kept.loaded.file.file)) {
       return;
     }
     let current = true;
@@ -61,6 +71,9 @@ export function DataView({ site, onSaved, onDirty }: Props) {
     // The site changes after every save; the file is only read again when asked.
   }, [wanted, attempt]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Once for the whole file: a field that is empty for a moment, or not in every entry, stays.
+  const guessed = useMemo(() => (loaded && !loaded.file.schema ? (Array.isArray(loaded.value) ? guess(loaded.value).items : guess(loaded.value)) : undefined), [loaded]);
+
   const leave = () => !dirty || confirm('You have unsaved changes in this file. Leave and lose them?');
   const save = async () => {
     setSaving(true);
@@ -70,11 +83,13 @@ export function DataView({ site, onSaved, onDirty }: Props) {
       const files: FileChange[] = [{ path: loaded!.file.file, baseSha: loaded!.sha, content: text }];
       const result = await saveFiles(site, files, `Update ${loaded!.file.title}`);
       onSaved(files, result.shas);
+      // Also when this screen was left before the answer came.
+      onEdit(null);
       setLoaded({ ...loaded!, sha: result.shas[loaded!.file.file], text, value });
-      setStatus(`Saved to ${site.branch}.`);
+      setStatus(site.local ? 'Saved.' : `Saved to ${site.branch}.`);
     } catch (e) {
       const api = e as ApiError;
-      setError(api.status === 409 ? 'Someone else changed this file since you opened it. Copy what you need, then load it again.' : api.message);
+      setError(api.status === 409 ? `${site.local ? 'This file changed on disk' : 'Someone else changed this file'} since you opened it. Copy what you need, then load it again.` : api.message);
     } finally {
       setSaving(false);
     }
@@ -89,7 +104,7 @@ export function DataView({ site, onSaved, onDirty }: Props) {
       </main>
     );
   }
-  const schema = loaded?.file.schema;
+  const schema = loaded?.file.schema ?? guessed;
   const entries = Array.isArray(value) ? value : null;
   const entry = entries ? entries[selected] : value;
   const disabled = !site.canPush || saving;
@@ -108,7 +123,7 @@ export function DataView({ site, onSaved, onDirty }: Props) {
         <h1>Data</h1>
         <span role="status" className={status ? 'saved' : 'muted'}>{saving ? 'Saving…' : status || (dirty ? 'Unsaved changes' : '')}</span>
         {dirty && <button className="button" disabled={saving} onClick={() => update(loaded!.value)}>Discard</button>}
-        <button className="button primary" disabled={!dirty || disabled} onClick={() => void save()}>Commit to {site.branch}</button>
+        <button className="button primary" disabled={!dirty || disabled} onClick={() => void save()}>{site.local ? 'Save' : `Commit to ${site.branch}`}</button>
       </div>
       {dataFiles.length > 1 && (
         <div className="tabs" role="group" aria-label="File">
@@ -124,7 +139,7 @@ export function DataView({ site, onSaved, onDirty }: Props) {
               <ul className="entries">
                 {entries.map((e, i) => <li key={i}><button aria-pressed={i === selected} onClick={() => setSelected(i)}>{labelOf(e, loaded.file, i)}</button></li>)}
               </ul>
-              <button className="button" disabled={disabled} onClick={() => (update([...entries, emptyValue(schema ?? { type: 'object' })]), setSelected(entries.length))}><Plus size={14} /> Add</button>
+              <button className="button" disabled={disabled} onClick={() => (update([...entries, emptyValue(schema ?? { type: 'object' }) ?? '']), setSelected(entries.length))}><Plus size={14} /> Add</button>
             </div>
           )}
           {entry !== undefined && (
@@ -136,7 +151,7 @@ export function DataView({ site, onSaved, onDirty }: Props) {
                   <button className="ghost" aria-label="Delete entry" title="Delete entry" disabled={disabled} onClick={() => (update(entries.filter((_, i) => i !== selected)), setSelected(Math.max(0, selected - 1)))}><Trash2 size={16} /></button>
                 </div>
               )}
-              <SchemaField schema={schema ?? guess(entry)} value={entry} disabled={disabled} onChange={setEntry} />
+              <SchemaField schema={schema ?? guess([entry]).items!} value={entry} disabled={disabled} onChange={setEntry} />
             </section>
           )}
         </div>
@@ -145,15 +160,25 @@ export function DataView({ site, onSaved, onDirty }: Props) {
   );
 }
 
-/** Without a schema the entry itself tells what its fields are. */
-function guess(value: unknown): Schema {
-  if (Array.isArray(value)) {
-    return { type: 'array', items: guess(value[0]) };
+/** Without a schema, what is in the file tells what the fields are: those of all entries together. */
+function guess(value: unknown, more: unknown[] = []): Schema {
+  const all = [value, ...more].filter((v) => v !== undefined && v !== null);
+  const first = all[0];
+  if (Array.isArray(first)) {
+    const items = all.flatMap((v) => (Array.isArray(v) ? v : []));
+    return { type: 'array', items: guess(items[0], items.slice(1)) };
   }
-  if (value && typeof value === 'object') {
-    return { type: 'object', properties: Object.fromEntries(Object.entries(value).map(([k, v]) => [k, guess(v)])) };
+  if (first && typeof first === 'object') {
+    const objects = all.filter((v): v is Entry => typeof v === 'object' && !Array.isArray(v));
+    const names = [...new Set(objects.flatMap((o) => Object.keys(o)))];
+    return { type: 'object', properties: Object.fromEntries(names.map((k) => [k, guess(undefined, objects.map((o) => o[k]))])) };
   }
-  return { type: typeof value === 'number' ? 'number' : typeof value === 'boolean' ? 'boolean' : 'string', multiline: typeof value === 'string' && value.length > 80 };
+  return { type: typeof first === 'number' ? 'number' : typeof first === 'boolean' ? 'boolean' : 'string', multiline: all.some((v) => typeof v === 'string' && (v.length > 80 || v.includes('\n'))) };
+}
+
+function NumberInput({ id, label, value, disabled, onChange }: { id: string; label?: string; value: number | null | undefined; disabled: boolean; onChange: (value: number | undefined) => void }) {
+  const typed = useTyped<number | undefined>(value ?? undefined, (v) => (v === undefined ? '' : String(v)), (t) => (t.trim() === '' ? undefined : Number(t)), onChange);
+  return <input id={id} aria-label={label} inputMode="decimal" value={typed.value} disabled={disabled} onChange={(e) => typed.change(e.target.value)} onBlur={typed.leave} />;
 }
 
 interface FieldProps {
@@ -202,7 +227,7 @@ function SchemaField({ schema, value, name, required, disabled, onChange }: Fiel
           {hint}
           {list.map((v, i) => (
             <div key={i} className="item">
-              <SchemaField schema={schema.items ?? guess(v)} value={v} disabled={disabled} onChange={(x) => onChange(list.map((y, n) => (n === i ? (x ?? '') : y)))} />
+              <SchemaField schema={schema.items ?? guess([v]).items!} value={v} disabled={disabled} onChange={(x) => onChange(list.map((y, n) => (n === i ? (x ?? (['number', 'integer'].includes(typeOf(schema.items)) ? null : '')) : y)))} />
               <button className="ghost" aria-label={`Remove item ${i + 1}`} disabled={disabled} onClick={() => onChange(list.filter((_, n) => n !== i))}><Trash2 size={14} /></button>
             </div>
           ))}
@@ -220,7 +245,7 @@ function SchemaField({ schema, value, name, required, disabled, onChange }: Fiel
     default: {
       const text = value === undefined || value === null ? '' : String(value);
       const number = ['number', 'integer'].includes(typeOf(schema));
-      const change = (v: string) => onChange(number ? (v === '' || Number.isNaN(Number(v)) ? undefined : Number(v)) : v === '' && value === undefined ? undefined : v);
+      const change = (v: string) => onChange(v === '' && value === undefined ? undefined : v);
       return (
         <div className="field">
           {title && <label htmlFor={id}>{title}</label>}
@@ -229,10 +254,12 @@ function SchemaField({ schema, value, name, required, disabled, onChange }: Fiel
               <option value="">None</option>
               {[...new Set([...schema.enum.map(String), ...(text ? [text] : [])])].map((x) => <option key={x}>{x}</option>)}
             </select>
+          ) : number ? (
+            <NumberInput id={id} label={label ? undefined : 'Value'} value={value as number | null | undefined} disabled={disabled} onChange={onChange} />
           ) : schema.multiline ? (
             <textarea id={id} aria-label={label ? undefined : 'Value'} value={text} disabled={disabled} onChange={(e) => change(e.target.value)} />
           ) : (
-            <input id={id} aria-label={label ? undefined : 'Value'} type={number ? 'number' : 'text'} step="any" value={text} disabled={disabled} onChange={(e) => change(e.target.value)} />
+            <input id={id} aria-label={label ? undefined : 'Value'} value={text} disabled={disabled} onChange={(e) => change(e.target.value)} />
           )}
           {hint}
         </div>

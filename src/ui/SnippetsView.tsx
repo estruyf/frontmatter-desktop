@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { choicesOf } from '../core/fields';
 import { imageMarkdown } from '../core/media';
 import { basename, isVideo } from '../core/paths';
-import { FROM_MEDIA, mediaSnippetFor, renderSnippet, snippetDefaults, snippetFields } from '../core/snippets';
+import { FROM_MEDIA, mediaSnippetFor, tryRender, snippetDefaults, snippetFields } from '../core/snippets';
 import type { Site, SiteConfig, Snippet } from '../core/types';
 import { type Picked, useImages } from './images';
 
@@ -63,6 +63,7 @@ export function SnippetDialog({ snippets, config, selection, action, onUse, onCl
       setValues(snippetDefaults(s, selection));
     }
   };
+  const text = snippet ? tryRender(snippet, values) : null;
   const set = (name: string, value: string) => setValues((v) => ({ ...v, [name]: value }));
 
   return (
@@ -84,21 +85,25 @@ export function SnippetDialog({ snippets, config, selection, action, onUse, onCl
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            onUse(renderSnippet(snippet, values));
-            ref.current?.close();
+            if (text !== null) {
+              onUse(text);
+              ref.current?.close();
+            }
           }}
         >
           <SnippetInputs snippet={snippet} config={config} values={values} onChange={set} />
-          <pre className="result">{renderSnippet(snippet, values)}</pre>
+          <Result text={text} />
           <div className="row end">
             {snippets.length > 1 && <button type="button" className="button" onClick={() => setSnippet(null)}>Back</button>}
-            <button className="button primary">{action === 'Copy' && <Copy size={14} />} {action}</button>
+            <button className="button primary" disabled={text === null}>{action === 'Copy' && <Copy size={14} />} {action}</button>
           </div>
         </form>
       )}
     </dialog>
   );
 }
+
+const Result = ({ text }: { text: string | null }) => text === null ? <p className="notice bad" role="alert">A placeholder in this snippet is not closed. Correct it under Settings → Snippets.</p> : <pre className="result">{text}</pre>;
 
 const Name = ({ snippet }: { snippet: Snippet }) => (
   <strong className="row">{snippet.title}{snippet.isMediaSnippet && <span className="pill">For media</span>}</strong>
@@ -151,7 +156,7 @@ export function MediaInsert({ picked, snippets, config, preferred, selection = '
   useEffect(() => ref.current?.showModal(), []);
   const known: Record<string, string> = { mediaUrl: picked.value.replace(/ /g, '%20'), filename: basename(picked.path), ...size, title, alt, caption };
   const values: Record<string, string> = { ...(snippet ? snippetDefaults(snippet, selection) : { alt }), ...Object.fromEntries(Object.entries(known).filter(([, v]) => v)), ...given };
-  const text = snippet ? renderSnippet(snippet, values) : video ? `[${values.alt || known.filename}](${known.mediaUrl})` : imageMarkdown(picked.value, values.alt);
+  const text = snippet ? tryRender(snippet, values) : video ? `[${values.alt || known.filename}](${known.mediaUrl})` : imageMarkdown(picked.value, values.alt);
   const set = (name: string, value: string) => setGiven((g) => ({ ...g, [name]: value }));
 
   return (
@@ -168,8 +173,10 @@ export function MediaInsert({ picked, snippets, config, preferred, selection = '
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          onUse(text);
-          ref.current?.close();
+          if (text !== null) {
+            onUse(text);
+            ref.current?.close();
+          }
         }}
       >
         {snippet ? (
@@ -177,10 +184,10 @@ export function MediaInsert({ picked, snippets, config, preferred, selection = '
         ) : (
           <label className="field">{video ? 'Text of the link' : 'Description, for people who can’t see it'}<input value={values.alt ?? ''} onChange={(e) => set('alt', e.target.value)} /></label>
         )}
-        <pre className="result">{text}</pre>
+        <Result text={text} />
         <div className="row end">
           <button type="button" className="button" onClick={() => ref.current?.close()}>Cancel</button>
-          <button className="button primary">{action === 'Copy' ? <Copy size={14} /> : <Image size={14} />} {action}</button>
+          <button className="button primary" disabled={text === null}>{action === 'Copy' ? <Copy size={14} /> : <Image size={14} />} {action}</button>
         </div>
       </form>
     </dialog>

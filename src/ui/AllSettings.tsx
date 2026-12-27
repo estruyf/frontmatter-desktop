@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { setAt } from '../core/jsonc';
 import { Select, Switch, Text } from './Form';
 import { originOf } from '../core/settings';
+import { useTyped } from './typed';
 import type { PanelProps } from './TypesEditor';
 
 interface Setting {
@@ -127,11 +128,20 @@ function Control({ setting: s, value, disabled, onChange }: { setting: Setting; 
     return <Select label={label} hint={s.description} disabled={disabled} value={String(value ?? '')} options={[['', fallback === undefined ? 'Not set' : `Not set (${show(fallback)})`], ...(s.choices ?? []).map((c): [string, string] => [c, c])]} onChange={(v) => onChange(v || undefined)} />;
   }
   if (s.kind === 'texts') {
-    return <Text label={label} hint={<>{s.description} One on each line.</>} long pick={PATHS[s.key]} disabled={disabled} value={((value as string[] | undefined) ?? []).join('\n')} placeholder={Array.isArray(fallback) ? fallback.join('\n') : undefined} onChange={(v) => onChange(v.trim() === '' ? undefined : v.split('\n').map((l) => l.trim()).filter((l, i, all) => l !== '' || i === all.length - 1))} />;
+    return <Lines label={label} setting={s} value={value as string[] | undefined} disabled={disabled} onChange={onChange} />;
   }
   return (
     <Text label={label} hint={s.description} pick={PATHS[s.key]} type={s.kind === 'number' ? 'number' : 'text'} disabled={disabled} value={value} placeholder={fallback === undefined ? undefined : show(fallback)} onChange={(v) => onChange(v === '' ? undefined : s.kind === 'number' ? Number(v) : v)} />
   );
+}
+
+/** A list of texts, one on each line. */
+function Lines({ label, setting: s, value, disabled, onChange }: { label: string; setting: Setting; value: string[] | undefined; disabled: boolean; onChange: (value: unknown) => void }) {
+  const typed = useTyped(value, (v) => (v ?? []).join('\n'), (text) => {
+    const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
+    return lines.length > 0 ? lines : undefined;
+  }, onChange);
+  return <Text label={label} hint={<>{s.description} One on each line.</>} long pick={PATHS[s.key]} disabled={disabled} value={typed.value} placeholder={Array.isArray(s.default) ? s.default.join('\n') : undefined} onChange={typed.change} />;
 }
 
 /** A setting with a shape of its own, as JSON. Only goes on when it can be read. */

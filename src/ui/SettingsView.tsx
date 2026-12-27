@@ -24,6 +24,13 @@ export interface OpenSettings {
   others?: Record<string, string>;
   /** The file the screens show; the main one when not set. */
   file?: string;
+  /** The code of scripts that was changed and not saved, by path. */
+  scripts?: Record<string, ScriptEdit>;
+}
+
+export interface ScriptEdit {
+  sha: string | null;
+  text: string;
 }
 
 interface Props {
@@ -170,6 +177,14 @@ export function SettingsView({ site, open, setOpen, panel: wanted, onPanel, onSa
   const props: PanelProps = {
     site, info, raw, collections, elsewhere, disabled: !site.canPush,
     file, sources,
+    scripts: open.scripts ?? {},
+    onScript: (path, edit) => setOpen((o) => {
+      if (!o) {
+        return o;
+      }
+      const { [path]: _, ...rest } = o.scripts ?? {};
+      return { ...o, scripts: edit ? { ...rest, [path]: edit } : rest };
+    }),
     onEdit: (change, path = file) => {
       setStatus('');
       setOpen((o) => o && (path === o.info.path ? { ...o, text: change(o.text) } : { ...o, others: { ...o.others, [path]: change(o.others?.[path] ?? files.find((f) => f.path === path)?.saved ?? '') } }));

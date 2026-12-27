@@ -2,25 +2,10 @@
 // only place that knows about Electron.
 
 import { app, BrowserWindow, dialog, Menu, type OpenDialogOptions, shell } from 'electron';
-import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { startLocal } from '../src/local/server';
-
-/** An app started from the Dock gets a bare PATH. Git, Node and the site's own tools are on
- *  the one the person's shell has, so ask that shell. */
-async function shellPath(): Promise<void> {
-  if (process.platform === 'win32') {
-    return;
-  }
-  const shellName = process.env.SHELL || '/bin/zsh';
-  const found = await new Promise<string>((resolve) => {
-    execFile(shellName, ['-ilc', 'printf "__FM__%s__FM__" "$PATH"'], { timeout: 5000, env: { ...process.env, DISABLE_AUTO_UPDATE: 'true' } }, (_error, stdout) => resolve(/__FM__(.*)__FM__/s.exec(String(stdout))?.[1] ?? ''));
-  });
-  if (found) {
-    process.env.PATH = found;
-  }
-}
+import { useShellEnv } from '../src/local/shell';
 
 /** The computer's own dialog. Hidden files are shown when the one that is set now is hidden too. */
 async function ask(title: string, from: string | undefined, { properties = [], ...more }: OpenDialogOptions): Promise<string | null> {
@@ -77,6 +62,11 @@ function show() {
   void window.loadURL(url);
 }
 
+// While working on the app: its own list of sites, and next to the installed one.
+if (!app.isPackaged && !app.commandLine.hasSwitch('user-data-dir')) {
+  app.setPath('userData', `${app.getPath('userData')} (development)`);
+}
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
@@ -103,7 +93,7 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   void app.whenReady().then(async () => {
-    await shellPath();
+    await useShellEnv();
     local = await startLocal({
       dataDir: app.getPath('userData'),
       ui: join(import.meta.dirname, 'ui'),
@@ -117,5 +107,9 @@ if (!app.requestSingleInstanceLock()) {
       Menu.setApplicationMenu(null);
     }
     show();
+  }).catch((e: Error) => {
+    // Without this there would be an icon in the Dock and nothing else.
+    dialog.showErrorBox('Front Matter could not start', e.message);
+    app.exit(1);
   });
 }

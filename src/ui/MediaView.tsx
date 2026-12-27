@@ -74,8 +74,7 @@ export function MediaView({ site, query, onQuery, onSaved, canRun, onRun }: Prop
         changes.push({ path, baseSha: null, base64: await toBase64(file) });
       }
       const names = changes.map((c) => basename(c.path));
-      const result = await saveFiles(site, changes, names.length === 1 ? `Add ${names[0]}` : `Add ${names.length} files`);
-      onSaved(changes, result.shas);
+      await saveAll(site, changes, names.length === 1 ? `Add ${names[0]}` : `Add ${names.length} files`, onSaved);
       setStatus(names.length === 1 ? `Added ${names[0]}.` : `Added ${names.length} files.`);
     } catch (e) {
       setStatus('');
@@ -147,7 +146,7 @@ export function MediaView({ site, query, onQuery, onSaved, canRun, onRun }: Prop
       {shown.length === 0 && folders.length === 0 && (
         words ? <p className="hint">Nothing matches.</p> : (
           <div className="stack">
-            <p className="hint">{site.media.length ? 'This folder is empty.' : 'This site has no images or videos yet.'}{empty.includes(folder) && ' It is saved to GitHub with the first file you upload here, because Git doesn’t keep empty folders.'}</p>
+            <p className="hint">{site.media.length ? 'This folder is empty.' : 'This site has no images or videos yet.'}{empty.includes(folder) && (site.local ? ' It is made with the first file you upload here.' : ' It is saved to GitHub with the first file you upload here, because Git doesn’t keep empty folders.')}</p>
             {empty.includes(folder) && <div><button className="button" onClick={() => (keepFolders(added.filter((f) => f !== folder)), openFolder(crumbs.at(-2) ?? top))}><Trash2 size={14} /> Remove folder</button></div>}
           </div>
         )
@@ -160,9 +159,8 @@ export function MediaView({ site, query, onQuery, onSaved, canRun, onRun }: Prop
           onClose={() => setDeleting(false)}
           onConfirm={async () => {
             const gone = picked.map((path): FileChange => ({ path, baseSha: index.get(path)!, remove: true }));
-            await saveAll(site, gone, `Delete ${gone.length === 1 ? basename(gone[0].path) : `${gone.length} files`}`);
+            await saveAll(site, gone, `Delete ${gone.length === 1 ? basename(gone[0].path) : `${gone.length} files`}`, onSaved);
             selection.stop();
-            onSaved(gone);
           }}
         >
           <ul className="changed">{picked.slice(0, 8).map((p) => <li key={p}><code>{p}</code></li>)}{picked.length > 8 && <li>and {picked.length - 8} more</li>}</ul>
@@ -256,7 +254,7 @@ function ImageDialog({ site, path, onSaved, onClose, canRun, onRun }: Props & { 
       {deleting && (
         <Confirm
           title={`Delete ${basename(path)}?`}
-          action={`Delete from ${site.branch}`}
+          action={site.local ? 'Delete' : `Delete from ${site.branch}`}
           onClose={() => setDeleting(false)}
           onConfirm={async () => {
             const files: FileChange[] = [{ path, baseSha: sha, remove: true }];
@@ -265,7 +263,7 @@ function ImageDialog({ site, path, onSaved, onClose, canRun, onRun }: Props & { 
             onSaved(files);
           }}
         >
-          <p>Pages that show this image will have an empty spot. The file stays in the history of the repository.</p>
+          <p>Pages that show this image will have an empty spot. {site.local ? 'The file is removed from the folder. One you never published can’t be brought back.' : 'The file stays in the history of the repository.'}</p>
         </Confirm>
       )}
     </>

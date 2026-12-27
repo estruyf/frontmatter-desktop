@@ -25,10 +25,12 @@ export class Workspace {
   queue<T>(task: () => T | Promise<T>): Promise<T>;
   open(spec: RunSpec): void;
   script(run: { command?: string; script: string; targets?: unknown[]; answers?: string[] }): { id: string };
-  stopScript(id: string): void;
+  stopScript(id: string, now?: boolean): void;
+  worthKeeping(before: Map<string, string | null>, targets: unknown[]): string[];
   undo(id: string, paths?: unknown): Promise<void>;
   startServer(): Promise<void>;
   stopServer(): Promise<void>;
+  close(): Promise<void>;
   proxy(req: IncomingMessage, res: ServerResponse): void;
 }
 

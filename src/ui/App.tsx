@@ -1,12 +1,13 @@
 import { ArrowLeft, ChartColumn, CloudDownload, CloudUpload, Send, Database, FileText, Image, LogOut, MonitorPlay, Puzzle, Save, Settings, Tags } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { frontMatterHead } from '../core/frontmatter';
+import { frontMatterHead, parseFile, sameValue } from '../core/frontmatter';
 import { afterMove } from '../core/move';
 import type { DraftFile, FrontMatterData, GitState, PageFile, Script, Site } from '../core/types';
 import { AiProvider } from './ai';
 import { ApiError, getGit, getSite, pullGit, type Ref, signOut, trustFolder } from './api';
+import { Boundary } from './Boundary';
 import { ContentList, type ListQuery, type OnQuery } from './ContentList';
-import { DataView } from './DataView';
+import { type DataEdit, DataView } from './DataView';
 import { Editor } from './Editor';
 import { Extensions, ExtensionsNotice } from './extensibility';
 import { Guide } from './Guide';
@@ -45,6 +46,8 @@ const address = (route: Route) => {
 };
 const refOf = (repo: string, branch?: string): Ref => ({ owner: repo.split('/')[0], repo: repo.split('/')[1], branch });
 const RECENT = 8;
+/** In a narrow window the tabs scroll sideways, and the one you are on can be out of sight. */
+const inView = (tab: HTMLElement | null) => tab?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 
 const VIEWS = [
   ['content', 'Content', FileText],
@@ -89,14 +92,14 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [signingOut, setSigningOut] = useState(false);
   const recovery = useRecovery(user, signingOut ? null : site, drafts);
-  const [dataDirty, setDataDirty] = useState(false);
+  const [dataEdit, setDataEdit] = useState<DataEdit | null>(null);
   const [run, setRun] = useState<PendingRun | null>(null);
   const [publishing, setPublishing] = useState(false);
   const [published, setPublished] = useState('');
   const [settings, setSettings] = useState<OpenSettings | null>(null);
   const workspace = useWorkspace(site, drafts);
   const unsavedPages = site ? Object.keys(drafts).filter((p) => isUnsaved(drafts[p], site)) : [];
-  const unsaved = dataDirty || (!!settings && (settings.text !== settings.info.text || (settings.info.others ?? []).some((o) => (settings.others?.[o.path] ?? o.text) !== o.text))) || unsavedPages.length > 0;
+  const unsaved = !!dataEdit || (!!settings && (settings.text !== settings.info.text || (settings.info.others ?? []).some((o) => (settings.others?.[o.path] ?? o.text) !== o.text) || Object.keys(settings.scripts ?? {}).length > 0)) || unsavedPages.length > 0;
 
   /** Write the address of a list that is still being changed. */
   const settle = useRef(() => {});
@@ -223,7 +226,7 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
     setStale('');
     setError(null);
     setDrafts({});
-    setDataDirty(false);
+    setDataEdit(null);
     setSettings(null);
     setPublishing(false);
     setPullError(null);
@@ -266,7 +269,8 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
   // Published pages, and new ones: in this tab, or saved as a draft.
   const pages = useMemo(() => {
     const known = new Set(site?.pages.map((p) => p.path));
-    const fresh = Object.entries(drafts).filter(([p, d]) => d.sha === null && !known.has(p));
+    // Also a page with edits whose file is gone: the edits can still be saved, or thrown away.
+    const fresh = Object.entries(drafts).filter(([p, d]) => (d.sha === null || isDirty(d)) && !known.has(p));
     const stored = (site?.drafts ?? []).filter((d) => !known.has(d.path) && !fresh.some(([p]) => p === d.path));
     return [
       ...fresh.map(([path, d]): PageFile => ({ path, sha: '', head: frontMatterHead(d.stored?.text ?? d.original) })),
@@ -274,6 +278,15 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
       ...(site?.pages ?? []),
     ];
   }, [site, drafts]);
+
+  // A page that was opened before is read again when its file is another one now, unless it has edits.
+  useEffect(() => {
+    const now = new Map(site?.pages.map((p) => [p.path, p.sha]));
+    setDrafts((all) => {
+      const old = Object.entries(all).filter(([p, d]) => d.sha !== null && !d.stored && !isDirty(d) && now.has(p) && now.get(p) !== d.sha);
+      return old.length > 0 ? Object.fromEntries(Object.entries(all).filter((e) => !old.some(([p]) => p === e[0]))) : all;
+    });
+  }, [site]);
 
   const open = pages.find((p) => p.path === file);
   const opened = open?.path;
@@ -310,7 +323,10 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
         next = withText(next, result.text);
       }
       if (result.fields) {
-        next = { ...next, changes: { ...next.changes, ...result.fields }, revision: next.revision + 1 };
+        // Scripts often give all fields back. Only the ones that are different are a change.
+        const { data } = parseFile(next.original);
+        const kept = Object.fromEntries(Object.entries(next.changes).filter(([k]) => !(k in result.fields!)));
+        next = { ...next, changes: { ...kept, ...Object.fromEntries(Object.entries(result.fields).filter(([k, v]) => !sameValue(data[k], v))) }, revision: next.revision + 1 };
       }
       return { ...next, uploads: [...next.uploads.filter((u) => !result.uploads.some((x) => x.path === u.path)), ...result.uploads] };
     });
@@ -432,7 +448,7 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
             <button className="back" onClick={backToList}><ArrowLeft size={16} /> All content</button>
           ) : (
             VIEWS.filter(([id]) => id !== 'site' || workspace.available).map(([id, label, Icon]) => (
-              <button key={id} aria-current={view === id ? 'page' : undefined} onClick={() => go({ repo, branch, view: id === 'content' ? undefined : id })}>
+              <button key={id} ref={view === id ? inView : undefined} aria-current={view === id ? 'page' : undefined} onClick={() => go({ repo, branch, view: id === 'content' ? undefined : id })}>
                 <Icon size={16} /> {label} {!!counts[id] && <span className="muted">{counts[id]}</span>}
               </button>
             ))
@@ -476,6 +492,7 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
           <button className="button" onClick={() => void check(place, refOf(repo, branch), site)}>Try again</button>
         </div>
       )}
+      <Boundary key={`${view} ${file ?? ''}`}>
       {error?.setup ? (
         <SetupView place={{ owner: repo.split('/')[0], repo: repo.split('/')[1], branch }} onDone={() => setAttempt((n) => n + 1)} onLeave={() => go({})} />
       ) : error ? (
@@ -504,7 +521,7 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
       ) : view === 'snippets' ? (
         <SnippetsView site={site} />
       ) : view === 'data' ? (
-        <DataView site={site} onSaved={onSaved} onDirty={setDataDirty} />
+        <DataView site={site} onSaved={onSaved} kept={dataEdit} onEdit={setDataEdit} />
       ) : view === 'taxonomy' ? (
         <TaxonomyView site={site} pages={pages} onTag={(tag) => go({ repo, branch, tag })} />
       ) : view === 'insights' ? (
@@ -560,6 +577,7 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
           )}
         </ContentList>
       )}
+      </Boundary>
       {syncing && site && (
         <SyncDialog
           site={site}

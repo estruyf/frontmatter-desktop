@@ -155,3 +155,30 @@ export function mediaMeta(text: string | undefined, root: string): (path: string
     return Object.keys(found).length > 0 ? found : undefined;
   };
 }
+
+/** The database with what it has about `from` also at `to`, or null when there is nothing to copy. */
+export function copyMediaMeta(text: string, root: string, from: string, to: string): string | null {
+  type Node = Record<string, unknown>;
+  const isNode = (v: unknown): v is Node => !!v && typeof v === 'object' && !Array.isArray(v);
+  const parts = (p: string) => (root ? p.slice(root.length + 1) : p).toLowerCase().split('/');
+  let db: unknown;
+  try {
+    db = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  const found = parts(from).reduce<unknown>((n, k) => (isNode(n) && Object.hasOwn(n, k) ? n[k] : undefined), db);
+  if (!isNode(db) || !isNode(found)) {
+    return null;
+  }
+  const path = parts(to);
+  let node = db;
+  for (const part of path.slice(0, -1)) {
+    if (part === '__proto__') {
+      return null;
+    }
+    node = (node[part] = Object.hasOwn(node, part) && isNode(node[part]) ? node[part] : {}) as Node;
+  }
+  node[path.at(-1)!] = found;
+  return JSON.stringify(db, null, /\n([ \t]+)/.exec(text)?.[1]);
+}

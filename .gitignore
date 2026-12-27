@@ -9,3 +9,4 @@ node_modules/
 test/e2e/output/
 .workspaces/
 dist-desktop/
+dist-mac/

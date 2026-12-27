@@ -17,7 +17,11 @@ export function snippetFields(snippet: Snippet): Field[] {
       }
     }
   };
-  visit(Mustache.parse(snippet.body, tags(snippet)) as unknown as Token[]);
+  try {
+    visit(Mustache.parse(snippet.body, tags(snippet)) as unknown as Token[]);
+  } catch {
+    // A placeholder that is not closed. `tryRender` says so.
+  }
   return [...new Set(names)].map((name) => snippet.fields.find((f) => f.name === name) ?? { name, title: name, type: 'string', single: true, default: '' });
 }
 
@@ -33,6 +37,15 @@ export function snippetDefaults(snippet: Snippet, selection: string): Record<str
 /** `[[name]]` is escaped as in HTML, which keeps a quote in a caption from ending a
  *  shortcode's argument; `[[&name]]` is not. The extension does the same. */
 export const renderSnippet = (snippet: Snippet, values: Record<string, string>) => Mustache.render(snippet.body, values, undefined, { tags: tags(snippet) });
+
+/** The same, or null when a placeholder in the snippet is not closed. */
+export function tryRender(snippet: Snippet, values: Record<string, string>): string | null {
+  try {
+    return renderSnippet(snippet, values);
+  } catch {
+    return null;
+  }
+}
 
 /** Values that come from the image itself, so there is no need to ask. */
 export const FROM_MEDIA = ['mediaUrl', 'filename', 'mediaWidth', 'mediaHeight'];

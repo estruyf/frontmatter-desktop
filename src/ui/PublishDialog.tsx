@@ -55,7 +55,9 @@ export function PublishDialog({ site, changed: now, onOpen, onPublished, onClose
   const note = message ?? (picked.length <= 2 ? `${verb} ${picked.map((r) => `“${r.title}”`).join(' and ')}` : `${verb} ${picked.length} pages`);
   const toggle = (path: string, on: boolean) => setChosen((c) => new Set(on ? [...c, path] : [...c].filter((p) => p !== path)));
 
+  const working = useRef(false);
   const publish = async () => {
+    working.current = true;
     setBusy(true);
     setError(null);
     setProblems({});
@@ -64,6 +66,7 @@ export function PublishDialog({ site, changed: now, onOpen, onPublished, onClose
       const left = await Promise.all(done.pages.map(async (p) => ({ ...p, problem: p.stored ? await dropDraft(site, p.path, p.stored) : null })));
       onPublished(done, left.filter((p) => p.stored && !p.problem).map((p) => p.path));
       const said = [...(done.warning ? [done.warning] : []), ...left.filter((p) => p.problem).map((p) => `${rows.find((r) => r.path === p.path)!.title}: ${p.problem}`)];
+      working.current = false;
       if (said.length > 0) {
         setNotes(said);
       } else {
@@ -77,13 +80,14 @@ export function PublishDialog({ site, changed: now, onOpen, onPublished, onClose
         setError(e as ApiError);
       }
     } finally {
+      working.current = false;
       setBusy(false);
     }
   };
 
   return (
     // Typing while this runs would be lost when the published version comes back.
-    <dialog ref={ref} className="media publish" onCancel={(e) => busy && e.preventDefault()} onClose={onClose} aria-label={local ? 'Save changes' : 'Publish changes'}>
+    <dialog ref={ref} className="media publish" onCancel={(e) => working.current && e.preventDefault()} onClose={() => (working.current ? ref.current?.showModal() : onClose())} aria-label={local ? 'Save changes' : 'Publish changes'}>
       {notes.length > 0 ? (
         <>
           <h2>{local ? 'Saved' : `Published to ${site.branch}`}</h2>

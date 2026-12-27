@@ -10,6 +10,7 @@ import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { userInfo } from 'node:os';
 import { extname as ext, join, normalize, sep } from 'node:path';
+import { pipeline } from 'node:stream/promises';
 import { servePreview, Workspace } from '../../runner/server.mjs';
 import { ConfigError, NoConfigError } from '../core/config';
 import { extname, isMedia, isSafePath, isVideo, isWritablePath } from '../core/paths';
@@ -52,6 +53,29 @@ const TYPES: Record<string, string> = {
 const MEDIA: Record<string, string> = { svg: 'image/svg+xml', jpg: 'image/jpeg', mov: 'video/quicktime', m4v: 'video/mp4' };
 
 class NotFound extends Error {}
+
+/** Send a file, or the part of it that was asked for: a video can't be searched without. */
+async function sendFile(req: IncomingMessage, res: ServerResponse, file: string, headers: Record<string, string>) {
+  const { size } = await stat(file);
+  const [, first, last] = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '') ?? [];
+  const part = first ? { start: Number(first), end: last ? Math.min(Number(last), size - 1) : size - 1 } : last ? { start: Math.max(0, size - Number(last)), end: size - 1 } : null;
+  if (part && (part.start >= size || part.start > part.end)) {
+    res.writeHead(416, { 'content-range': `bytes */${size}` });
+    res.end();
+    return;
+  }
+  const stream = createReadStream(file, part ?? {});
+  // A file that can't be read is known before the answer starts.
+  await new Promise<void>((ok, no) => stream.once('open', () => ok()).once('error', no));
+  res.writeHead(part ? 206 : 200, {
+    ...headers,
+    'accept-ranges': 'bytes',
+    'content-length': String(part ? part.end - part.start + 1 : size),
+    ...(part && { 'content-range': `bytes ${part.start}-${part.end}/${size}` }),
+  });
+  // A window that no longer wants it, or a file that goes away halfway, only ends this answer.
+  await pipeline(stream, res).catch(() => res.destroy());
+}
 
 export async function startLocal({ dataDir, ui, key, port = 0, host = {}, aiTools }: LocalOptions) {
   const registry = new Registry(dataDir);
@@ -116,7 +140,7 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, aiTool
         const result = await api(req, res, url);
         return result === undefined ? undefined : send(200, result);
       }
-      return await page(res, url);
+      return await page(req, res, url);
     } catch (e) {
       if (res.headersSent) {
         return res.end();
@@ -148,7 +172,7 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, aiTool
   });
 
   /** The interface itself. */
-  async function page(res: ServerResponse, url: URL) {
+  async function page(req: IncomingMessage, res: ServerResponse, url: URL) {
     if (url.pathname === '/') {
       res.writeHead(302, { location: '/app' });
       return res.end();
@@ -183,8 +207,7 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, aiTool
       res.writeHead(404, { 'content-type': 'text/plain' });
       return res.end('Not found');
     }
-    res.writeHead(200, { 'content-type': TYPES[ext(file)] ?? 'application/octet-stream', 'cache-control': url.pathname.startsWith('/assets/') ? 'max-age=31536000, immutable' : 'no-cache', 'x-content-type-options': 'nosniff' });
-    createReadStream(file).pipe(res);
+    await sendFile(req, res, file, { 'content-type': TYPES[ext(file)] ?? 'application/octet-stream', 'cache-control': url.pathname.startsWith('/assets/') ? 'max-age=31536000, immutable' : 'no-cache', 'x-content-type-options': 'nosniff' });
   }
 
   async function body(req: IncomingMessage): Promise<Record<string, unknown>> {
@@ -252,7 +275,10 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, aiTool
       }
       case 'POST local/clone': {
         const given = await body(req);
-        return { id: (await registry.add(await cloneSite({ address: text(given.address), parent: text(given.parent) }))).id };
+        // The person closed the dialog: stop getting it.
+        const stop = new AbortController();
+        res.once('close', () => !res.writableEnded && stop.abort());
+        return { id: (await registry.add(await cloneSite({ address: text(given.address), parent: text(given.parent) }, stop.signal))).id };
       }
       case 'GET local/script': {
         const found = await (await project(query.get('repo'))).script(query.get('path') ?? '');
@@ -279,8 +305,7 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, aiTool
         if (!file || !existsSync(file)) {
           throw new NotFound('This script is no longer in the folder.');
         }
-        res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'private, max-age=31536000, immutable', 'x-content-type-options': 'nosniff' });
-        createReadStream(file).pipe(res);
+        await sendFile(req, res, file, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'private, max-age=31536000, immutable', 'x-content-type-options': 'nosniff' });
         return undefined;
       }
       case 'POST local/trust': {
@@ -291,6 +316,11 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, aiTool
       case 'POST local/move': {
         const given = await body(req);
         await (await project(given.repo)).move(String(given.from ?? ''), String(given.to ?? ''));
+        return { ok: true };
+      }
+      case 'POST local/media-meta': {
+        const given = await body(req);
+        await (await project(given.repo)).copyMeta(text(given.from), text(given.to));
         return { ok: true };
       }
       case 'POST local/pin': {
@@ -326,16 +356,14 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, aiTool
           throw new NotFound('This file is no longer in the folder.');
         }
         const kind = extname(path);
-        res.writeHead(200, {
+        await sendFile(req, res, file, {
           'content-type': MEDIA[kind] ?? `${isVideo(path) ? 'video' : 'image'}/${kind}`,
-          'content-length': String(info.size),
           // An SVG can carry script.
           'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
           // The address has the file's version in it, so it never changes.
           'cache-control': 'private, max-age=31536000, immutable',
           'x-content-type-options': 'nosniff',
         });
-        createReadStream(file).pipe(res);
         return undefined;
       }
       case 'POST commit': {
@@ -449,7 +477,7 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, aiTool
           return ws.script({ command: text(given.command), script: text(given.script), targets: Array.isArray(given.targets) ? given.targets : [], answers: Array.isArray(given.answers) ? given.answers.map((a) => text(a, 20_000)) : [] });
         }
         case 'cancel':
-          ws.stopScript(text(given.id, 20));
+          ws.stopScript(text(given.id, 20), given.now === true);
           return { ok: true };
         case 'undo':
           await ws.queue(() => ws.undo(text(given.id, 20), given.paths));
@@ -491,7 +519,7 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, aiTool
     await ai.closeAll().catch(() => {});
     await Promise.all(
       [...workspaces.values()].map(async (ws) => {
-        await ws.stopServer();
+        await ws.close();
         ws.preview.closeAllConnections();
         ws.preview.close();
       }),

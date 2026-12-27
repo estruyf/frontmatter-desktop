@@ -3,12 +3,12 @@
 
 import { formatDate } from '../core/dates';
 import { contentTypeFor } from '../core/fields';
-import { parseFile, updateFile } from '../core/frontmatter';
+import { parseFile, sameValue, updateFile } from '../core/frontmatter';
 import { basename } from '../core/paths';
 import { rebase } from '../core/rebase';
 import type { FileChange, FrontMatterData, Site } from '../core/types';
 import { type ApiError, getPage, removeDraft, saveFiles } from './api';
-import { type Draft, openPage } from './site';
+import { type Draft, freshDraft, openPage } from './site';
 import type { Upload } from './images';
 
 /** The fields as they are now, edits included. */
@@ -44,9 +44,40 @@ export interface Combined {
 
 /** Put the edits on top of the version someone else published. */
 export async function combine(site: Site, path: string, d: Draft): Promise<Combined> {
-  const theirs = await getPage(site, path);
+  const theirs = await getPage(site, path).catch((e: ApiError) => {
+    if (e.status === 404) {
+      return null;
+    }
+    throw e;
+  });
+  if (!theirs) {
+    // It was deleted elsewhere. What was written here is worth more: it is saved as a new file.
+    return { theirs: { sha: '', text: '' }, clashes: [], draft: { ...d, sha: null } };
+  }
   const { body, clashes } = rebase(d.original, theirs.text, d.changes, d.body);
   return { theirs, clashes, draft: { ...d, sha: theirs.sha, original: theirs.text, body } };
+}
+
+/** The page after a save: what was written while it ran is kept, as the next change.
+ *  `sent` is what was saved, `text` how the file is now, `mine` that without what others did. */
+export function afterSave(sent: Draft, now: Draft, sha: string, text: string, mine: string | null): Draft {
+  const merged = mine !== null;
+  if (now.body === sent.body && now.changes === sent.changes && now.uploads === sent.uploads) {
+    return freshDraft(sha, text, now.revision + (merged ? 1 : 0));
+  }
+  const saved = parseFile(mine ?? text).data;
+  const changes: FrontMatterData = {};
+  for (const name of new Set([...Object.keys(now.changes), ...Object.keys(sent.changes)])) {
+    // A field that was put back is no longer in the list, and is a change all the same.
+    const value = name in now.changes ? now.changes[name] : parseFile(now.original).data[name];
+    const typed = !sameValue(value, name in sent.changes ? sent.changes[name] : parseFile(sent.original).data[name]);
+    if (typed && !sameValue(value, saved[name])) {
+      changes[name] = value;
+    }
+  }
+  const { body, clashes } = rebase(mine ?? text, text, changes, now.body);
+  // Both changed the same: left as it was, so that the next save asks.
+  return clashes.length > 0 ? now : { ...freshDraft(sha, text, now.revision + (merged ? 1 : 0)), changes, body, uploads: now.uploads.filter((u) => !sent.uploads.includes(u) || !text.includes(basename(u.path))) };
 }
 
 /** Remove the draft of a page that was just published or deleted. That already succeeded,

@@ -4,7 +4,7 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { lstat, mkdir, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, sep } from 'node:path';
 
 export interface Entry {
@@ -22,7 +22,8 @@ export const gitBinary = () => process.env.FM_GIT || 'git';
 /** Run Git in a folder. Resolves with what it printed, or null when it failed. */
 export function git(cwd: string, args: string[], { limit = 200_000_000, env }: { limit?: number; env?: NodeJS.ProcessEnv } = {}): Promise<string | null> {
   return new Promise((resolve) => {
-    execFile(gitBinary(), args, { cwd, maxBuffer: limit, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...env }, windowsHide: true }, (error, stdout) => resolve(error ? null : stdout));
+    // Nothing the folder's own settings name may run just because it is looked at.
+    execFile(gitBinary(), ['-c', 'core.fsmonitor=false', ...args], { cwd, maxBuffer: limit, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...env }, windowsHide: true }, (error, stdout) => resolve(error ? null : stdout));
   });
 }
 
@@ -125,6 +126,11 @@ export async function writeBytes(root: string, path: string, bytes: Buffer): Pro
   const temporary = `${file}.${randomBytes(4).toString('hex')}.tmp`;
   try {
     await writeFile(temporary, bytes);
+    // A script stays one that can be run.
+    const mode = (await stat(file).catch(() => null))?.mode;
+    if (mode !== undefined) {
+      await chmod(temporary, mode & 0o777);
+    }
     await rename(temporary, file);
   } catch (e) {
     await rm(temporary, { force: true });

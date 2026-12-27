@@ -43,7 +43,7 @@ export const isUnsaved = (d: Draft, site: Site) => (d.stored ? d.stored.text ===
 
 /** Open a page: its draft when it has one, and else the published version. */
 export async function openPage(site: Site, path: string, look = site.drafts.some((d) => d.path === path)): Promise<Draft> {
-  const found = look ? await getDraft(site, path) : null;
+  const found = look && !site.local ? await getDraft(site, path) : null;
   if (!found) {
     const { sha, text } = await getPage(site, path);
     return freshDraft(sha, text);

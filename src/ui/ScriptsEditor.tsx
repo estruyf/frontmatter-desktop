@@ -1,5 +1,5 @@
 import { Plus } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { stripWorkspace } from '../core/config';
 import { slugify } from '../core/create';
 import { addTo, setAt } from '../core/jsonc';
@@ -9,6 +9,7 @@ import { scriptStarter } from '../core/starter';
 import type { Site } from '../core/types';
 import { type ApiError, getScript, saveScript } from './api';
 import { Extras, ItemButtons, Select, Switch, Text } from './Form';
+import type { ScriptEdit } from './SettingsView';
 import type { PanelProps } from './TypesEditor';
 
 const KNOWN = ['title', 'script', 'command', 'nodeBin', 'type', 'bulk', 'contentTypes', 'hidden'];
@@ -18,7 +19,7 @@ type Kind = 'content' | 'mediaFile' | 'mediaFolder';
 /** The site's own scripts: what they are called, where they show up, and what they do. They can
  *  be in any of the settings files, and stay in the one they are in. */
 export function ScriptsEditor(props: PanelProps) {
-  const { site, info, sources, file, elsewhere, disabled, onEdit } = props;
+  const { site, info, sources, file, elsewhere, disabled, onEdit, scripts, onScript } = props;
   const all = sources.flatMap((s) => ownScripts(s.raw).map((raw, index) => ({ from: s.path, raw, index })));
   const [selected, setSelected] = useState(0);
   const now = all[Math.min(selected, all.length - 1)];
@@ -40,7 +41,7 @@ export function ScriptsEditor(props: PanelProps) {
       </div>
       {now ? (
         <ScriptForm
-          key={`${now.from} ${now.index}`} site={site} root={dirname(info.path)} raw={now.raw} path={[SCRIPTS, now.index]} from={now.from} types={types} files={info.scripts} disabled={disabled} many={sources.length > 1}
+          key={`${now.from} ${now.index}`} site={site} root={dirname(info.path)} raw={now.raw} path={[SCRIPTS, now.index]} from={now.from} types={types} files={info.scripts} disabled={disabled} many={sources.length > 1} edits={scripts} onScript={onScript}
           onEdit={(change) => onEdit(change, now.from)}
           onDelete={() => (onEdit((t) => setAt(t, [SCRIPTS, now.index], undefined), now.from), setSelected(Math.max(0, selected - 1)))}
         />
@@ -65,11 +66,13 @@ interface FormProps {
   files: string[];
   disabled: boolean;
   many: boolean;
+  edits: PanelProps['scripts'];
+  onScript: PanelProps['onScript'];
   onEdit: (change: (text: string) => string) => void;
   onDelete: () => void;
 }
 
-function ScriptForm({ site, root, raw, path, from, types, files, disabled, many, onEdit, onDelete }: FormProps) {
+function ScriptForm({ site, root, raw, path, from, types, files, disabled, many, edits, onScript, onEdit, onDelete }: FormProps) {
   const set = (key: string, value: unknown) => onEdit((t) => setAt(t, [...path, key], value));
   const kind = (['mediaFile', 'mediaFolder'].includes(String(raw.type)) ? raw.type : 'content') as Kind;
   const chosen = Array.isArray(raw.contentTypes) ? (raw.contentTypes as string[]) : [];
@@ -86,7 +89,7 @@ function ScriptForm({ site, root, raw, path, from, types, files, disabled, many,
         <Select label="Works on" value={kind} disabled={disabled} options={RUNS_ON} hint={{ content: 'In the menu “Scripts” of a page, and for the pages you select.', mediaFile: 'At an image, and for the images you select.', mediaFolder: 'Above a folder under Media.' }[kind]} onChange={(v) => set('type', v === 'content' ? undefined : v)} />
       </div>
       <Text label="File" code pick={{ kind: 'file', extensions: SCRIPT_TYPES, write: (p) => `./${p}` }} value={script} placeholder={suggested} disabled={disabled} options={files.filter((f) => isInside(root, f)).map((f) => `./${root ? relative(root, f) : f}`)} hint="The program itself, from the folder of the site." onChange={(v) => set('script', v)} />
-      <Code site={site} path={inSite} suggested={join(root, suggested.slice(2)) ?? ''} kind={kind} disabled={disabled} onCreated={() => !script && set('script', suggested)} />
+      <Code site={site} path={inSite} suggested={join(root, suggested.slice(2)) ?? ''} kind={kind} disabled={disabled} edit={edits[inSite]} onEdit={(e) => onScript(inSite, e)} onCreated={() => !script && set('script', suggested)} />
       <Text
         label="Run it with"
         code
@@ -127,12 +130,14 @@ function ScriptForm({ site, root, raw, path, from, types, files, disabled, many,
 }
 
 /** The text of the script, which is a file of its own and so saved on its own. */
-function Code({ site, path, suggested, kind, disabled, onCreated }: { site: Site; path: string; suggested: string; kind: Kind; disabled: boolean; onCreated: () => void }) {
+function Code({ site, path, suggested, kind, disabled, edit, onEdit, onCreated }: { site: Site; path: string; suggested: string; kind: Kind; disabled: boolean; edit?: ScriptEdit; onEdit: (edit: ScriptEdit | null) => void; onCreated: () => void }) {
   const at = path || suggested;
   const valid = isScriptPath(at);
   const [file, setFile] = useState<{ sha: string | null; text: string } | null>(null);
-  const [text, setText] = useState('');
-  const [open, setOpen] = useState(false);
+  const text = edit?.text ?? file?.text ?? '';
+  const typed = useRef('');
+  typed.current = text;
+  const [open, setOpen] = useState(!!edit);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const { owner, repo, branch } = site;
@@ -143,7 +148,7 @@ function Code({ site, path, suggested, kind, disabled, onCreated }: { site: Site
       return;
     }
     let current = true;
-    const timer = setTimeout(() => void getScript({ owner, repo, branch }, path).then((f) => current && (setFile(f), setText(f.text)), (e: ApiError) => current && (e.status === 404 ? setFile({ sha: null, text: '' }) : setError(e.message))), 250);
+    const timer = setTimeout(() => void getScript({ owner, repo, branch }, path).then((f) => current && setFile(f), (e: ApiError) => current && (e.status === 404 ? setFile({ sha: null, text: '' }) : setError(e.message))), 250);
     return () => {
       current = false;
       clearTimeout(timer);
@@ -154,7 +159,8 @@ function Code({ site, path, suggested, kind, disabled, onCreated }: { site: Site
     try {
       const saved = await saveScript({ owner, repo, branch }, at, sha, next);
       setFile({ sha: saved.sha, text: next });
-      setText(next);
+      // What was typed while it saved is a change to the version that is there now.
+      onEdit(edit && typed.current !== next ? { sha: saved.sha, text: typed.current } : null);
       setStatus('Saved the script.');
       onCreated();
       setOpen(true);
@@ -177,9 +183,9 @@ function Code({ site, path, suggested, kind, disabled, onCreated }: { site: Site
   return (
     <details className="script-code" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>Show the code</summary>
-      <textarea className="code" aria-label="Code" rows={16} spellCheck={false} disabled={disabled || !file} value={text} onChange={(e) => (setText(e.target.value), setStatus(''))} />
+      <textarea className="code" aria-label="Code" rows={16} spellCheck={false} disabled={disabled || !file} value={text} onChange={(e) => (onEdit(e.target.value === file?.text ? null : { sha: edit?.sha ?? file!.sha, text: e.target.value }), setStatus(''))} />
       <div className="row">
-        <button type="button" className="button" disabled={disabled || !file || text === file.text} onClick={() => void save(text, file!.sha)}>Save the script</button>
+        <button type="button" className="button" disabled={disabled || !file || text === file.text} onClick={() => void save(text, edit?.sha ?? file!.sha)}>Save the script</button>
         <span className="hint" role="status">{status || (file && text !== file.text ? 'Not saved yet. This is its own file, so it has its own button.' : '')}</span>
       </div>
       {error && <p className="hint bad" role="alert">{error}</p>}

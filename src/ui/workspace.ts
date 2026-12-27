@@ -64,7 +64,7 @@ export interface Workspace {
   stop: () => Promise<void>;
   run: (script: Script, targets: Target[], answers: string[], onProgress?: (id: string, finished: number) => void) => Promise<JobResult>;
   /** Let a run stop after the page or file it is at. Only in the desktop app. */
-  cancel: (id: string) => Promise<void>;
+  cancel: (id: string, now?: boolean) => Promise<void>;
   /** Put back these files as they were before a script ran. */
   undo: (id: string, paths: string[]) => Promise<void>;
   /** Give the running site the files that were just saved. */
@@ -268,7 +268,7 @@ export function useWorkspace(site: Site | null, drafts: Record<string, Draft>): 
     },
     restart: () => act('restart'),
     stop: () => act('stop'),
-    cancel: async (id) => void (await workspacePost(site!, 'cancel', { id })),
+    cancel: async (id, now) => void (await workspacePost(site!, 'cancel', { id, now })),
     undo: async (id, paths) => void (await workspacePost(site!, 'undo', { id, paths })),
     put,
   };

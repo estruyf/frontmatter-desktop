@@ -3,6 +3,7 @@
 
 import { ArrowDown, ArrowUp, Plus, Trash2, X } from 'lucide-react';
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from 'react';
+import { folderFor } from '../core/config';
 import { readData } from '../core/data';
 import { parseFile } from '../core/frontmatter';
 import { basename, dirname } from '../core/paths';
@@ -66,13 +67,13 @@ export function RelationshipField(props: Props) {
       return [];
     }
     const { site, path } = at;
-    const own = site.config.folders.find((f) => path.startsWith(`${f.path}/`));
+    const own = folderFor(path, site.config);
     return site.pages
       .filter((p) => p.path !== path)
       .map((p) => ({ p, data: parseFile(p.head).data }))
       .filter(({ p, data }) => !field.contentTypeName || contentTypeFor(data, p.path, site.config).name === field.contentTypeName)
       // The same language, unless the field says any will do.
-      .filter(({ p }) => field.sameContentLocale === false || !own?.locale || site.config.folders.find((f) => p.path.startsWith(`${f.path}/`))?.locale === own.locale)
+      .filter(({ p }) => field.sameContentLocale === false || !own?.locale || folderFor(p.path, site.config)?.locale === own.locale)
       .map(({ p, data }) => {
         const name = /^_?index\./.test(basename(p.path)) ? basename(dirname(p.path)) : basename(p.path).replace(/\.[^.]+$/, '');
         const slug = typeof data.slug === 'string' && data.slug ? data.slug : name;

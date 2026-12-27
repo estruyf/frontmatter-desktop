@@ -3,6 +3,7 @@ import { dirname, isInside, relative } from '../core/paths';
 import { setAt } from '../core/jsonc';
 import { originOf, plainPath, workspacePath } from '../core/settings';
 import { PathText, Select, Switch, Text } from './Form';
+import { useTyped } from './typed';
 import { fileTypes, type PanelProps, Prefix } from './TypesEditor';
 
 const key = (name: string) => `frontMatter.${name}`;
@@ -22,6 +23,7 @@ export function GeneralEditor({ site, info, sources, file, disabled, onEdit }: P
   const setImages = (path: string, relative: boolean) => set('content.publicFolder', relative || typeof folder === 'object' ? { ...(typeof folder === 'object' ? folder : {}), path: workspacePath(path), relative } : path || undefined);
   const draft = get('content.draftField') as { name?: string; type?: string; invert?: boolean } | undefined;
   const setDraft = (change: object) => set('content.draftField', { type: 'boolean', name: 'draft', ...draft, ...change });
+  const draftName = useTyped(draft?.name ?? '', String, (v) => v.trim() || 'draft', (name) => setDraft({ name }));
 
   return (
     <div className="stack general">
@@ -52,7 +54,7 @@ export function GeneralEditor({ site, info, sources, file, disabled, onEdit }: P
         <div className="pair">
           <Text label="How dates are written" code options={['yyyy-MM-dd', "yyyy-MM-dd'T'HH:mm:ss.SSSxxx", 'yyyy-MM-dd HH:mm']} placeholder={config.dateFormat ?? 'With the time, as 2026-12-24T09:00:00.000Z'} value={get('taxonomy.dateFormat')} disabled={disabled} onChange={text('taxonomy.dateFormat')} />
           <Text label="Time zone" options={Intl.supportedValuesOf('timeZone')} placeholder={config.timezone} value={get('global.timezone')} disabled={disabled} onChange={text('global.timezone')} />
-          <Text label="Field that says it is a draft" code placeholder={config.draftField.name} value={draft?.name} disabled={disabled} onChange={(v) => setDraft({ name: v || 'draft' })} />
+          <Text label="Field that says it is a draft" code placeholder={config.draftField.name} value={draftName.value} disabled={disabled} onChange={draftName.change} />
         </div>
         {(draft?.type ?? 'boolean') === 'boolean' && <Switch label="That field says it is published instead" hint="For sites with “published: true”." checked={!!draft?.invert} disabled={disabled} onChange={(on) => setDraft({ invert: on || undefined })} />}
         <Switch label="Fill in the date of the last change when saving" checked={!!(get('content.autoUpdateDate') ?? config.autoUpdateDate)} disabled={disabled} onChange={(on) => set('content.autoUpdateDate', on)} />

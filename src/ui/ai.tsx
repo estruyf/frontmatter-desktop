@@ -89,7 +89,8 @@ interface ChatProps {
   /** The page as it is in the editor now. */
   text: () => string | null;
   /** Put a new version of the page in the editor, as an edit that is not saved yet. */
-  onApply: (text: string) => void;
+  /** `asked`: the page as the tool got it. Tells whether it was taken over. */
+  onApply: (text: string, asked: string | null) => boolean;
   /** The tool changed files in the folder itself. */
   onChanged: () => void;
 }
@@ -155,19 +156,23 @@ export function ChatPanel({ site, path, text, onApply, onChanged }: ChatProps) {
 
   /** Follow one answer until the tool is done with it. */
   const follow = async (chatId: string) => {
-    let after = 0;
     let changed = false;
     try {
       for (;;) {
-        const got = await chat.events(chatId, after);
+        const got = await chat.events(chatId, after.current);
         if (session.current !== chatId) {
           return;
         }
-        after = got.next;
+        after.current = got.next;
         take(got.events);
         setModels(got.models);
         changed ||= got.events.some((e) => e.type === 'write' && e.applied);
         if (!got.busy || got.closed) {
+          if (got.closed) {
+            // The next message starts another one.
+            session.current = '';
+            setId('');
+          }
           break;
         }
         await new Promise((r) => setTimeout(r, got.events.length > 0 ? 150 : 400));
@@ -183,6 +188,8 @@ export function ChatPanel({ site, path, text, onApply, onChanged }: ChatProps) {
       }
     }
   };
+  /** How far this chat was read, over all its answers. */
+  const after = useRef(0);
   const cursor = useRef(0);
   const send = async () => {
     const prompt = typed.trim();
@@ -193,12 +200,13 @@ export function ChatPanel({ site, path, text, onApply, onChanged }: ChatProps) {
     setProblem('');
     setTyped('');
     setTurns((all) => [...all, { kind: 'me', text: prompt }]);
-    try {
+    const ask = async () => {
       let chatId = session.current;
       if (!chatId) {
         const opened = await chat.open(site);
         chatId = session.current = opened.id;
         cursor.current = 0;
+        after.current = 0;
         setId(opened.id);
         setTool(opened.tool);
         setModels(opened.models);
@@ -207,8 +215,23 @@ export function ChatPanel({ site, path, text, onApply, onChanged }: ChatProps) {
       const first = cursor.current++ === 0;
       await chat.send(chatId, first ? `I am editing the page “${path}” of my website. Read that file when you need its text. When I ask for a change to it, write the whole changed file; I review every change before it is kept.\n\n${prompt}` : prompt, path, text() ?? '');
       void follow(chatId);
+    };
+    try {
+      try {
+        await ask();
+      } catch (e) {
+        if (!session.current || (e as ApiError).status !== 404) {
+          throw e;
+        }
+        // It was closed after a while without a message.
+        session.current = '';
+        setTurns((all) => [...all.slice(0, -1), { kind: 'note', text: 'The chat had ended, so this is a new one. The tool does not know what was said before.' }, ...all.slice(-1)]);
+        await ask();
+      }
     } catch (e) {
       setProblem((e as ApiError).message);
+      setTurns((all) => all.slice(0, -1));
+      setTyped(prompt);
       setBusy(false);
     }
   };
@@ -246,7 +269,7 @@ export function ChatPanel({ site, path, text, onApply, onChanged }: ChatProps) {
                 <Proposal diff={t} />
                 {t.applied ? <p className="hint">The tool changed this file in the folder.</p> : t.taken ? <p className="hint">In the page now. Save to keep it.</p> : mine ? (
                   <div className="row">
-                    <button type="button" className="button primary" onClick={() => (onApply(t.newText), setTurns((all) => all.map((x, n) => (n === i ? { ...t, taken: true } : x))))}>Use this</button>
+                    <button type="button" className="button primary" onClick={() => onApply(t.newText, t.oldText ?? null) && setTurns((all) => all.map((x, n) => (n === i ? { ...t, taken: true } : x)))}>Use this</button>
                   </div>
                 ) : <p className="hint">This is another file than the page that is open, so it is not changed from here.</p>}
               </div>

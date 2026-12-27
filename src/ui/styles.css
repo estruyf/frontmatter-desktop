@@ -128,7 +128,7 @@ textarea { resize: vertical; field-sizing: content; min-height: 4.2em; max-heigh
 .rows time { text-align: right; }
 .page-path { color: var(--muted); font: .82rem var(--mono); overflow-wrap: anywhere; }
 
-.editor { max-width: 1320px; margin: 0 auto; padding: 0 20px 60px; display: grid; gap: 16px; }
+.editor { max-width: 1320px; margin: 0 auto; padding: 0 20px 60px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 .editor-head { position: sticky; top: var(--header); z-index: 5; display: flex; align-items: center; gap: 12px; padding: 16px 0 28px; margin-bottom: -16px; background: var(--paper); }
 .editor-head h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .saved { color: var(--accent); font-weight: 550; }

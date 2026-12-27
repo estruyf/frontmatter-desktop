@@ -1121,6 +1121,157 @@ const scenarios = {
     await page.getByRole('heading', { name: 'Scripts' }).waitFor();
   },
 
+  async 'review: changes in Data stay while I look at another screen'(t) {
+    const { page } = t;
+    await tab(t, 'Data');
+    await page.getByRole('button', { name: 'Saturday' }).click();
+    await page.getByLabel('Closes at').fill('17:30');
+    await tab(t, 'Media');
+    await page.getByRole('heading', { name: 'Media' }).waitFor();
+    await tab(t, 'Data');
+    await page.getByRole('button', { name: 'Saturday' }).click();
+    assert.equal(await page.getByLabel('Closes at').inputValue(), '17:30');
+    // On this computer it is a save, not a commit.
+    assert.equal(await page.getByRole('button', { name: /^Commit/ }).count(), 0);
+    await save(t);
+    assert.match(read(t, 'data/hours.json'), /17:30/);
+  },
+
+  async 'review: numbers and lists can be typed as they come'(t) {
+    const { page } = t;
+    await openLoaf(t);
+    const number = page.getByLabel('Baking time');
+    await number.click();
+    await number.press('ControlOrMeta+a');
+    await page.keyboard.type('0.05');
+    assert.equal(await number.inputValue(), '0.05');
+    // Cmd+S from the text, and typing goes on in the text.
+    await append(t, '\n\nFirst part');
+    await page.keyboard.press('ControlOrMeta+s');
+    await page.keyboard.type(' and more');
+    await page.getByRole('status').filter({ hasNotText: 'Saving' }).first().waitFor();
+    await page.keyboard.type(' again');
+    await page.locator('.cm-content').getByText('First part and more again').waitFor();
+    await page.waitForTimeout(300);
+    await page.locator('.cm-content').getByText('First part and more again').waitFor();
+    assert.match(read(t, LOAF), /minutes: 0\.05/);
+    assert.match(read(t, LOAF), /First part/);
+  },
+
+  async 'review: a page deleted elsewhere while I write is not lost'(t) {
+    const { page } = t;
+    await openLoaf(t);
+    await append(t, '\n\nStill here');
+    rmSync(join(t.folder, LOAF));
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    for (let i = 0; i < 60 && !existsSync(join(t.folder, LOAF)); i++) {
+      const again = page.getByRole('dialog').getByRole('button').last();
+      if (await again.isVisible().catch(() => false)) {
+        await page.screenshot({ path: `${OUT}local-gone.png` });
+        break;
+      }
+      await page.waitForTimeout(100);
+    }
+    await page.locator('.cm-content').getByText('Still here').waitFor();
+    assert.match(read(t, LOAF), /Still here/);
+  },
+
+  async 'review: snippets are renamed and deleted by name'(t) {
+    const { page } = t;
+    await tab(t, 'Settings');
+    await part(t, 'Snippets');
+    const list = page.getByRole('list', { name: 'Snippets' });
+    await list.getByRole('button', { name: 'Captioned image' }).click();
+    const name = page.getByLabel('Name', { exact: true });
+    await name.click();
+    await name.press('ControlOrMeta+a');
+    // A name that is a number goes to the front of the file's list.
+    await page.keyboard.type('2');
+    await page.keyboard.type('nd image');
+    assert.equal(await name.inputValue(), '2nd image');
+    await list.getByRole('button', { name: '2nd image' }).waitFor();
+    assert.deepEqual((await list.getByRole('button').allInnerTexts()).sort(), ['2nd image', 'Tip', 'Video player']);
+    await list.getByRole('button', { name: 'Tip' }).click();
+    assert.equal(await name.inputValue(), 'Tip');
+    // Not finished: said, not a blank screen.
+    await page.getByLabel('Text', { exact: true }).fill('Hello [[#name]]');
+    await page.getByText('not closed').first().waitFor();
+    await tab(t, 'Snippets');
+    await page.getByRole('heading', { name: 'Snippets' }).waitFor();
+  },
+
+  async 'review: the code of a script stays while I look at another part'(t) {
+    const { page } = t;
+    await tab(t, 'Settings');
+    await part(t, 'Scripts');
+    await page.getByRole('button', { name: /^Count all words/ }).click();
+    const code = page.getByLabel('Code', { exact: true });
+    await page.getByText('Show the code').click();
+    await code.fill('// mine');
+    await part(t, 'General');
+    await part(t, 'Scripts');
+    await page.getByRole('button', { name: /^Count all words/ }).click();
+    assert.equal(await code.inputValue(), '// mine');
+    await page.getByRole('button', { name: 'Save the script' }).click();
+    await page.getByText('Saved the script.').waitFor();
+    assert.equal(read(t, 'scripts/count.mjs').trim(), '// mine');
+  },
+
+  async 'review: the chat gives each answer once, and what I wrote since is kept'(t) {
+    const { page } = t;
+    await openLoaf(t);
+    await page.getByRole('group', { name: 'Side' }).getByRole('button', { name: 'Chat' }).click();
+    const chat = page.getByRole('group', { name: 'Chat' });
+    for (const [n, word] of [[1, 'one'], [2, 'two'], [3, 'three']]) {
+      await chat.getByLabel('Message').fill(word);
+      await chat.getByRole('button', { name: 'Send' }).click();
+      await page.waitForFunction((want) => (document.querySelector('[role="log"]')?.textContent.match(/Hello, world\./g) ?? []).length >= want, n);
+      await page.waitForTimeout(300);
+      assert.equal(((await chat.getByRole('log').innerText()).match(/Hello, world\./g) ?? []).length, n);
+    }
+  },
+
+  async 'review: no screen is wider than a phone'(t) {
+    const { page } = t;
+    await page.setViewportSize({ width: 390, height: 800 });
+    const wide = () => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+    for (const name of ['Content', 'Media', 'Data', 'Snippets', 'Insights', 'Site', 'Settings']) {
+      await tab(t, name);
+      await page.waitForTimeout(250);
+      assert.equal(await wide(), 0, `${name} is wider than the screen`);
+      // The tab that is open can be seen, in a row that scrolls.
+      const at = await page.getByRole('navigation', { name: 'Dashboards' }).getByRole('button', { name }).boundingBox();
+      assert.ok(at.x >= -1 && at.x + at.width <= 391, `${name}: ${JSON.stringify(at)}`);
+    }
+    await tab(t, 'Content');
+    await openLoaf(t);
+    assert.equal(await wide(), 0, 'the editor is wider than the screen');
+    await page.screenshot({ path: `${OUT}local-editor-phone.png` });
+  },
+
+  async 'review: a script in a folder without Git can be undone'(t) {
+    const { page } = t;
+    await openLoaf(t);
+    await page.locator('.menu summary').click();
+    await page.locator('.menu').getByRole('button', { name: 'Make a social image' }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByText('country-loaf-social.png').first().waitFor();
+    assert.ok(existsSync(join(t.folder, 'public/social/country-loaf-social.png')));
+    await dialog.getByRole('button', { name: /^Undo/ }).click();
+    await dialog.waitFor({ state: 'hidden' });
+    assert.ok(!existsSync(join(t.folder, 'public/social/country-loaf-social.png')));
+  },
+
+  async 'review: a part of a video, and a file that is gone'(t) {
+    const ask = (path, headers) => t.page.evaluate(([p, h]) => fetch(p, { headers: h }).then(async (r) => ({ status: r.status, range: r.headers.get('content-range'), text: await r.text() })), [path, headers]);
+    const repo = new URL(t.page.url()).searchParams.get('repo').split('/');
+    const url = `/api/asset?owner=${repo[0]}&repo=${repo[1]}&path=public/videos/oven.mp4`;
+    assert.deepEqual(await ask(url, { range: 'bytes=4-7' }), { status: 206, range: 'bytes 4-7/16', text: 'a re' });
+    assert.equal((await ask(url, { range: 'bytes=99-' })).status, 416);
+    assert.equal((await ask(url, {})).text, 'Not a real video');
+    assert.equal((await ask(url.replace('oven', 'gone'), {})).status, 404);
+  },
+
   async 'safety: only this app can use the server'(t) {
     const { origin } = t.app;
     assert.equal(await raw(origin, '/api/repos', {}), 403, 'no key');
@@ -1207,6 +1358,7 @@ const options = {
   'publish: brings in what others published': { remote: true },
   'publish: the same page changed elsewhere is not overwritten': { remote: true },
   'publish: content in a submodule goes first, then the site': { submodule: true },
+  'review: a script in a folder without Git can be undone': { withGit: false }, 'review: the chat gives each answer once, and what I wrote since is kept': { ai: true },
   'without git: a plain folder works too': { withGit: false }, 'setup: a folder without settings gets the setup screen': { without: ['frontmatter.json'], setup: true } };
 const wanted = process.argv[2] ?? '';
 const chosen = Object.entries(scenarios).filter(([name]) => wanted.split('|').some((w) => name.includes(w)));

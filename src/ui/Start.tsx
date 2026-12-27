@@ -73,26 +73,30 @@ export function Start({ list, onPick, onChange }: { list: RepoList; onPick: (rep
 }
 
 /** A dialog that does one thing, which can take a while. */
-function Ask({ title, action, busyText, ready, onSubmit, onClose, children }: { title: string; action: string; busyText: string; ready: boolean; onSubmit: () => Promise<void>; onClose: () => void; children: ReactNode }) {
+function Ask({ title, action, busyText, ready, onSubmit, onClose, children }: { title: string; action: string; busyText: string; ready: boolean; onSubmit: (signal: AbortSignal) => Promise<void>; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const work = useRef<AbortController | null>(null);
   useEffect(() => ref.current?.showModal(), []);
+  // Closing it stops what it was doing.
+  useEffect(() => () => work.current?.abort(), []);
   return (
-    <dialog ref={ref} aria-label={title} onClose={onClose} onCancel={(e) => busy && e.preventDefault()}>
+    <dialog ref={ref} aria-label={title} onClose={onClose}>
       <form
         onSubmit={(e) => {
           e.preventDefault();
           setBusy(true);
           setError('');
-          onSubmit().catch((x: Error) => (setError(x.message), setBusy(false)));
+          const { signal } = (work.current = new AbortController());
+          onSubmit(signal).catch((x: Error) => !signal.aborted && (setError(x.message), setBusy(false)));
         }}
       >
         <h2>{title}</h2>
         {children}
         {error && <p className="notice bad" role="alert">{error}</p>}
         <div className="row end">
-          <button type="button" className="button" disabled={busy} onClick={() => ref.current?.close()}>Cancel</button>
+          <button type="button" className="button" onClick={() => ref.current?.close()}>Cancel</button>
           <button className="button primary" disabled={busy || !ready}>{busy ? busyText : action}</button>
         </div>
       </form>
@@ -133,7 +137,7 @@ function CloneSite({ parent, canPick, onDone, onClose }: { parent: string; canPi
   const [address, setAddress] = useState('');
   const [place, setPlace] = useState(parent);
   return (
-    <Ask title="Get a site from GitHub" action="Get the site" busyText="Getting your site… This can take a few minutes" ready={!!address.trim() && !!place.trim()} onClose={onClose} onSubmit={() => cloneSite(address, place.trim()).then(({ id }) => onDone(id))}>
+    <Ask title="Get a site from GitHub" action="Get the site" busyText="Getting your site… This can take a few minutes" ready={!!address.trim() && !!place.trim()} onClose={onClose} onSubmit={(signal) => cloneSite(address, place.trim(), signal).then(({ id }) => onDone(id))}>
       <label className="field">Address of the repository<input className="code" value={address} placeholder="https://github.com/you/your-site" onChange={(e) => setAddress(e.target.value)} autoFocus /></label>
       <Place parent={place} canPick={canPick} name="" onChange={setPlace} />
       <p className="hint">For a private site, Git on this computer has to be signed in there.</p>

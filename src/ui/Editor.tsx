@@ -5,7 +5,7 @@ import { ExternalLink, MonitorPlay, MoveHorizontal, Play, Trash2 } from 'lucide-
 import { folderFor } from '../core/config';
 import { createSlug, previewPath } from '../core/create';
 import { contentTypeFor, draftState, missingRequired } from '../core/fields';
-import { frontMatterHead, parseFile, sameValue } from '../core/frontmatter';
+import { frontMatterHead, parseFile, sameValue, updateFile } from '../core/frontmatter';
 import { imageMarkdown, imageValue, mediaFolders, resolveImage, uploadPath } from '../core/media';
 import { basename, isUploadable, isVideo } from '../core/paths';
 import { rebase } from '../core/rebase';
@@ -22,7 +22,7 @@ import { Fields } from './Fields';
 import { checkUpload, type Images, ImagesContext, type Picked, toBase64 } from './images';
 import { MarkdownEditor } from './MarkdownEditor';
 import { MediaDialog } from './MediaDialog';
-import { combine, dropDraft, filesFor, NAME_TAKEN } from './publish';
+import { afterSave, combine, dropDraft, filesFor, NAME_TAKEN } from './publish';
 import { type Draft, freshDraft as fresh, isDirty, isUnsaved, openPage, type SetDraft, type Saved, stored, draftText, withText } from './site';
 import { foldersKey } from './remember';
 import { SiteFrame } from './SiteFrame';
@@ -103,6 +103,8 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
   }, [loaded, site, path, checked, setDraft]);
 
   // In the desktop app the save shortcut does what it does everywhere else.
+  const draftNow = useRef(draft);
+  draftNow.current = draft;
   const bodyNow = useRef('');
   bodyNow.current = draft?.body ?? '';
   const fieldSite = useMemo(() => ({ site, path, body: () => bodyNow.current }), [site, path]);
@@ -120,6 +122,17 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
     addEventListener('keydown', onKey);
     return () => removeEventListener('keydown', onKey);
   }, [site.local]);
+
+  // While it saves nothing can be typed, which also takes the cursor away. It goes back after.
+  const cursor = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!saving && cursor.current) {
+      if (document.activeElement === document.body && cursor.current.isConnected) {
+        cursor.current.focus({ preventScroll: true });
+      }
+      cursor.current = null;
+    }
+  }, [saving]);
 
   const parsed = useMemo(() => (draft ? parseFile(draft.original) : null), [draft?.original]); // eslint-disable-line react-hooks/exhaustive-deps
   const data = useMemo(() => {
@@ -141,6 +154,8 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
   const dirty = isDirty(draft);
   const unsaved = isUnsaved(draft, site);
   const locked = !site.canPush || !!saving;
+  // A save to a folder is short, and one goes on typing. What is typed meanwhile is kept.
+  const still = !!saving && !site.local;
   const title = String(data[config.seo.titleField] || data.title || basename(path));
   const update = (change: (d: Draft) => Draft) => {
     setSaved('');
@@ -211,6 +226,7 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
   /** Publish with a commit message, or save as a draft without one. */
   const save = async (note?: string) => {
     messageDialog.current?.close();
+    cursor.current = panes.current?.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null;
     setSaving(note === undefined ? 'Saving…' : 'Publishing…');
     setError(null);
     setSaved('');
@@ -265,8 +281,10 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
     const result = await saveFiles(site, files, note);
     onSaved(files, result.shas);
     const left = draft.stored && (await forget(draft.stored.commit));
-    setDraft(path, (d) => fresh(result.shas[path], text, (d?.revision ?? 0) + (merged ? 1 : 0)));
-    setSaved(result.warning || left || (site.local ? `Saved${merged ? together : '.'}` : `Published to ${site.branch}${merged ? together : '.'}`));
+    const mine = merged ? filesFor(site, path, draft, true).text : null;
+    const now = draftNow.current;
+    setDraft(path, (d) => (d ? afterSave(draft, d, result.shas[path], text, mine) : fresh(result.shas[path], text)));
+    setSaved(now && (now.body !== draft.body || now.changes !== draft.changes || now.uploads !== draft.uploads) ? '' : result.warning || left || (site.local ? `Saved${merged ? together : '.'}` : `Published to ${site.branch}${merged ? together : '.'}`));
   };
 
   const keep = async (next: Draft, files: FileChange[], text: string, merged: boolean) => {
@@ -317,6 +335,26 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
         : { ...fresh(theirs.sha, theirs.text, d.revision + 1), stored: d.stored },
     );
     setClash(null);
+  };
+
+  /** Take over what the AI tool wrote, together with what was typed since it was asked. */
+  const takeProposal = (text: string, asked: string | null): boolean => {
+    let next = text;
+    const mine = draftText(draft, site);
+    if (asked !== null && mine !== null && mine !== asked) {
+      const [then, now] = [parseFile(asked), parseFile(mine)];
+      const names = new Set([...Object.keys(then.data), ...Object.keys(now.data)]);
+      const typed = Object.fromEntries([...names].filter((n) => !sameValue(then.data[n], now.data[n])).map((n) => [n, now.data[n]]));
+      const both = rebase(asked, text, typed, now.body);
+      if (both.clashes.length === 0) {
+        next = updateFile(text, typed, both.body, config);
+      } else if (!confirm('You changed the same part of this page after you asked. Use this, and lose those newer changes?')) {
+        return false;
+      }
+    }
+    setDraft(path, (d) => d && withText(d, next));
+    setSide('fields');
+    return true;
   };
 
   const startSite = () => {
@@ -410,8 +448,8 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
           </div>
         )}
 
-        {/* Typing while a save runs would be lost when the saved version comes back. */}
-        <div ref={panes} className="panes" style={paneStyle(layout)} inert={!!saving}>
+        {/* Typing while a save to GitHub runs would be lost when the saved version comes back. */}
+        <div ref={panes} className="panes" style={paneStyle(layout)} inert={still}>
           <section className="sheet" aria-label="Text">
             <MarkdownEditor key={draft.revision} site={site} path={path} preview={preview} onPreview={setPreview} value={draft.body} readOnly={!site.canPush} nonce={nonce} onChange={(body) => update((d) => ({ ...d, body }))} onMedia={(picked, insert) => {
               if (mediaSnippets.length > 0) {
@@ -447,13 +485,13 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
               </div>
             )}
             {/* Kept while looking at the fields, so that the conversation is not lost. */}
-            {ai.ready && <div className="side-body" hidden={side !== 'chat'}><ChatPanel key={path} site={site} path={path} text={() => draftText(draft, site)} onApply={(text) => (setDraft(path, (d) => d && withText(d, text)), setSide('fields'))} onChanged={() => onReload?.()} /></div>}
+            {ai.ready && <div className="side-body" hidden={side !== 'chat'}><ChatPanel key={path} site={site} path={path} text={() => draftText(draft, site)} onApply={takeProposal} onChanged={() => onReload?.()} /></div>}
             {side === 'site' && <SiteFrame workspace={workspace} path={livePath} />}
             {/* Kept as well, so that it is still where it was scrolled to. */}
             <div className="side-body" hidden={side !== 'fields'}>
             {parsed.problem && <p className="notice">{parsed.problem}</p>}
             {(parsed.editable || Object.keys(parsed.data).length > 0) && (
-              <Fields key={draft.revision} fields={type.fields} data={data} config={config} disabled={locked || !parsed.editable} onChange={setField} onGenerateSlug={slugTitle ? generateSlug : undefined} />
+              <Fields key={draft.revision} fields={type.fields} data={data} config={config} disabled={!site.canPush || still || !parsed.editable} onChange={setField} onGenerateSlug={slugTitle ? generateSlug : undefined} />
             )}
             <PanelView data={{ ...data, filePath: site.local ? `${site.local.folder}/${path}` : path }} />
             {extra.length > 0 && <p className="hint">Also in this file, and left as is: {extra.join(', ')}.</p>}

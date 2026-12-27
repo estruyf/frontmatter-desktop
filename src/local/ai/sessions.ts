@@ -528,7 +528,10 @@ export class AiSessions {
 
   /** The models and modes of a chat as they are now: a tool may change them on its own. */
   choices(id: string): { models?: AiChoices; modes?: AiChoices } {
-    const chat = this.live(id);
+    const chat = this.known(id);
+    if (chat.closed) {
+      return {};
+    }
     const pick = (kind: 'model' | 'mode') => {
       const found = sessionChoices(chat.session, kind);
       return found ? { current: found.current, options: found.options } : undefined;
