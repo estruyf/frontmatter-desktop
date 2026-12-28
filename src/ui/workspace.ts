@@ -32,6 +32,8 @@ export interface RunSettings {
 export interface Target {
   path: string;
   data?: Record<string, unknown>;
+  /** Given to the script as it is, instead of `data`. */
+  text?: string;
 }
 export interface JobResult {
   id: string;

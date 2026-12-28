@@ -11,6 +11,11 @@ const data = mkdtempSync(join(tmpdir(), 'frontmatter-electron-'));
 const app = await _electron.launch({ args: ['dist-desktop', `--user-data-dir=${data}`] });
 try {
   const page = await app.firstWindow();
+  // The first time, it looks at this computer first.
+  await page.getByRole('region', { name: 'To keep versions and publish' }).waitFor({ timeout: 20000 });
+  assert.equal(await page.getByRole('listitem', { name: 'Git', exact: true }).getByLabel('Ready').count(), 1);
+  await page.screenshot({ path: new URL('./output/electron-needs.png', import.meta.url).pathname });
+  await page.getByRole('button', { name: 'Continue' }).click();
   await page.getByRole('button', { name: /Open a folder/ }).waitFor({ timeout: 15000 });
   assert.match(page.url(), /^http:\/\/127\.0\.0\.1:\d+\/app/);
   // The page has no way to reach Node.
@@ -28,6 +33,27 @@ try {
   await page.goto(`${new URL(page.url()).origin}/app?repo=local/${id}`);
   await page.getByRole('button', { name: /Our country loaf/ }).first().click();
   await page.getByLabel('Title *').waitFor();
+  // The header is the title bar: it leaves room for the buttons of the window, but not in full screen.
+  const left = async () => (await page.locator('.crumb').boundingBox()).x;
+  const room = await page.evaluate(() => navigator.windowControlsOverlay.getTitlebarAreaRect().x);
+  assert.ok(await left() >= room && await left() > (process.platform === 'darwin' ? 80 : 0), `${await left()} next to ${room}`);
+  if (process.platform === 'darwin') {
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].emit('enter-full-screen'));
+    await page.waitForFunction(() => document.querySelector('.crumb').getBoundingClientRect().x < 30, null, { timeout: 5000 });
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].emit('leave-full-screen'));
+    await page.waitForFunction((x) => document.querySelector('.crumb').getBoundingClientRect().x >= x, room, { timeout: 5000 });
+  }
+  console.log('✓ the header is the title bar');
+  // Dark is for the whole app: the page, and the menus and dialogs of the system.
+  // Without this, the test tool says light, whatever the window says.
+  await page.emulateMedia({ colorScheme: null });
+  const system = () => app.evaluate(({ nativeTheme }) => [nativeTheme.themeSource, nativeTheme.shouldUseDarkColors]);
+  await page.evaluate(() => fetch('/api/local/preferences', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"theme":"dark"}' }));
+  assert.deepEqual(await system(), ['dark', true]);
+  assert.ok(await page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches));
+  await page.evaluate(() => fetch('/api/local/preferences', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"theme":"system"}' }));
+  assert.equal((await system())[0], 'system');
+  console.log('✓ dark mode is for the whole app');
   // A right-click: the menu itself belongs to the system, so what would be in it is kept here.
   await app.evaluate(({ Menu }) => {
     Menu.prototype.popup = function () {
@@ -81,8 +107,14 @@ try {
     assert.ok(offered.includes('Ask AI about this line') && offered.includes('Change this line with AI…'), offered.join(', '));
     await app.evaluate(() => globalThis.menu.items.find((m) => m.label.startsWith('Change this')).click());
     await page.getByLabel('What should change?').waitFor({ timeout: 5000 });
+    // The box takes the keyboard a moment after it shows.
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'What should change?', null, { timeout: 5000 });
     await page.keyboard.press('Escape');
-    await menu({ x: at.x + 30, y: at.y + at.height / 2 });
+    // The line can have moved by what was open.
+    await page.getByLabel('What should change?').waitFor({ state: 'hidden', timeout: 5000 });
+    const now = await line.boundingBox();
+    const again = await menu({ x: now.x + 30, y: now.y + now.height / 2 });
+    assert.ok(again.includes('Ask AI about this line'), again.join(', '));
     await app.evaluate(() => globalThis.menu.items.find((m) => m.label.startsWith('Ask AI')).click());
     await page.getByRole('list', { name: 'About' }).getByText('Every morning I receive the mail.').waitFor({ timeout: 5000 });
     await page.getByRole('group', { name: 'Side' }).getByRole('button', { name: 'Fields' }).click();
@@ -90,6 +122,18 @@ try {
   } else {
     console.log('– no AI tool here, so asking about a line was not tried');
   }
+  // Cmd+W closes a tab first. What a hand presses comes through the window, not through the page.
+  await page.getByRole('button', { name: 'All content' }).click();
+  await page.locator('.pages').getByRole('button', { name: /Our country loaf/ }).click({ modifiers: ['ControlOrMeta'] });
+  await page.locator('.pages').getByRole('button', { name: /Keeping a starter/ }).click({ modifiers: ['ControlOrMeta'] });
+  await page.locator('.page-tab').getByRole('button', { name: /^Keeping/ }).click();
+  await page.getByRole('heading', { level: 1, name: 'Keeping a starter alive' }).waitFor();
+  assert.equal(await page.locator('.page-tab').count(), 2);
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.sendInputEvent({ type: 'keyDown', keyCode: 'W', modifiers: [process.platform === 'darwin' ? 'meta' : 'control'] }));
+  await page.getByRole('heading', { level: 1, name: /Our country loaf/ }).waitFor({ timeout: 5000 });
+  assert.equal(await page.locator('.page-tab').count(), 0);
+  assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 1);
+  console.log('✓ the shortcut to close closes a tab, not the window');
   await page.getByLabel('Title *').click();
   await page.keyboard.type('X');
   await page.getByRole('button', { name: 'Save', exact: true }).waitFor();

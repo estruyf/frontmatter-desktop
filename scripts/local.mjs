@@ -2,16 +2,17 @@
 // For working on the app and for the browser tests. Run `npm run desktop:build` first.
 
 import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const dist = fileURLToPath(new URL('../dist-desktop/', import.meta.url));
 
-/** @param {{ dataDir: string, folder?: string, port?: number, key?: string, aiTools?: object[], host?: object }} options */
-export async function startLocalApp({ dataDir, folder, port, aiTools, host, key = randomBytes(24).toString('hex') }) {
+/** @param {{ dataDir: string, folder?: string, port?: number, key?: string, aiTools?: object[], host?: object, env?: object, launch?: Function }} options */
+export async function startLocalApp({ dataDir, folder, port, aiTools, host, env, launch, key = randomBytes(24).toString('hex') }) {
   const { startLocal } = await import(`${dist}server.mjs`);
-  const local = await startLocal({ dataDir, ui: join(dist, 'ui'), key, port, aiTools, host });
+  const local = await startLocal({ dataDir, ui: join(dist, 'ui'), key, port, aiTools, host, env, launch, version: JSON.parse(readFileSync(`${dist}package.json`, 'utf8')).version });
   const id = folder ? (await local.registry.add(resolve(folder))).id : null;
   return { ...local, id, url: id ? `${local.url}?repo=local/${id}` : local.url };
 }

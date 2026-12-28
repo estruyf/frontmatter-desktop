@@ -110,10 +110,10 @@ Local mode changes three concepts:
 | `wysiwyg` on strings | Missing | Rich text editor for HTML or Markdown values |
 | `when` conditions | Have | The extension also deletes the value of a field that becomes hidden; decide whether to copy |
 | `required` | Partly | Warns on publish. Add the problems list entry |
-| Field `actions` (a script button on a field) | Missing | |
+| Field `actions` (a script button on a field) | Have | At fields at the top of the page. Set up as JSON, under All settings |
 | `searchable`, `encodeEmoji`, `translate`, `editable` on slug | Missing | |
 | Defaults with `{{fm.x}}`, `{{date\|…}}` and custom placeholders | Missing | Only `{{title}}`, `{{slug}}` and the time ones resolve |
-| Custom placeholders (`content.placeholders`, value or script) | Missing | |
+| Custom placeholders (`content.placeholders`, value or script) | Partly | In defaults of a new page; texts also in file names and preview paths. A script runs once the folder is trusted. Not in commit messages |
 | Content type mismatch hint: create a type from this page, add missing fields, change type | Partly | The settings editor can make a type from existing pages. Add the hint and the per-page actions |
 | Schema validation of front matter (`validation.enabled`) | Missing | The generator and Ajv check are plain logic to port |
 | `clearEmpty`, `commaSeparatedFields`, `singleValueAsString`, `taxonomyLimit` | Have | |
@@ -146,7 +146,7 @@ Local mode changes three concepts:
 | Card renderers from extensibility scripts | Missing | |
 | Search | Partly | Title, description, path and tags. The extension also searches the body, fuzzily |
 | Status tabs, scheduled, choice draft field | Have | |
-| Filters: folder, tags, categories | Partly | One combined tag filter. Add custom `content.filters` and the language filter |
+| Filters: folder, tags, categories | Partly | One combined tag filter, and the site's own from `content.filters`. Add the language filter |
 | Sorting | Partly | Newest, oldest, title. Add last modified, file name, custom `content.sorting`, defaults |
 | Grouping (year, draft, custom) | Missing | |
 | Pagination setting | Partly | Fixed at 24 or 50 |
@@ -155,6 +155,9 @@ Local mode changes three concepts:
 | Per-page actions: rename, smart rename, move, delete, open on website, scripts, translations | Have | A menu on every card and row. Rename, move and delete only in the desktop app. A translation starts as a copy; translating the text itself is still to do |
 | Multi-select: delete, run a script | Have | In the desktop app |
 | Insights tab | Have | Posts per year and month, top tags, drafts, days since the last post |
+| Light and dark theme, font size of the editor | Have | Settings → App, for this computer: colors, text size, the site to start with |
+| `frontmatter.json` opened as text | Have | Settings → JSON, for every settings file of the site |
+| Several pages open in editor tabs, one next to the other | Have | Tabs above the page (from the second one), and "Open beside" to read a second page |
 | Live refresh when files change | Missing | The watcher |
 
 ### Creating content
@@ -194,7 +197,7 @@ Local mode changes three concepts:
 | Paste behaviour (`pasteBehavior`, `pasteFolder`, `pasteFileName`) | Partly | Paste and drop work; the three settings are not read |
 | Insert with path rules (page bundle, `publicFolder.relative`, Hexo) | Have | Add AsciiDoc markup |
 | Media snippets | Have | |
-| Reveal in Finder or Explorer | Missing | Trivial in Electron |
+| Reveal in Finder or Explorer | Have | Also for pages and the folder of the site, next to a terminal in it |
 | Media scripts (file and folder) | Have | |
 
 ### Snippets
@@ -343,11 +346,11 @@ Also part of this: the `customField` field type (the test site's post type has o
 | Six extended settings files | Read, one level. Not editable |
 | `frontmatter.config.js` that changes `preview.host` | Notice only |
 | An extensibility script: card footer, panel view, two custom fields | Missing |
-| Field actions on title, preview and tags, as scripts | Missing |
-| A custom placeholder `{{ogImage}}` from a script, used as the default preview image | Missing |
+| Field actions on title, preview and tags, as scripts | Have |
+| A custom placeholder `{{ogImage}}` from a script, used as the default preview image | Have, once the folder is trusted |
 | Eleven scripts: content, media file, media folder | Mostly. Their `command` is a path such as `~/.nvm/versions/node/v18.20.5/bin/node`, so `~` has to be expanded and the path used as given |
 | A mode ("minimal") | Missing |
-| A custom filter on `fmContentType`, two custom sort orders | Missing |
+| A custom filter on `fmContentType`, two custom sort orders | Have |
 | A custom taxonomy | Read only |
 | Content health with external link checks and a readability minimum of 65 | Missing |
 | `panel.actions.disabled`, `snippets.wrapper.enabled: false`, `quoteStringValues`, slug prefix and suffix `/` | The last two work |
@@ -427,13 +430,13 @@ On the `desktop-app` branch. `npm run desktop` opens the app; `npm run local -- 
 
 | Phase | Done and tested | Not done yet |
 |---|---|---|
-| 1. Local app | First screen: start a new site (an Astro blog, or only pages), open a folder, get a site from an address. Four-step setup for a folder without settings, and a “Getting started” list. Read, edit, save with Cmd/Ctrl+S, conflict check against the file on disk, new page, delete, images, settings, scripts and the site preview running in the folder itself, works without Git. Electron window on the loopback server. | Signing in (cloning uses the sign-in Git already has), Git shipped in the app (it uses the Git that is installed), a file watcher (the folder is read again when the window gets focus or a page is opened), small versions of images for lists, toasts. |
+| 1. Local app | First screen: start a new site (an Astro blog, or only pages), open a folder, get a site from an address. Four-step setup for a folder without settings, and a “Getting started” list. Read, edit, save with Cmd/Ctrl+S, conflict check against the file on disk, new page, delete, images, settings, scripts and the site preview running in the folder itself, works without Git. Electron window on the loopback server. | Git shipped in the app (the first time, it checks for Git, a name, a sign-in at GitHub and Node, and helps to get them; signing in goes through GitHub's own `gh`), a file watcher (the folder is read again when the window gets focus or a page is opened), small versions of images for lists, toasts. |
 | 2. Publish | Publish dialog: what changed, what others published, commit message rules (`git.commitMessage`, `requiresCommitMessage`, `disableOnBranches`), commit, pull with rebase, push; the content submodule first, then the site (`git.submodule.*`, or the branch in `.gitmodules`); a clash is undone and explained; without a remote a version is kept locally. The app looks for changes from others at the start and every 15 minutes, which can be turned off. “Get latest” brings in what others published without committing or sending anything; when the same file changed here, nothing is touched and it says which. The dialog shows what changed in each file, word by word; a file can be left out or put back as it was. Each page has a history: what changed in every version, compared with now, and going back to one. | A branch picker, combining a clash inside the app. |
 | 3. Settings | Reads `extends` (files and addresses), `.frontmatter/config`, and `frontmatter.config.js` once the folder is trusted. Settings screen works over every file the settings are in, and writes a change to the file it came from. “All settings”: the 98 settings of extension 10.14.0 from its own schema (`scripts/settings-schema.mjs`), unknown ones kept and shown. Scripts: add, change, remove, and edit the code of the script itself. | Hand-made editors only for content types, folders, snippets, scripts and general; the other structured settings (data files, taxonomy, modes, placeholders) are edited as JSON. Files under `.frontmatter/config` are read but not edited. |
 | 4. AI over ACP | `src/local/ai`: driver for Copilot CLI, Gemini CLI, Antigravity, and Claude Code through its own command line (`claude.ts`). Tool choice under Settings. Suggest on title, description, tags, categories, taxonomy. Change a line or selection in the text itself, with the differences marked, to keep or undo. Chat beside the page: reads the unsaved text, proposes changes as a diff to take or leave, asks before the tool runs something. Checked with a real one-word question through Copilot; everything else with a stand-in tool. | `promptCopilot` for scripts. Changes to other files than the open page are shown but not applied. Not tried with a real tool: a whole chat with file changes, Gemini (not signed in here), Antigravity, the Claude adapter. |
-| 5. Extensibility and scripts | Trust step per folder. `extensibility.scripts` load in the window after trust (wider content policy only for that site): card image, title, description, tags, date, status, footer; panel view; custom fields. VS Code colour names are mapped. Script commands per operating system (`environments`). | Field actions, placeholder scripts, `output`, `postScript`. Not yet looked at with the real blog trusted, only with a test script. |
+| 5. Extensibility and scripts | Trust step per folder. `extensibility.scripts` load in the window after trust (wider content policy only for that site): card image, title, description, tags, date, status, footer; panel view; custom fields. VS Code colour names are mapped. Script commands per operating system (`environments`). | `output`, `postScript`. Not yet looked at with the real blog trusted, only with a test script. |
 | 6. Fields and panel | Editors for `block`, `json`, `file`, `dataFile`, `contentRelationship`, `customField`: no field type is read-only any more. Draft default respects `invert`. Check tab: required fields, SEO lengths, readability, keywords, broken links and images, and how a page looks in a search engine and when shared. A “/” menu and more formatting buttons. | Rich text, TOML and JSON front matter, placeholders beyond the existing ones. |
-| 7. Dashboards | The site's own sort orders (`content.sorting`). Select several pages or images to run a script on them or delete them, or change the tags and status of several pages. Search in the text of pages. Media: alt text, caption and title, rename (pages follow), crop, and where an image is used. Tags and categories: rename, merge, delete, add to the list. Calendar. Insights: posts per year and month, tags, categories, and the posts of a year. | Structure view, grouping, custom filters, moving media to another folder, snippet wrapper. |
+| 7. Dashboards | The site's own sort orders (`content.sorting`). Select several pages or images to run a script on them or delete them, or change the tags and status of several pages. Search in the text of pages. Media: alt text, caption and title, rename and move to another folder (pages follow), drop files from outside, crop, and where an image is used. Tags and categories: rename, merge, delete, add to the list. Calendar. Insights: posts per year and month, tags, categories, and the posts of a year. | Structure view, grouping, snippet wrapper. |
 
 ## Order of work
 

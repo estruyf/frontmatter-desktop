@@ -5,7 +5,7 @@ import { previewPath } from '../src/core/create';
 import { contentFolders, detectFramework, usesRelativeImages } from '../src/core/frameworks';
 import { fieldsFromPages, missingFields, titleFor } from '../src/core/infer';
 import { addTo, renameKey, setAt, swapWithNext } from '../src/core/jsonc';
-import { changedLines, findProblems, FOLDERS, readSettings, refuseSettings, removeType, renameType, SNIPPETS, TYPES } from '../src/core/settings';
+import { changedLines, findProblems, FOLDERS, placeOf, readSettings, refuseSettings, removeType, renameType, SNIPPETS, TYPES, whatIsBroken } from '../src/core/settings';
 import { newSettings, suggestFolders, suggestImages, typeFor } from '../src/core/setup';
 import type { SettingsInfo } from '../src/core/types';
 
@@ -22,6 +22,21 @@ const SETTINGS = `{
 \t],
 }
 `;
+
+describe('the settings as JSON', () => {
+  it('says where it goes wrong', () => {
+    expect(whatIsBroken(SETTINGS)).toBeNull();
+    expect(whatIsBroken('{\n  "a": 1\n  "b": 2\n}')).toMatchObject({ line: 3, text: 'a comma is missing' });
+    expect(whatIsBroken('{\n  "a": 1')).toMatchObject({ line: 2, text: 'a } is missing' });
+    expect(whatIsBroken('[]')).toMatchObject({ line: 1, text: 'the settings should be between { and }' });
+    expect(whatIsBroken('')).toMatchObject({ line: 1 });
+  });
+  it('knows where a setting begins', () => {
+    expect(SETTINGS.slice(placeOf(SETTINGS, TYPES))).toMatch(/^"frontMatter\.taxonomy\.contentTypes"/);
+    expect(placeOf(SETTINGS, SNIPPETS)).toBeUndefined();
+    expect(placeOf('{ "a"', 'b')).toBeUndefined();
+  });
+});
 
 describe('editing the settings', () => {
   it('changes only what was asked', () => {

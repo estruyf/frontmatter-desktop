@@ -1,5 +1,6 @@
+import type { Preferences } from '../core/preferences';
 import { basename, isInside } from '../core/paths';
-import type { FileChange, FileComparison, FileVersion, GitState, MediaMeta, PageFile, SettingsInfo, Site, SiteAnswer } from '../core/types';
+import type { FileChange, FileComparison, FileVersion, GitState, MediaMeta, Need, PageFile, SettingsInfo, Site, SiteAnswer } from '../core/types';
 import { forgetAll } from './remember';
 
 export interface Repo {
@@ -11,6 +12,8 @@ export interface Repo {
   /** A folder on this computer: its name and where it is. */
   title?: string;
   folder?: string;
+  /** The site has an icon of its own to show. */
+  icon?: boolean;
 }
 export interface RepoList {
   repos: Repo[];
@@ -18,7 +21,7 @@ export interface RepoList {
   installUrl: string;
   user: { login: string; name: string | null };
   /** Set by the desktop app, where sites are folders. `canPick`: it can show a folder dialog. */
-  local?: { canPick: boolean; /** Where a new site goes, unless they choose another place. */ parent: string };
+  local?: { version: string; /** The site that opens when the app starts. */ startWith: string | null; canPick: boolean; /** Where a new site goes, unless they choose another place. */ parent: string };
 }
 
 export class ApiError extends Error {
@@ -70,6 +73,26 @@ export const post = <T>(url: string, body: unknown, signal?: AbortSignal) =>
   call<T>(url, { signal, method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
 export const getRepos = () => call<RepoList>('/api/repos');
+/** What the app needs on this computer. `quick`: only whether the programs are there. */
+export const getNeeds = (quick = false) => call<{ seen: boolean; platform: string; items: Need[] }>(`/api/local/needs${quick ? '?quick=1' : ''}`);
+export const savePreferences = (change: Partial<Preferences>) => post<Preferences>('/api/local/preferences', change);
+export const needsSeen = () => post('/api/local/needs-seen', {});
+export const setGitName = (name: string, email: string) => post('/api/local/git-name', { name, email });
+export const installGit = () => post('/api/local/git-install', {});
+export interface SignIn {
+  code: string;
+  url: string;
+  done: boolean;
+  error: string;
+}
+export const signInToGitHub = {
+  start: () => post<SignIn>('/api/local/github', {}),
+  status: () => call<SignIn>('/api/local/github'),
+  stop: () => post('/api/local/github-stop', {}),
+};
+/** Show the site's folder, or a file in it, in Finder or what this computer has for that. */
+export const showInFolder = (ref: Ref, path?: string) => post('/api/local/show', { ...place(ref), path });
+export const openTerminal = (ref: Ref, app: string) => post('/api/local/terminal', { ...place(ref), app });
 /** Add a folder on this computer to the list. Without one, the app asks which. */
 export const openFolder = (folder?: string) => post<{ id: string | null }>('/api/local/open', { folder });
 /** Say that the site's own code may run in this app. */
@@ -83,6 +106,8 @@ export const movePage = (ref: Ref, from: string, to: string) => post<{ ok: true 
 /** Take the title, alt text and caption of an image over to another one. */
 export const copyMediaMeta = (ref: Ref, from: string, to: string) => post<{ ok: true }>('/api/local/media-meta', { ...place(ref), from, to });
 export const setMediaMeta = (ref: Ref, path: string, meta: MediaMeta) => post<{ ok: true }>('/api/local/media-meta', { ...place(ref), path, meta });
+/** Put an image in another folder. The pages that show it follow. */
+export const moveMedia = (ref: Ref, path: string, folder: string) => post<{ path: string; changed: string[] }>('/api/local/media-rename', { ...place(ref), path, name: '', folder });
 /** The pages and data files that show each image. */
 export const getUses = (ref: Ref, paths: string[]) => post<Record<string, string[]>>('/api/local/media-uses', { ...place(ref), paths });
 export const renameMedia = (ref: Ref, path: string, name: string) => post<{ path: string; changed: string[] }>('/api/local/media-rename', { ...place(ref), path, name });
@@ -96,6 +121,9 @@ export const createSite = (site: { kind: 'blog' | 'empty'; title: string; parent
 export const cloneSite = (address: string, parent: string, signal?: AbortSignal) => post<{ id: string }>('/api/local/clone', { address, parent }, signal);
 export const getScript = (ref: Ref, path: string) => call<{ sha: string; text: string }>(`/api/local/script?${query(ref, { path })}`);
 export const saveScript = (ref: Ref, path: string, baseSha: string | null, text: string) => post<{ sha: string }>('/api/local/script', { ...place(ref), path, baseSha, text });
+/** Open this site when the app starts; null for the first screen. */
+export const startWith = (id: string | null) => post('/api/local/start-with', { id });
+export const siteIconUrl = (id: string) => `/api/local/icon?${new URLSearchParams({ repo: id })}`;
 export const forgetFolder = (id: string) => post('/api/local/forget', { id });
 /** What Git knows about a folder on this computer. `fetch` also asks where it publishes to. */
 export const getGit = (ref: Ref, fetch = false) => call<GitState>(`/api/git?${query(ref, fetch ? { fetch: '1' } : {})}`);

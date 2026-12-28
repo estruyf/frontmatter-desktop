@@ -54,6 +54,8 @@ export interface Field {
   fileExtensions?: string[];
   /** For `customField`: the name the site's script registered the field under. */
   customType?: string;
+  /** Scripts with a button at the field, as they are in the settings. Read them with `fieldActions`. */
+  actions?: unknown;
 }
 
 export interface ContentType {
@@ -137,6 +139,30 @@ export interface Script {
   /** Another script and command for one kind of computer. */
   environments?: Array<{ type: Platform; script: string; command: string }>;
 }
+export interface Placeholder {
+  id: string;
+  value: string;
+  script?: Pick<Script, 'script' | 'command'>;
+}
+/** Something the app needs on this computer, and whether it is there. */
+export interface Need {
+  id: 'git' | 'name' | 'github' | 'node';
+  /** `key`: no sign-in for https addresses, but there is an SSH key. */
+  state: 'ok' | 'missing' | 'old' | 'key';
+  version?: string;
+  /** The version it should at least be. */
+  wants?: string;
+  /** The app can start getting it, or signing in, itself. */
+  install?: boolean;
+  /** For `name`: what Git has now. */
+  name?: string;
+  email?: string;
+}
+/** A program with a command line. */
+export interface Terminal {
+  id: string;
+  name: string;
+}
 export type Platform = 'windows' | 'macos' | 'linux';
 
 export interface SiteConfig {
@@ -173,6 +199,10 @@ export interface SiteConfig {
   startCommand?: string;
   /** The site's own orders for the content list: `content.sorting`. */
   sorting: Array<{ id: string; title: string; name: string; order: 'asc' | 'desc'; type: 'string' | 'date' | 'number' }>;
+  /** What the content list can be narrowed down by: `content.filters`. */
+  filters: { folders: boolean; tags: boolean; categories: boolean; own: Array<{ title: string; name: string }> };
+  /** The site's own `{{placeholders}}`: a fixed text, or what a script prints. */
+  placeholders: Placeholder[];
   /** How changes go to the site's repository from a folder on this computer. */
   git: GitRules;
   snippets: Snippet[];
@@ -286,7 +316,7 @@ export interface Site {
   canPush: boolean;
   private: boolean;
   /** Set when the site is a folder on this computer and not a repository on GitHub. */
-  local?: { name: string; folder: string; trusted: boolean; /** There is a dialog to choose files with. */ canPick?: boolean; /** What the site's own code would do here, when it is not trusted yet. */ /** The kind of computer, for scripts that differ by it. */ platform: Platform; asksTrust: string[]; /** The site's own scripts for this app, once it is trusted. */ extensions: string[] };
+  local?: { name: string; folder: string; trusted: boolean; /** There is a dialog to choose files with. */ canPick?: boolean; terminals?: Terminal[]; /** It opens when the app starts. */ first?: boolean; /** What the site's own code would do here, when it is not trusted yet. */ /** The kind of computer, for scripts that differ by it. */ platform: Platform; asksTrust: string[]; /** The site's own scripts for this app, once it is trusted. */ extensions: string[] };
   config: SiteConfig;
   pages: PageFile[];
   media: MediaFile[];

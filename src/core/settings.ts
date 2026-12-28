@@ -2,9 +2,9 @@
 // Changes are made in its text (see jsonc.ts), so comments and order stay as they are.
 
 import { align } from './diff';
-import { parse, type ParseError } from 'jsonc-parser';
+import { findNodeAtLocation, parse, type ParseError, parseTree, printParseErrorCode } from 'jsonc-parser';
 import { frameworks } from './frameworks';
-import { setAt } from './jsonc';
+import { readJsonc, setAt } from './jsonc';
 import { renderSnippet } from './snippets';
 import type { ContentType, Field, Snippet } from './types';
 
@@ -18,9 +18,36 @@ export const SCHEMA = 'https://frontmatter.codes/frontmatter.schema.json';
 
 /** null when the text is not a JSON object. */
 export function readSettings(text: string): Raw | null {
+  const value = readJsonc(text);
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Raw) : null;
+}
+
+const WRONG: Record<string, string> = {
+  PropertyNameExpected: 'a name between double quotes should be here',
+  ValueExpected: 'a value should be here',
+  ColonExpected: 'a colon is missing',
+  CommaExpected: 'a comma is missing',
+  CloseBraceExpected: 'a } is missing',
+  CloseBracketExpected: 'a ] is missing',
+  EndOfFileExpected: 'there is something after the end',
+  UnexpectedEndOfString: 'a double quote is missing',
+  UnexpectedEndOfComment: 'the comment has no end',
+};
+/** The first thing that makes the text no settings file, in words. */
+export function whatIsBroken(text: string): { line: number; offset: number; text: string } | null {
+  if (readSettings(text)) {
+    return null;
+  }
   const errors: ParseError[] = [];
-  const value: unknown = parse(text, errors, { allowTrailingComma: true });
-  return errors.length === 0 && value && typeof value === 'object' && !Array.isArray(value) ? (value as Raw) : null;
+  parse(text, errors, { allowTrailingComma: true });
+  const first = errors.sort((a, b) => a.offset - b.offset)[0];
+  const offset = Math.min(first?.offset ?? 0, text.length);
+  return { line: text.slice(0, offset).split('\n').length, offset, text: first ? (WRONG[printParseErrorCode(first.error)] ?? 'this is not JSON') : 'the settings should be between { and }' };
+}
+/** Where a setting begins in the text. */
+export function placeOf(text: string, key: string): number | undefined {
+  const root = parseTree(text, [], { allowTrailingComma: true });
+  return root && findNodeAtLocation(root, [key])?.parent?.offset;
 }
 
 const list = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);

@@ -29,5 +29,20 @@ export default {
     hardenedRuntime: false,
     artifactName: 'Front-Matter-${version}-${arch}.${ext}',
   },
-  dmg: { title: 'Front Matter' },
+  // The window with the app to drag. Its picture comes from `installer.svg`.
+  dmg: {
+    title: 'Front Matter',
+    background: root('desktop/installer.tiff'),
+    icon: root('desktop/icon.icns'),
+    iconSize: 112,
+    iconTextSize: 13,
+    contents: [
+      { x: 176, y: 221, type: 'file' },
+      { x: 484, y: 221, type: 'link', path: '/Applications' },
+      // The window needs these two. Finder shows them to who has hidden files on, so they get a
+      // place out of sight. That is only possible by naming them as files to put there.
+      { x: 176, y: 900, type: 'file', path: root('desktop/installer.tiff'), name: '.background.tiff' },
+      { x: 484, y: 900, type: 'file', path: root('desktop/icon.icns'), name: '.VolumeIcon.icns' },
+    ],
+  },
 };

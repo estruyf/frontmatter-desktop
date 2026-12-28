@@ -98,6 +98,25 @@ describe('where an image is used', () => {
   it('writes the new name the same way', () => {
     expect(repoint('![x](/img/a.png) ../../public/img/a.png /img/ab.png', 'content/blog/first.md', 'public/img/a.png', 'public/img/new.png', config)).toEqual({ text: '![x](/img/new.png) ../../public/img/new.png /img/ab.png', count: 2 });
   });
+  it('writes another kind of address when an image goes in or out of the public folder', () => {
+    const move = (text: string, from: string, to: string) => repoint(text, 'content/blog/first.md', from, to, config).text;
+    expect(move('cover: /img/a.png\n![x](https://example.com/img/a.png)', 'public/img/a.png', 'content/blog/pics/a.png')).toBe('cover: ./pics/a.png\n![x](./pics/a.png)');
+    expect(move('![x](./pics/a%20b.png) ![y](pics/a%20b.png)', 'content/blog/pics/a b.png', 'public/img/a b.png')).toBe('![x](/img/a%20b.png) ![y](/img/a%20b.png)');
+    expect(move('![x](/img/a.png)', 'public/img/a.png', 'public/2026/a.png')).toBe('![x](/2026/a.png)');
+  });
+  it('moves an image to another folder, but not to one that is not on the site', async () => {
+    const { project, read, dir } = folder({
+      'frontmatter.json': JSON.stringify(SETTINGS), 'public/img/A b.png': 'a', 'public/2026/x.png': 'x', 'src/x.ts': '',
+      'content/blog/first.md': '---\ntitle: A\n---\n\n![x](/img/A%20b.png)\n',
+      '.frontmatter/database/mediaDb.json': JSON.stringify({ public: { img: { 'a b.png': { alt: 'A' } } } }),
+    });
+    await expect(project.renameMedia('public/img/A b.png', '', 'src')).rejects.toThrow(/not be on your site/);
+    await expect(project.renameMedia('public/img/A b.png', '', '../out')).rejects.toThrow();
+    expect(await project.renameMedia('public/img/A b.png', '', 'public/2026/new')).toEqual({ path: 'public/2026/new/A b.png', changed: ['content/blog/first.md'] });
+    expect(read('content/blog/first.md')).toContain('![x](/2026/new/A%20b.png)');
+    expect(readFileSync(join(dir, 'public/2026/new/A b.png'), 'utf8')).toBe('a');
+    expect(JSON.parse(read('.frontmatter/database/mediaDb.json')).public['2026'].new['a b.png']).toEqual({ alt: 'A' });
+  });
   it('gives an image another name, with its details and in the pages', async () => {
     const { project, read, dir } = folder({
       'frontmatter.json': JSON.stringify(SETTINGS), 'public/img/a.png': 'a', 'public/img/b.png': 'b',
@@ -121,6 +140,11 @@ describe('where an image is used', () => {
   it('sets details without losing what else is known', () => {
     expect(JSON.parse(setMediaMeta('{"public":{"a.png":{"alt":"x","size":3}}}', '', 'public/A.png', { caption: 'C' })!)).toEqual({ public: { 'a.png': { size: 3, caption: 'C' } } });
     expect(JSON.parse(setMediaMeta(undefined, '', 'a.png', { alt: 'A' })!)).toEqual({ 'a.png': { alt: 'A' } });
+    // As the extension reads it: with comments, and those stay.
+    const noted = setMediaMeta('{\n  // Ours\n  "a.png": { "alt": "x" },\n}\n', '', 'b.png', { alt: 'B' })!;
+    expect(noted).toContain('// Ours');
+    expect(noted).toContain('"b.png"');
+    expect(setMediaMeta('{ oops', '', 'b.png', { alt: 'B' })).toBeNull();
   });
 });
 

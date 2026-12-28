@@ -1,7 +1,7 @@
 // The desktop app: one window on the local server, which does the work. This file is the
 // only place that knows about Electron.
 
-import { app, BrowserWindow, dialog, Menu, type OpenDialogOptions, shell } from 'electron';
+import { app, BrowserWindow, dialog, Menu, nativeTheme, type OpenDialogOptions, shell } from 'electron';
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { startLocal } from '../src/local/server';
@@ -18,6 +18,19 @@ async function ask(title: string, from: string | undefined, { properties = [], .
 let local: Awaited<ReturnType<typeof startLocal>> | null = null;
 let window: BrowserWindow | null = null;
 
+/** As high as the header of the page, which is the title bar. It leaves room for these buttons. */
+const BAR = 52;
+/** The buttons of Windows and Linux are drawn on the header, so in its colours. Those of a Mac are its own. */
+const buttons = () => ({ height: BAR - 1, ...(process.platform !== 'darwin' && (nativeTheme.shouldUseDarkColors ? { color: '#181d29', symbolColor: '#eceaf0' } : { color: '#ffffff', symbolColor: '#0e131f' })) });
+/** Behind the page, for the moment before it is there. */
+const behind = () => (nativeTheme.shouldUseDarkColors ? '#0e131f' : '#f4f2f6');
+nativeTheme.on('updated', () => {
+  window?.setBackgroundColor(behind());
+  if (process.platform !== 'darwin') {
+    window?.setTitleBarOverlay(buttons());
+  }
+});
+
 function show() {
   if (!local) {
     return;
@@ -33,7 +46,10 @@ function show() {
     minWidth: 480,
     minHeight: 400,
     title: 'Front Matter',
-    backgroundColor: '#15171c',
+    titleBarStyle: 'hidden',
+    titleBarOverlay: buttons(),
+    ...(process.platform === 'darwin' && { trafficLightPosition: { x: 18, y: 18 } }),
+    backgroundColor: behind(),
     // The page is the site's own content next to ours: it gets no Node and no Electron.
     webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, webviewTag: false, spellcheck: true },
   });
@@ -66,6 +82,17 @@ function show() {
       }
     });
   });
+  // With more pages open, the shortcut to close is for the tab. The menu of the system would
+  // take it for the window.
+  window.webContents.on('before-input-event', (event, input) => {
+    const [held, other] = process.platform === 'darwin' ? [input.meta, input.control] : [input.control, input.meta];
+    if (input.type === 'keyDown' && input.key.toLowerCase() === 'w' && held && !other && !input.alt && !input.shift) {
+      event.preventDefault();
+      if (!input.isAutoRepeat) {
+        void window!.webContents.executeJavaScript('window.frontMatterTabs?.close() ?? false').catch(() => false).then((closed: unknown) => closed !== true && window?.close());
+      }
+    }
+  });
   // Without this, a page with unsaved changes would keep the window open without a word.
   window.webContents.on('will-prevent-unload', (event) => {
     const answer = dialog.showMessageBoxSync(window!, { type: 'warning', message: 'Leave without saving?', detail: 'There are changes that you did not save yet.', buttons: ['Stay', 'Leave'], defaultId: 0, cancelId: 0 });
@@ -73,6 +100,11 @@ function show() {
       event.preventDefault();
     }
   });
+  // There are no buttons in the header then, so it needs no room for them.
+  const fills = (full: boolean) => void window?.webContents.executeJavaScript(`document.documentElement.classList.toggle('full-screen', ${full})`).catch(() => {});
+  window.on('enter-full-screen', () => fills(true));
+  window.on('leave-full-screen', () => fills(false));
+  window.webContents.on('dom-ready', () => fills(!!window?.isFullScreen()));
   window.on('closed', () => (window = null));
   void window.loadURL(url);
 }
@@ -113,8 +145,12 @@ if (!app.requestSingleInstanceLock()) {
       dataDir: app.getPath('userData'),
       ui: join(import.meta.dirname, 'ui'),
       key: randomBytes(24).toString('hex'),
+      version: app.getVersion(),
       host: {
         pickFolder: (title = 'Open the folder of your site', from) => ask(title, from, { properties: ['openDirectory', 'createDirectory'] }),
+        refresh: useShellEnv,
+        // Also for the menus and dialogs of the system.
+        prefer: ({ theme }) => (nativeTheme.themeSource = theme),
         pickFile: (title, from, extensions) => ask(title, from, { properties: ['openFile'], ...(extensions.length > 0 && { filters: [{ name: extensions.map((e) => `.${e}`).join(', '), extensions }] }) }),
       },
     });

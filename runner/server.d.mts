@@ -36,3 +36,6 @@ export class Workspace {
 
 export function servePreview(ws: Workspace, host?: string, port?: number): Promise<Workspace>;
 export function startRunner(options: { folder: string; key?: string; port?: number; previewPort?: number; host?: string; idle?: number }): Promise<{ url: string; close: () => Promise<void>; workspaces: Map<string, Workspace> }>;
+
+/** Why a command could not start, when its program is not on this computer; else ''. */
+export function notHere(command: string, code: number | null, path?: string): string;

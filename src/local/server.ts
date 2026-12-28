@@ -6,7 +6,7 @@
 
 import { timingSafeEqual } from 'node:crypto';
 import { createReadStream, existsSync } from 'node:fs';
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { userInfo } from 'node:os';
 import { extname as ext, join, normalize, sep } from 'node:path';
@@ -14,6 +14,7 @@ import { pipeline } from 'node:stream/promises';
 import { servePreview, Workspace } from '../../runner/server.mjs';
 import { ConfigError, NoConfigError } from '../core/config';
 import { extname, isMedia, isSafePath, isVideo, isWritablePath } from '../core/paths';
+import { type Preferences, readPreferences } from '../core/preferences';
 import type { FileChange } from '../core/types';
 import { locate } from './files';
 import { AiError, aiStatus, createAi } from './aiApi';
@@ -23,6 +24,8 @@ import { checkLinks } from './links';
 import { BadRequest, ConflictError, type Project } from './project';
 import { Registry } from './registry';
 import { choosePath } from './choose';
+import { GitHubSignIn, installGit, needs, setName } from './needs';
+import { launch as start, type Launch, openTerminal, show, terminals } from './open';
 import { cloneSite, createSite, usualPlace } from './start';
 
 export interface Host {
@@ -30,6 +33,10 @@ export interface Host {
   pickFolder?: (title?: string, from?: string) => Promise<string | null>;
   /** The same for a file. `from`: the file or folder to begin at. */
   pickFile?: (title: string, from: string, extensions: string[]) => Promise<string | null>;
+  /** Read again where the programs of this computer are. */
+  refresh?: () => Promise<void>;
+  /** How the app looks, when it starts and after every change. */
+  prefer?: (preferences: Preferences) => void;
 }
 
 export interface LocalOptions {
@@ -40,9 +47,14 @@ export interface LocalOptions {
   /** Only requests that carry this may use the server. */
   key: string;
   port?: number;
+  /** Of the app, to show. */
+  version?: string;
   host?: Host;
   /** AI tools besides the known ones. */
   aiTools?: AiToolSpec[];
+  /** For tests: where to look for Git, Node and GitHub's tool, and what starts other programs. */
+  env?: NodeJS.ProcessEnv;
+  launch?: Launch;
 }
 
 const MAX_BODY = 60_000_000;
@@ -54,6 +66,12 @@ const TYPES: Record<string, string> = {
 const MEDIA: Record<string, string> = { svg: 'image/svg+xml', jpg: 'image/jpeg', mov: 'video/quicktime', m4v: 'video/mp4' };
 
 class NotFound extends Error {}
+
+/** The icon a site shows in a browser tab, where sites usually have it. */
+function siteIcon(root: string): string | undefined {
+  const names = ['favicon.svg', 'apple-touch-icon.png', 'favicon.png', 'favicon-32x32.png', 'favicon.ico'];
+  return ['public', 'static', 'src', 'assets', '', 'public/images', 'static/images'].flatMap((dir) => names.map((name) => (dir ? `${dir}/${name}` : name))).find((path) => existsSync(join(root, path)));
+}
 
 /** Send a file, or the part of it that was asked for: a video can't be searched without. */
 async function sendFile(req: IncomingMessage, res: ServerResponse, file: string, headers: Record<string, string>) {
@@ -78,11 +96,17 @@ async function sendFile(req: IncomingMessage, res: ServerResponse, file: string,
   await pipeline(stream, res).catch(() => res.destroy());
 }
 
-export async function startLocal({ dataDir, ui, key, port = 0, host = {}, aiTools }: LocalOptions) {
+export async function startLocal({ dataDir, ui, key, port = 0, host = {}, version = '', aiTools, env, launch = start }: LocalOptions) {
   const registry = new Registry(dataDir);
   const ai = createAi({ dataDir, tools: aiTools });
   const workspaces = new Map<string, Workspace>();
   const user = userInfo().username || 'local';
+  const signIn = new GitHubSignIn(env, !env);
+  /** Kept by the app and not by the window, which forgets it when its address changes. */
+  const seenFile = join(dataDir, 'checked.json');
+  const preferencesFile = join(dataDir, 'preferences.json');
+  let preferences = readPreferences(await readFile(preferencesFile, 'utf8').then(JSON.parse).catch(() => null));
+  host.prefer?.(preferences);
 
   const project = async (id: unknown): Promise<Project> => {
     const found = typeof id === 'string' && /^[\w.-]{1,100}$/.test(id) ? await registry.get(id) : null;
@@ -127,7 +151,9 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, aiTool
       if (a.length !== b.length || !timingSafeEqual(a, b)) {
         return send(403, { error: 'Not allowed.' });
       }
-      res.writeHead(302, { location: `/app${url.search}`, 'set-cookie': `${COOKIE}=${key}; HttpOnly; SameSite=Strict; Path=/` });
+      // Only when the app opens: whoever goes back to the first screen gets that.
+      const first = url.search ? null : await registry.startsWith().catch(() => null);
+      res.writeHead(302, { location: first ? `/app?repo=local/${first}` : `/app${url.search}`, 'set-cookie': `${COOKIE}=${key}; HttpOnly; SameSite=Strict; Path=/` });
       return res.end();
     }
     if (!allowed(req)) {
@@ -184,7 +210,7 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, aiTool
       // the internet, as they do in VS Code. Every other site gets the narrow policy.
       const id = /^local\/([\w.-]{1,100})$/.exec(url.searchParams.get('repo') ?? '')?.[1];
       const wide = id ? !!(await (await registry.get(id))?.loadsExtensions().catch(() => false)) : false;
-      const html = (await readFile(join(ui, 'index.html'), 'utf8')).replaceAll('__FM_NONCE__', nonce).replaceAll('__FM_USER__', user.replace(/[^\w.-]/g, '')).replaceAll('__FM_EXTENDED__', wide ? id! : '');
+      const html = (await readFile(join(ui, 'index.html'), 'utf8')).replaceAll('__FM_NONCE__', nonce).replaceAll('__FM_USER__', user.replace(/[^\w.-]/g, '')).replaceAll('__FM_EXTENDED__', wide ? id! : '').replaceAll('__FM_THEME__', preferences.theme).replaceAll('__FM_SIZE__', preferences.size);
       const policy = [
         "default-src 'self'",
         wide ? "script-src 'self' https:" : "script-src 'self'",
@@ -255,9 +281,24 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, aiTool
           user: { login: user, name: null },
           installed: true,
           installUrl: '',
-          local: { canPick: !!host.pickFolder, parent: usualPlace(list.find((p) => !p.missing)?.folder) },
-          repos: list.filter((p) => !p.missing).map((p) => ({ owner: 'local', name: p.id, title: p.name, folder: p.folder, private: true, canPush: true, pushedAt: p.openedAt })),
+          local: { version, startWith: await registry.startsWith(), canPick: !!host.pickFolder, parent: usualPlace(list.find((p) => !p.missing)?.folder) },
+          repos: list.filter((p) => !p.missing).map((p) => ({ owner: 'local', name: p.id, title: p.name, folder: p.folder, icon: !!siteIcon(p.folder), private: true, canPush: true, pushedAt: p.openedAt })),
         };
+      }
+      case 'POST local/start-with': {
+        const { id } = await body(req);
+        await registry.startWith(id === null ? null : (await project(id)).id);
+        return { ok: true };
+      }
+      case 'GET local/icon': {
+        const { root } = await project(query.get('repo'));
+        const path = siteIcon(root);
+        const file = path && (await locate(root, path).catch(() => null));
+        if (!file) {
+          throw new NotFound('This site has no icon.');
+        }
+        await sendFile(req, res, file, { 'content-type': TYPES[ext(file)] ?? 'application/octet-stream', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox", 'cache-control': 'private, max-age=60', 'x-content-type-options': 'nosniff' });
+        return undefined;
       }
       case 'POST local/open': {
         const given = await body(req);
@@ -270,6 +311,57 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, aiTool
         } catch (e) {
           throw new BadRequest((e as Error).message);
         }
+      }
+      case 'GET local/needs': {
+        const quick = query.get('quick') === '1';
+        if (!quick) {
+          await host.refresh?.().catch(() => {});
+        }
+        return { seen: existsSync(seenFile), platform: process.platform, items: await needs(env, { quick, usual: !env }) };
+      }
+      case 'POST local/needs-seen':
+        await mkdir(dataDir, { recursive: true });
+        await writeFile(seenFile, JSON.stringify({ at: new Date().toISOString() }));
+        return { ok: true };
+      case 'POST local/preferences': {
+        const next = readPreferences(await body(req), preferences);
+        await mkdir(dataDir, { recursive: true });
+        await writeFile(`${preferencesFile}.tmp`, JSON.stringify(next));
+        await rename(`${preferencesFile}.tmp`, preferencesFile);
+        preferences = next;
+        host.prefer?.(next);
+        return next;
+      }
+      case 'POST local/git-name': {
+        const given = await body(req);
+        await setName(text(given.name, 200), text(given.email, 200), env);
+        return { ok: true };
+      }
+      case 'POST local/git-install':
+        await installGit();
+        return { ok: true };
+      case 'POST local/github':
+        return signIn.start();
+      case 'GET local/github':
+        return signIn.status();
+      case 'POST local/github-stop':
+        signIn.stop();
+        return { ok: true };
+      case 'POST local/show': {
+        const given = await body(req);
+        const p = await project(given.repo);
+        const path = text(given.path);
+        const file = path && isSafePath(path) ? await locate(p.root, path).catch(() => null) : null;
+        if (path && (!file || !existsSync(file))) {
+          throw new NotFound('This file is no longer in the folder.');
+        }
+        await show(p.root, file, launch);
+        return { ok: true };
+      }
+      case 'POST local/terminal': {
+        const given = await body(req);
+        await openTerminal((await project(given.repo)).root, text(given.app, 100), launch);
+        return { ok: true };
       }
       case 'POST local/pick':
         return { folder: (await host.pickFolder?.('Choose where to put your site')) ?? null };
@@ -345,7 +437,7 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, aiTool
       }
       case 'POST local/media-rename': {
         const given = await body(req);
-        return (await project(given.repo)).renameMedia(text(given.path), text(given.name, 200));
+        return (await project(given.repo)).renameMedia(text(given.path), text(given.name, 200), given.folder === undefined ? undefined : text(given.folder));
       }
       case 'GET local/search':
         return (await project(query.get('repo'))).search(text(query.get('q'), 200));
@@ -365,7 +457,7 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, aiTool
         const given = await body(req);
         const known = Array.isArray(given.known) ? given.known.filter((s): s is string => typeof s === 'string') : [];
         const site = await (await project(given.repo)).load(new Set(known));
-        return { ...site, ...(site.local && { local: { ...site.local, canPick: !!host.pickFile } }) };
+        return { ...site, ...(site.local && { local: { ...site.local, canPick: !!host.pickFile, terminals: await terminals(), first: (await registry.startsWith()) === site.repo } }) };
       }
       case 'GET page': {
         const path = pagePath(query.get('path'));
@@ -572,6 +664,7 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, aiTool
   const origin = `http://127.0.0.1:${chosen}`;
 
   const close = async () => {
+    signIn.stop();
     await ai.closeAll().catch(() => {});
     await Promise.all(
       [...workspaces.values()].map(async (ws) => {

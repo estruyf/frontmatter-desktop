@@ -13,6 +13,8 @@ interface Saved {
   openedAt: string;
   /** The person said the site's own code may run. */
   trusted?: boolean;
+  /** Opened when the app starts, instead of the first screen. */
+  first?: boolean;
 }
 
 export class Registry {
@@ -73,7 +75,8 @@ export class Registry {
     // A name that is safe in an address, and the same for the same folder every time.
     const slug = basename(real).toLowerCase().replace(/[^a-z0-9.-]+/g, '-').replace(/^[-.]+|[-.]+$/g, '').slice(0, 60) || 'site';
     const id = `${slug}-${createHash('sha1').update(real).digest('hex').slice(0, 8)}`;
-    const entry = { id, name: basename(real), folder: real, openedAt: new Date().toISOString(), trusted: this.saved!.find((p) => p.id === id)?.trusted };
+    const before = this.saved!.find((p) => p.id === id);
+    const entry = { id, name: basename(real), folder: real, openedAt: new Date().toISOString(), trusted: before?.trusted, first: before?.first };
     this.saved = [entry, ...this.saved!.filter((p) => p.id !== id)];
     await this.write();
     return entry;
@@ -86,6 +89,17 @@ export class Registry {
     if (open) {
       open.trusted = trusted;
     }
+    await this.write();
+  }
+
+  /** The site to begin with; null for the first screen. One whose folder is gone does not count. */
+  async startsWith(): Promise<string | null> {
+    return (await this.list()).find((p) => p.first && !p.missing)?.id ?? null;
+  }
+
+  async startWith(id: string | null) {
+    await this.list();
+    this.saved = this.saved!.map(({ first: _, ...p }) => (p.id === id ? { ...p, first: true } : p));
     await this.write();
   }
 

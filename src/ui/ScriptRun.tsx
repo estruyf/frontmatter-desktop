@@ -69,7 +69,12 @@ export function ScriptRun({ run, site, workspace, edited, onApply, onSaved, onDi
     try {
       const job = await workspace.run(script, targets, answers, (id, finished) => setProgress({ id, finished }));
       const runs = job.outputs?.length ? job.outputs : [{ path: targets.length === 1 ? targets[0].path : '', code: job.code, stdout: job.stdout }];
-      const outputs = runs.map((r) => ({ path: r.path, code: r.code, output: readOutput(r.stdout, job.folder) }));
+      const outputs = runs.map((r) => {
+        const output = readOutput(r.stdout, job.folder);
+        // What a field's own script gives is a change of that one field.
+        const given = output.kind === 'value' && run.field && output.value !== undefined && output.value !== null && output.value !== '';
+        return { path: r.path, code: r.code, output: output.kind !== 'value' ? output : given ? { kind: 'fields' as const, fields: { [run.field!]: output.value } } : { kind: 'text' as const, text: '' } };
+      });
       const disk = site.local ? [...job.changed.map((c) => c.path), ...job.skipped] : [];
       const good = outputs.filter((o) => o.code === 0);
       if (good.length === 0 || (job.timedOut && targets.length <= 1)) {
@@ -179,6 +184,13 @@ export function ScriptRun({ run, site, workspace, edited, onApply, onSaved, onDi
       void execute([]);
     }
   }); // Runs once, as soon as the site is ready.
+
+  useEffect(() => {
+    // The field shows what its script did. Only something else is worth a dialog.
+    if (run.field && step.at === 'done' && step.result.applied.length > 0 && !step.result.text && [step.result.disk, step.result.files, step.result.others, step.result.failed, step.result.opens, step.result.drafts].every((l) => l.length === 0)) {
+      ref.current?.close();
+    }
+  }, [step, run.field]);
 
   const writing = useRef(false);
   const save = async (files: FileChange[]) => {

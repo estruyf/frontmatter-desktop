@@ -119,6 +119,9 @@ export function extensibilityScripts(raw: Raw): string[] {
   return Array.isArray(list) ? list.filter((s): s is string => typeof s === 'string' && s.trim() !== '') : [];
 }
 
+/** Whether a new page can start with something a script of the site makes. */
+export const placeholderScripts = (raw: Raw): boolean => array(raw[`${KEY}content.placeholders`]).some((p) => typeof p?.script === 'string' && p.script !== '');
+
 /** The file with the site's own function over its settings, when it has one. */
 export function dynamicConfigPath(configPath: string, raw: Raw): string | undefined {
   const path = raw[`${KEY}config.dynamicFilePath`];
@@ -216,6 +219,14 @@ export function buildConfig(configPath: string, files: Record<string, string>, d
         order: o.order === 'desc' ? ('desc' as const) : ('asc' as const),
         type: o.type === 'date' || o.type === 'number' ? o.type : ('string' as const),
       })),
+    filters: filters(get('content.filters')),
+    placeholders: array<Raw>(get('content.placeholders'))
+      .filter((p) => typeof p?.id === 'string' && p.id)
+      .map((p) => ({
+        id: p.id as string,
+        value: typeof p.value === 'string' ? p.value : '',
+        ...(typeof p.script === 'string' && p.script && { script: { script: p.script, command: typeof p.command === 'string' ? p.command : undefined } }),
+      })),
     git: {
       enabled: get<boolean>('git.enabled') ?? true,
       commitMessage: get<string>('git.commitMessage') || 'Synced by Front Matter',
@@ -234,6 +245,22 @@ export function buildConfig(configPath: string, files: Record<string, string>, d
     notices,
   };
 }
+
+/** Without the setting: folders, tags and categories, as in the extension. */
+function filters(value: unknown): SiteConfig['filters'] {
+  const list = Array.isArray(value) ? (value as unknown[]) : ['contentFolders', 'tags', 'categories'];
+  const own = list.flatMap((f) => {
+    if (typeof f === 'string') {
+      return ['contentFolders', 'tags', 'categories', ''].includes(f) ? [] : [{ title: f[0].toUpperCase() + f.slice(1), name: f }];
+    }
+    const { name, title } = (f ?? {}) as Raw;
+    return typeof name === 'string' && name ? [{ title: String(title || name), name }] : [];
+  });
+  return { folders: list.includes('contentFolders'), tags: list.includes('tags'), categories: list.includes('categories'), own };
+}
+
+/** The scripts that have a button at a field. */
+export const fieldActions = (field: Field): Script[] => scripts(array(field.actions)).map((s) => ({ ...s, type: 'content', bulk: false }));
 
 function snippets(value: unknown): Snippet[] {
   return Object.entries((value as Record<string, Raw>) ?? {})
@@ -272,7 +299,7 @@ function dataFiles(files: Raw[], folders: Raw[], types: Raw[], root: string): { 
 
 function scripts(list: Raw[]): Script[] {
   return list
-    .filter((s) => typeof s?.script === 'string' && !s.hidden)
+    .filter((s) => typeof s?.script === 'string' && s.script && !s.hidden)
     .map((s) => {
       const environments = array<{ type?: string; script?: string; command?: string }>(s.environments).filter((e): e is NonNullable<Script['environments']>[number] => ['windows', 'macos', 'linux'].includes(e.type ?? '') && !!e.script && !!e.command);
       return {

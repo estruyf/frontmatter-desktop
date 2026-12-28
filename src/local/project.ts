@@ -1,11 +1,11 @@
 // One site in a folder on this computer: the same answers the GitHub backend gives, read
 // from and written to disk.
 
-import { allDataFiles, buildConfig, configFiles, dynamicConfigPath, extensibilityScripts, findConfigFile, localExtends, NoConfigError, rawConfig, remoteExtends, stripWorkspace } from '../core/config';
+import { allDataFiles, buildConfig, configFiles, dynamicConfigPath, extensibilityScripts, placeholderScripts, findConfigFile, localExtends, NoConfigError, rawConfig, remoteExtends, stripWorkspace } from '../core/config';
 import { isChangeList } from '../core/changes';
 import { frontMatterHead } from '../core/frontmatter';
 import { setAt } from '../core/jsonc';
-import { clean, copyMediaMeta, mediaMeta, setMediaMeta } from '../core/media';
+import { clean, copyMediaMeta, holdsMedia, mediaMeta, setMediaMeta } from '../core/media';
 import { afterMove, holdsPages } from '../core/move';
 import { basename, dirname, extname, isInside, isMedia, isSafePath, isScriptPath, isWritablePath, join } from '../core/paths';
 import { mentions, repoint } from '../core/references';
@@ -88,7 +88,7 @@ export class Project {
     Object.assign(texts, await fetchExtends(remoteExtends(configPath, texts[configPath] ?? '')));
     const { raw } = rawConfig(configPath, texts);
     const code = dynamicConfigPath(configPath, raw);
-    this.asksTrust = [...(code ? [`its settings are changed by “${code}”`] : []), ...(extensibilityScripts(raw).length > 0 ? ['it adds its own fields and views to this app'] : [])];
+    this.asksTrust = [...(code ? [`its settings are changed by “${code}”`] : []), ...(extensibilityScripts(raw).length > 0 ? ['it adds its own fields and views to this app'] : []), ...(placeholderScripts(raw) ? ['it runs a script to fill in new pages'] : [])];
     this.extensions = extensibilityScripts(raw).map((e) => (/^https:\/\//i.test(e) ? e : stripWorkspace(e).replace(/^\.\//, ''))).filter((e) => /^https:/i.test(e) || (isSafePath(e) && /\.m?js$/i.test(e)));
     let dynamic: Parameters<typeof buildConfig>[2];
     if (code) {
@@ -321,16 +321,20 @@ export class Project {
     }));
   }
 
-  /** Give an image another name. Its details move along, and the pages that show it point at the new name. */
-  async renameMedia(from: string, name: string): Promise<{ path: string; changed: string[] }> {
+  /** Give an image another name, or another folder. Its details move along, and the pages that show it point at the new name. */
+  async renameMedia(from: string, name: string, folder = dirname(from)): Promise<{ path: string; changed: string[] }> {
     const opened = await this.open();
     const config = await this.config(opened);
     const dot = basename(from).lastIndexOf('.');
-    const wanted = clean(name.trim());
+    // Only moved: its name stays as it is, whatever is in it.
+    const wanted = name.trim() ? clean(name.trim()) : basename(from).slice(0, dot);
     if (!opened.paths.includes(from) || !isSiteMedia(from, config) || dot < 1) {
       throw new BadRequest('This image is no longer in the folder.');
     }
-    const to = wanted && join(dirname(from), wanted + basename(from).slice(dot));
+    if (folder !== dirname(from) && (!isSafePath(folder) || !holdsMedia(folder, config))) {
+      throw new BadRequest('Images in that folder would not be on your site.');
+    }
+    const to = wanted && join(folder, wanted + basename(from).slice(dot));
     if (!to || !isSafePath(to)) {
       throw new BadRequest('Use letters and numbers for the name.');
     }
@@ -347,6 +351,7 @@ export class Project {
     const database = mediaDatabase(config);
     const text = await this.text(database);
     const details = text && copyMediaMeta(text, config.root, from, to, true);
+    await mkdir(dirname(target), { recursive: true });
     await rename(source, target);
     for (const f of files) {
       await writeBytes(this.root, f.path, Buffer.from(f.text, 'utf8'));
@@ -382,7 +387,7 @@ export class Project {
       const after = change(before);
       known = true;
       if (!same(before, after)) {
-        edits.push({ path: database, text: JSON.stringify({ ...db, taxonomy: { ...(db.taxonomy as object), [kind]: after } }, null, /\n([ \t]+)/.exec(dbText)?.[1]) });
+        edits.push({ path: database, text: setAt(dbText, ['taxonomy', kind], after) });
       }
     }
     for (const { path } of await this.settingsFiles(opened)) {
@@ -419,30 +424,23 @@ export class Project {
   }
 
   /** The pinned pages, in the file the extension keeps them in too. */
-  private async pinned(config: SiteConfig): Promise<{ file: string; all: Record<string, unknown>; broken: boolean; pins: string[] }> {
+  private async pinned(config: SiteConfig): Promise<{ file: string; text: string; broken: boolean; pins: string[] }> {
     const file = mediaDatabase(config).replace(/[^/]+$/, 'pinnedItemsDb.json');
     const text = await this.text(file);
-    let all: Record<string, unknown> = {};
-    let broken = false;
-    try {
-      const found: unknown = JSON.parse(text?.trim() || '{}');
-      broken = !found || typeof found !== 'object' || Array.isArray(found);
-      all = broken ? {} : (found as Record<string, unknown>);
-    } catch {
-      broken = true;
-    }
+    const found = readSettings(text?.trim() || '{}');
+    const all = found ?? {};
     const prefix = config.root ? `${config.root}/` : '';
     const list = Array.isArray(all.pinned) ? all.pinned.filter((p): p is string => typeof p === 'string') : [];
-    return { file, all, broken, pins: list.map((p) => prefix + stripWorkspace(p).replace(/^\.?\//, '')) };
+    return { file, text: text?.trim() || '{}', broken: !found, pins: list.map((p) => prefix + stripWorkspace(p).replace(/^\.?\//, '')) };
   }
 
   private async writePins(config: SiteConfig, pins: string[]): Promise<void> {
-    const { file, all, broken } = await this.pinned(config);
+    const { file, text: before, broken } = await this.pinned(config);
     if (broken) {
       throw new BadRequest(`“${file}” can not be read, so it is left as it is.`);
     }
     const own = (p: string) => (config.root && isInside(config.root, p) ? p.slice(config.root.length + 1) : p);
-    const text = JSON.stringify({ ...all, pinned: [...new Set(pins)].map((p) => `[[workspace]]/${own(p)}`) }, null, 2);
+    const text = setAt(before, ['pinned'], [...new Set(pins)].map((p) => `[[workspace]]/${own(p)}`));
     await writeBytes(this.root, file, Buffer.from(text, 'utf8'));
   }
 

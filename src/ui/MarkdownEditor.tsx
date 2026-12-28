@@ -132,6 +132,9 @@ export function MarkdownEditor({ site, path, preview, onPreview, focus, onFocus,
     };
     /** On a Mac a right-click selects the word under it, so what was selected is read before. */
     let before: { from: number; to: number } | null = null;
+    /** The word a right-click selected by itself (or 'next' until it does): nobody chose that one. */
+    let byClick: { from: number; to: number } | 'next' | null = null;
+    const isByClick = (r: { from: number; to: number }) => byClick !== null && byClick !== 'next' && byClick.from === r.from && byClick.to === r.to;
     const editor = new EditorView({
       parent: host.current!,
       state: EditorState.create({
@@ -167,6 +170,11 @@ export function MarkdownEditor({ site, path, preview, onPreview, focus, onFocus,
           placeholder('Write in Markdown, or type / for a menu. Paste or drop images straight into the text.'),
           EditorView.updateListener.of((u) => {
             if (u.docChanged) {
+              byClick = null;
+            } else if (byClick === 'next' && u.selectionSet && !u.state.selection.main.empty) {
+              byClick = u.state.selection.main;
+            }
+            if (u.docChanged) {
               latest.current.onChange(u.state.doc.toString());
             }
             const at = readWork(u.view);
@@ -177,7 +185,16 @@ export function MarkdownEditor({ site, path, preview, onPreview, focus, onFocus,
           EditorView.domEventObservers({
             mousedown: (e, v) => {
               const { from, to } = v.state.selection.main;
-              before = e.button === 2 || e.ctrlKey ? { from, to } : null;
+              const menu = e.button === 2 || e.ctrlKey;
+              before = !menu ? null : isByClick({ from, to }) ? { from, to: from } : { from, to };
+              if (!menu) {
+                byClick = null;
+              }
+            },
+            keydown: () => {
+              if (byClick === 'next') {
+                byClick = null;
+              }
             },
             contextmenu: (e, v) => {
               if (!latest.current.onAsk) {
@@ -185,9 +202,14 @@ export function MarkdownEditor({ site, path, preview, onPreview, focus, onFocus,
               }
               const chosen = before ?? v.state.selection.main;
               // Without a mouse, the menu is about where the cursor is.
+              const mouse = before;
               const at = before ? (v.posAtCoords({ x: e.clientX, y: e.clientY }) ?? chosen.from) : chosen.from;
               before = null;
               const selected = chosen.from < chosen.to && at >= chosen.from && at <= chosen.to;
+              const main = v.state.selection.main;
+              if (mouse && !selected && !isByClick(main)) {
+                byClick = main.empty || (main.from === mouse.from && main.to === mouse.to) ? 'next' : main;
+              }
               const { from, to } = selected ? chosen : v.state.doc.lineAt(at);
               const text = v.state.sliceDoc(from, to).trim();
               if (!v.state.readOnly) {

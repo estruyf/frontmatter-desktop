@@ -18,6 +18,7 @@ import { MovePage, PageMenu } from './PageActions';
 import { Pager } from './Pager';
 import { SelectionBar, useSelection } from './Selection';
 import { imageUrl, type Saved, store, stored } from './site';
+import type { Workspace } from './workspace';
 
 /** Cards are large, and each has a picture to load. */
 const PER_PAGE = { cards: 24, list: 50 };
@@ -91,6 +92,12 @@ function read(page: PageFile, site: Site) {
   };
 }
 
+/** What a page has for a filter of the site. */
+function valuesOf(p: Summary, name: string): string[] {
+  const value = name === 'fmContentType' ? p.type : name === 'fmFolder' ? p.folder : p.data[name];
+  return (Array.isArray(value) ? value : [value]).filter((v) => ['string', 'number', 'boolean'].includes(typeof v) && v !== '').map(String);
+}
+
 /** A piece of text with the words someone looked for marked in it. */
 function Marked({ text, words }: { text: string; words: string[] }) {
   const parts = text.split(new RegExp(`(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'gi'));
@@ -105,6 +112,7 @@ export interface ListQuery {
   status?: string;
   sort?: string;
   page?: string;
+  by?: string;
 }
 
 export type OnQuery = (change: ListQuery, step?: boolean) => void;
@@ -118,7 +126,11 @@ interface Props {
   /** Paths of the pages opened last, newest first. */
   recent: string[];
   onOpen: (path: string) => void;
-  onCreate: (path: string, text: string) => void;
+  /** In a tab of its own. */
+  onTab: (path: string) => void;
+  /** `made`: files that a script of the site made for it. */
+  onCreate: (path: string, text: string, made?: string[]) => void;
+  workspace: Workspace;
   canRun: boolean;
   onRun: (run: PendingRun) => void;
   onDeleted: (files: FileChange[]) => void;
@@ -134,8 +146,9 @@ interface Props {
   children?: React.ReactNode;
 }
 
-export function ContentList({ site, pages: files, query, onQuery, unsaved, recent, onOpen, onCreate, canRun, onRun, onDeleted, onSaved, onChanged, creating, onCreating: setCreating, onPins, onMoved, children }: Props) {
-  const { q = '', folder = '', tag = '', status = '', sort = 'date' } = query;
+export function ContentList({ site, pages: files, query, onQuery, unsaved, recent, onOpen, onTab, onCreate, workspace, canRun, onRun, onDeleted, onSaved, onChanged, creating, onCreating: setCreating, onPins, onMoved, children }: Props) {
+  const { q = '', folder = '', tag = '', status = '', sort = 'date', by = '' } = query;
+  const { filters } = site.config;
   const [layout, setLayout] = useState<'cards' | 'list'>(() => stored('layout', 'cards'));
   const [editing, setEditing] = useState(false);
   /** In the desktop app, the pages with the words in their text. */
@@ -154,7 +167,15 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, recen
     pages.forEach((p) => counts.set(p.folder, (counts.get(p.folder) ?? 0) + 1));
     return [...counts];
   }, [pages]);
-  const tags = useMemo(() => [...new Set([...pages.flatMap((p) => [...p.tags, ...p.categories]), ...(tag ? [tag] : [])])].sort((a, b) => a.localeCompare(b)), [pages, tag]);
+  const tags = useMemo(() => [...new Set([...pages.flatMap((p) => [...(filters.tags ? p.tags : []), ...(filters.categories ? p.categories : [])]), ...(tag ? [tag] : [])])].sort((a, b) => a.localeCompare(b)), [pages, tag, filters]);
+  /** The site's own filters, with what there is to choose. */
+  const own = useMemo(() => {
+    const chosen = new URLSearchParams(by);
+    return filters.own.map((f) => {
+      const value = chosen.get(f.name) ?? '';
+      return { ...f, value, options: [...new Set([...pages.flatMap((p) => valuesOf(p, f.name)), ...(value ? [value] : [])])].sort((a, b) => a.localeCompare(b)) };
+    });
+  }, [filters, pages, by]);
   const wanted = site.local && q.trim().length > 1 ? q.trim() : '';
   useEffect(() => {
     if (!wanted) {
@@ -177,9 +198,9 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, recen
     const names = site.config.draftField.type === 'choice' ? [...new Set(pages.flatMap((p) => (p.draft ? [`is:${p.draft}`] : []))), 'none'] : ['published', 'draft', 'scheduled'];
     const states = new Map(['', ...names, 'changes'].map((s) => [s, { all: 0, found: [] as typeof pages }]));
     for (const p of pages) {
-      const matches = (!folder || p.folder === folder) && (!tag || p.tags.includes(tag) || p.categories.includes(tag)) && (words.every((w) => p.words.includes(w)) || (!!texts && p.path in texts));
-      const own = statusOf(p, site.config);
-      for (const s of ['', ...(own ? [own] : []), ...(drafts.has(p.path) || unsaved.includes(p.path) ? ['changes'] : [])]) {
+      const matches = (!folder || p.folder === folder) && (!tag || p.tags.includes(tag) || p.categories.includes(tag)) && own.every((f) => !f.value || valuesOf(p, f.name).includes(f.value)) && (words.every((w) => p.words.includes(w)) || (!!texts && p.path in texts));
+      const status = statusOf(p, site.config);
+      for (const s of ['', ...(status ? [status] : []), ...(drafts.has(p.path) || unsaved.includes(p.path) ? ['changes'] : [])]) {
         const state = states.get(s)!;
         state.all++;
         if (matches) {
@@ -190,20 +211,20 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, recen
     const time = (p: (typeof pages)[number]) => p.date?.getTime() ?? 0;
     const order = { title: () => 0, oldest: (a, b) => time(a) - time(b), date: (a, b) => time(b) - time(a) } as Record<string, (a: (typeof pages)[number], b: (typeof pages)[number]) => number>;
     // An order of the site's own, on any field of the front matter.
-    const own = site.config.sorting.find((o) => o.id === sort);
-    if (own) {
+    const custom = site.config.sorting.find((o) => o.id === sort);
+    if (custom) {
       const key = (p: (typeof pages)[number]) => {
-        const v = p.data[own.name];
-        return own.type === 'number' ? Number(v) || 0 : own.type === 'date' ? (own.name === 'date' && p.date ? p.date.getTime() : Date.parse(String(v ?? '')) || 0) : String(v ?? '').toLowerCase();
+        const v = p.data[custom.name];
+        return custom.type === 'number' ? Number(v) || 0 : custom.type === 'date' ? (custom.name === 'date' && p.date ? p.date.getTime() : Date.parse(String(v ?? '')) || 0) : String(v ?? '').toLowerCase();
       };
-      order[own.id] = (a, b) => {
+      order[custom.id] = (a, b) => {
         const [x, y] = [key(a), key(b)];
-        return (x < y ? -1 : x > y ? 1 : 0) * (own.order === 'desc' ? -1 : 1);
+        return (x < y ? -1 : x > y ? 1 : 0) * (custom.order === 'desc' ? -1 : 1);
       };
     }
     const compare = order[sort] ?? order.date;
     return { states, found: [...(states.get(status) ?? states.get('')!).found].sort((a, b) => compare(a, b) || a.title.localeCompare(b.title)) };
-  }, [pages, words, texts, folder, tag, status, sort, drafts, unsaved, site.config]);
+  }, [pages, words, texts, folder, tag, own, status, sort, drafts, unsaved, site.config]);
   const shown = pageOf(found, PER_PAGE[layout], query.page);
 
   const everything = useMemo(() => found.map((p) => p.path), [found]);
@@ -213,7 +234,7 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, recen
   // In the hosted app a page can also have a draft, so there it is deleted from the page itself.
   const canDelete = !!site.local && site.canPush;
 
-  const start = !q && !folder && !tag && !status && shown.page === 1;
+  const start = !q && !folder && !tag && !by && !status && shown.page === 1;
   const goOn = useMemo(() => {
     const byPath = new Map(pages.map((p) => [p.path, p]));
     return [...new Set([...unsaved, ...recent, ...drafts])].flatMap((path) => byPath.get(path) ?? []).slice(0, RECENT);
@@ -309,7 +330,7 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, recen
           ))}
         </div>
         <span className="grow" />
-        {folders.length > 1 && (
+        {folders.length > 1 && (filters.folders || folder) && (
           <select aria-label="Folder" value={folder} onChange={(e) => change({ folder: e.target.value })}>
             <option value="">All folders</option>
             {folders.map(([f, count]) => <option key={f} value={f}>{f} ({count})</option>)}
@@ -321,6 +342,25 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, recen
             {tags.map((t) => <option key={t} value={t}>{t}</option>)}
           </select>
         )}
+        {own.filter((f) => f.options.length > 0).map((f) => (
+          <select
+            key={f.name}
+            aria-label={f.title}
+            value={f.value}
+            onChange={(e) => {
+              const next = new URLSearchParams(by);
+              if (e.target.value) {
+                next.set(f.name, e.target.value);
+              } else {
+                next.delete(f.name);
+              }
+              change({ by: next.toString() });
+            }}
+          >
+            <option value="">{f.title}: any</option>
+            {f.options.map((o) => <option key={o} value={o}>{f.title}: {o}</option>)}
+          </select>
+        ))}
         <select aria-label="Sort" value={sort} onChange={(e) => change({ sort: e.target.value === 'date' ? '' : e.target.value })}>
           <option value="date">Newest first</option>
           <option value="oldest">Oldest first</option>
@@ -387,6 +427,7 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, recen
           scripts={scripts}
           onClose={closeMenu}
           onOpen={onOpen}
+          onTab={onTab}
           onCreate={onCreate}
           onRun={onRun}
           onPins={onPins}
@@ -414,7 +455,7 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, recen
           <p>The files are removed from the folder. Pages you never published can’t be brought back.</p>
         </Confirm>
       )}
-      {creating && <NewPage site={site} paths={files.map((f) => f.path)} folder={folder} onClose={() => setCreating(false)} onCreate={onCreate} />}
+      {creating && <NewPage site={site} paths={files.map((f) => f.path)} folder={folder} workspace={workspace} onClose={() => setCreating(false)} onCreate={onCreate} />}
     </main>
   );
 }

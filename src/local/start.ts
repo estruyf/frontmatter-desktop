@@ -83,13 +83,13 @@ export async function cloneSite({ address, parent }: { address: string; parent: 
     throw new BadRequest('Stopped.');
   }
   if (missing) {
-    throw new BadRequest('Git is not on this computer yet. Install it from git-scm.com and try again.');
+    throw new BadRequest('Git is not on this computer yet. Close this and choose “Check this computer” to get it.');
   }
   if (/not found|does not exist|not appear to be a git/i.test(err)) {
     throw new BadRequest('There is no such repository, or you have no access to it. Check the address.');
   }
   if (/could not read Username|Authentication|Permission denied|terminal prompts disabled|403|401/i.test(err)) {
-    throw new BadRequest('This repository asks you to sign in, and Git on this computer is not signed in there. Sign in with GitHub Desktop or “gh auth login”, or get the site with that and open its folder here.');
+    throw new BadRequest('This repository asks you to sign in, and Git on this computer is not signed in there. Close this and choose “Check this computer” to sign in, or get the site in another way and open its folder here.');
   }
   if (/resolve host|unable to access|timed out|Connection/i.test(err)) {
     throw new BadRequest('The repository could not be reached. Check your connection and the address.');

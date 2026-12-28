@@ -1,11 +1,12 @@
-import { CheckSquare, Copy, Crop, Folder, FolderPlus, Pencil, Play, Puzzle, Trash2, Upload as UploadIcon } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { CheckSquare, Copy, Crop, Folder, FolderOpen, FolderPlus, Pencil, Play, Puzzle, Trash2, Upload as UploadIcon } from 'lucide-react';
+import { type DragEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_CONTENT_TYPE } from '../core/config';
 import { holdsMedia, imageValue, listFolder, mediaTop, newFolder, uploadPath } from '../core/media';
 import { pageOf } from '../core/list';
 import { basename, dirname, isInside, isVideo, join } from '../core/paths';
 import type { FileChange, Site } from '../core/types';
-import { assetUrl, getUses, renameMedia, saveAll, saveFiles, setMediaMeta } from './api';
+import { assetUrl, getUses, moveMedia, renameMedia, saveAll, saveFiles, setMediaMeta, showInFolder } from './api';
+import { filesIn } from './FolderMenu';
 import type { PendingRun } from './App';
 import type { ListQuery, OnQuery } from './ContentList';
 import { Confirm } from './Confirm';
@@ -90,7 +91,7 @@ export function MediaView({ site, query, onQuery, onSaved, canRun, onRun, unsave
     store(foldersKey(site), list);
   };
 
-  const upload = async (files: File[]) => {
+  const upload = async (files: File[], target: string) => {
     setError('');
     setStatus('Uploading…');
     try {
@@ -109,9 +110,68 @@ export function MediaView({ site, query, onQuery, onSaved, canRun, onRun, unsave
     }
   };
 
+  const [moving, setMoving] = useState<{ paths: string[]; to: string } | null>(null);
+  /** The images of this screen that are dragged. Without them, what is dragged comes from outside. */
+  const dragged = useRef<string[]>([]);
+  const [over, setOver] = useState<string | null>(null);
+  useEffect(() => {
+    // Next to the list a browser would leave this page to show the file.
+    const stop = (e: globalThis.DragEvent) => {
+      if (!e.defaultPrevented && e.dataTransfer?.types.includes('Files')) {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'none';
+      }
+    };
+    addEventListener('dragover', stop);
+    addEventListener('drop', stop);
+    return () => {
+      removeEventListener('dragover', stop);
+      removeEventListener('drop', stop);
+    };
+  }, []);
+  const canMove = !!site.local && site.canPush;
+  /** What makes a place take what is dropped on it. `to` is the folder it ends up in. */
+  const drop = (to: string, own = true) => {
+    const fits = (e: DragEvent) => site.canPush && holdsMedia(to, config) && (dragged.current.length > 0 ? own && dragged.current.some((p) => dirname(p) !== to) : e.dataTransfer.types.includes('Files'));
+    return {
+      onDragOver: (e: DragEvent) => {
+        if (fits(e)) {
+          e.preventDefault();
+          e.stopPropagation();
+          e.dataTransfer.dropEffect = dragged.current.length > 0 ? 'move' : 'copy';
+          setOver(to);
+        }
+      },
+      onDragLeave: (e: DragEvent) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setOver((now) => (now === to ? null : now)),
+      onDrop: (e: DragEvent) => {
+        setOver(null);
+        if (!fits(e)) {
+          return;
+        }
+        e.preventDefault();
+        e.stopPropagation();
+        const files = [...e.dataTransfer.files];
+        if (dragged.current.length > 0) {
+          setMoving({ paths: dragged.current.filter((p) => dirname(p) !== to), to });
+        } else if (files.length > 0) {
+          void upload(files, to);
+        }
+      },
+    };
+  };
+  const everyFolder = useMemo(() => {
+    const all = new Set<string>([config.staticFolder, ...added]);
+    for (const path of index.keys()) {
+      for (let f = dirname(path); f && isInside(top, f); f = dirname(f)) {
+        all.add(f);
+      }
+    }
+    return [...all].filter((f) => holdsMedia(f, config)).sort((a, b) => a.localeCompare(b));
+  }, [index, added, config, top]);
+
   const folderScripts = config.scripts.filter((s) => s.type === 'mediaFolder');
   return (
-    <main className="list">
+    <main className={`list ${over === target ? 'dropping' : ''}`} {...drop(target, false)}>
       <div className="list-head">
         <h1>Media</h1>
         <input type="search" aria-label="Search media" placeholder={folder === top ? 'Search by name or folder' : `Search in ${basename(folder)}`} value={search} onChange={(e) => onQuery({ q: e.target.value, page: '' })} />
@@ -128,7 +188,7 @@ export function MediaView({ site, query, onQuery, onSaved, canRun, onRun, unsave
                 const files = [...(e.target.files ?? [])];
                 e.target.value = '';
                 if (files.length > 0) {
-                  void upload(files);
+                  void upload(files, target);
                 }
               }}
             />
@@ -138,10 +198,10 @@ export function MediaView({ site, query, onQuery, onSaved, canRun, onRun, unsave
       <div className="filters">
         <nav className="crumbs" aria-label="Folder">
           {crumbs.map((f, i) => (
-            <button key={f} aria-current={f === folder ? 'location' : undefined} onClick={() => openFolder(f)}>{i ? basename(f) : f || 'All folders'}</button>
+            <button key={f} aria-current={f === folder ? 'location' : undefined} className={over === f && f !== target ? 'over' : undefined} {...(f === folder ? {} : drop(f))} onClick={() => openFolder(f)}>{i ? basename(f) : f || 'All folders'}</button>
           ))}
         </nav>
-        <span className="hint">{site.canPush && target !== folder && <>Uploads go to {target}.</>}</span>
+        <span className="hint">{site.canPush && target !== folder && <>Uploads go to {target}.</>}{over === target && <strong> Drop to add to {target || 'the site'}.</strong>}</span>
         <span className="grow" />
         <span role="status" className="saved">{status}</span>
         {shown.length > 0 && (site.canPush || fileScripts.length > 0) && <button className="button" aria-pressed={selection.on} onClick={() => (selection.on ? selection.stop() : selection.start())}><CheckSquare size={16} /> Select</button>}
@@ -154,14 +214,24 @@ export function MediaView({ site, query, onQuery, onSaved, canRun, onRun, unsave
         <ul className="folders" aria-label="Folders">
           {folders.map((f) => (
             <li key={f.path}>
-              <button onClick={() => openFolder(f.path)}><Folder size={18} /> <span className="page-title">{f.name}</span> <span className="muted">{f.count || 'Empty'}</span></button>
+              <button className={over === f.path ? 'over' : undefined} {...drop(f.path)} onClick={() => openFolder(f.path)}><Folder size={18} /> <span className="page-title">{f.name}</span> <span className="muted">{f.count || 'Empty'}</span></button>
             </li>
           ))}
         </ul>
       )}
       <div className="grid large">
         {items.map((path) => (
-          <button key={path} title={path} className={selection.picked.has(path) ? 'picked' : undefined} aria-pressed={selection.on ? selection.picked.has(path) : undefined} onClick={(e) => (selection.on ? selection.toggle(path, items, e.shiftKey) : setOpen(path))}>
+          <button
+            key={path}
+            title={path}
+            draggable={canMove}
+            onDragStart={(e) => {
+              dragged.current = selection.picked.has(path) ? picked : [path];
+              e.dataTransfer.effectAllowed = 'move';
+              e.dataTransfer.setData('text/plain', dragged.current.join('\n'));
+            }}
+            onDragEnd={() => (dragged.current = [], setOver(null))}
+            className={selection.picked.has(path) ? 'picked' : undefined} aria-pressed={selection.on ? selection.picked.has(path) : undefined} onClick={(e) => (selection.on ? selection.toggle(path, items, e.shiftKey) : setOpen(path))}>
             {selection.on && <span className="pick" aria-hidden />}
             <Thumb path={path} url={assetUrl(site, path, index.get(path)!)} />
             <span>{basename(path)}</span>
@@ -178,7 +248,24 @@ export function MediaView({ site, query, onQuery, onSaved, canRun, onRun, unsave
           </div>
         )
       )}
-      <SelectionBar selection={selection} all={shown} what={['file', 'files']} scripts={fileScripts} onRun={(script) => onRun({ script, targets: picked.map((path) => ({ path })) })} onDelete={site.canPush ? () => setDeleting(true) : undefined} />
+      <SelectionBar selection={selection} all={shown} what={['file', 'files']} scripts={fileScripts} onMove={canMove ? () => setMoving({ paths: picked, to: folder }) : undefined} onRun={(script) => onRun({ script, targets: picked.map((path) => ({ path })) })} onDelete={site.canPush ? () => setDeleting(true) : undefined} />
+      {moving && (
+        <MoveDialog
+          key={moving.paths.join()}
+          site={site}
+          paths={moving.paths}
+          to={moving.to}
+          folders={everyFolder}
+          unsaved={unsaved}
+          onClose={() => setMoving(null)}
+          onMoved={async (said) => {
+            selection.stop();
+            await onReload();
+            setError('');
+            setStatus(said);
+          }}
+        />
+      )}
       {deleting && (
         <Confirm
           title={picked.length === 1 ? `Delete ${basename(picked[0])}?` : `Delete ${picked.length} files?`}
@@ -209,6 +296,53 @@ export function MediaView({ site, query, onQuery, onSaved, canRun, onRun, unsave
       )}
       {open && index.has(open) && <ImageDialog key={open} site={site} path={open} onSaved={onSaved} onClose={() => setOpen(null)} canRun={canRun} onRun={onRun} unsaved={unsaved} onOpenPage={onOpenPage} onReload={onReload} onRenamed={(path, said) => (setOpen(path), setStatus(said))} />}
     </main>
+  );
+}
+
+/** Put images in another folder, with the pages that show them. */
+function MoveDialog({ site, paths, to: first, folders, unsaved, onMoved, onClose }: { site: Site; paths: string[]; to: string; folders: string[]; unsaved: string[]; onMoved: (said: string) => Promise<void>; onClose: () => void }) {
+  const [to, setTo] = useState(first);
+  const uses = useUses(site, paths);
+  const pages = uses ? [...new Set(Object.values(uses).flat())] : [];
+  const what = paths.length === 1 ? basename(paths[0]) : `${paths.length} files`;
+  return (
+    <Confirm
+      title={`Move ${what}`}
+      action="Move"
+      onClose={onClose}
+      onConfirm={async () => {
+        const list = paths.filter((p) => dirname(p) !== to);
+        if (list.length === 0) {
+          throw new Error('Choose another folder.');
+        }
+        if (!uses) {
+          throw new Error('Still looking for the pages that show this. Try again in a moment.');
+        }
+        const busy = pages.filter((p) => unsaved.includes(p));
+        if (busy.length > 0) {
+          throw new Error(`Save your changes first in: ${busy.join(', ')}.`);
+        }
+        const changed = new Set<string>();
+        let done = 0;
+        try {
+          for (const path of list) {
+            (await moveMedia(site, path, to)).changed.forEach((p) => changed.add(p));
+            done++;
+          }
+        } catch (e) {
+          if (done === 0) {
+            throw e;
+          }
+          // What was moved stays moved, and has to be shown that way.
+          await onMoved(`Moved ${done} of ${list.length}. ${(e as Error).message}`);
+          return;
+        }
+        await onMoved(`Moved ${what} to ${to}.${changed.size > 0 ? ` Updated in ${changed.size} ${changed.size === 1 ? 'file' : 'files'}.` : ''}`);
+      }}
+    >
+      <label className="field">To<select value={to} onChange={(e) => setTo(e.target.value)}>{[...new Set([...folders, first])].map((f) => <option key={f} value={f}>{f || 'The folder of the site'}</option>)}</select></label>
+      <p className="hint" role="status">{!uses ? 'Looking for the pages that show this…' : `${pages.length > 0 ? `${pages.length === 1 ? 'The file that shows' : `${pages.length} files that show`} ${paths.length === 1 ? 'it' : 'them'} will point at the new place.` : 'No page or data file shows this.'} Other sites that link to ${paths.length === 1 ? 'it' : 'them'}, and the design of your site, keep the old address.`}</p>
+    </Confirm>
   );
 }
 
@@ -320,6 +454,7 @@ function ImageDialog({ site, path, onSaved, onClose, canRun, onRun, unsaved, onO
           {snippets.length > 0 && <button className="button" onClick={() => setAsSnippet(true)}><Puzzle size={14} /> Copy as snippet</button>}
           {site.canPush && canCrop(path) && <button className="button" onClick={() => setCropping(true)}><Crop size={14} /> Crop</button>}
           {local && <button className="button" disabled={!uses} onClick={() => (setName(basename(path).replace(/\.[^.]+$/, '')), setRenaming(true))}><Pencil size={14} /> Rename</button>}
+          {local && <button className="button" onClick={() => void showInFolder(site, path).catch((x: Error) => setError(x.message))}><FolderOpen size={14} /> Show in {filesIn(site.local?.platform)}</button>}
           {scripts.map((s) => (
             <button key={s.title} className="button" onClick={() => leave() && (ref.current?.close(), onRun({ script: s, targets: [{ path }] }))}><Play size={14} /> {s.title}</button>
           ))}

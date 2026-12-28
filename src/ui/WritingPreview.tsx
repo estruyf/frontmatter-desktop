@@ -39,7 +39,7 @@ function topLine(view: EditorView, top: number): number {
 }
 
 /** `beside`: the element with the editor next to it, to scroll along with the text there. */
-export function WritingPreview({ text: now, mdx, images, beside }: { text: string; mdx: boolean; images: Images; beside?: RefObject<HTMLElement | null> }) {
+export function WritingPreview({ text: now, mdx, images, beside }: { text: string; mdx: boolean; images: Pick<Images, 'urlFor'>; beside?: RefObject<HTMLElement | null> }) {
   const article = useRef<HTMLElement>(null);
   // A long page takes a moment to draw, and typing goes first.
   const text = useDeferredValue(now);
@@ -58,7 +58,7 @@ export function WritingPreview({ text: now, mdx, images, beside }: { text: strin
       frame = 0;
       const [scroller, dom, head] = [article.current, around.querySelector<HTMLElement>('.cm-editor'), around.querySelector('.markdown-head')];
       const view = dom && EditorView.findFromDOM(dom);
-      if (!scroller || !view || !head) {
+      if (!scroller?.checkVisibility() || !view || !head) {
         return;
       }
       const page = document.documentElement;

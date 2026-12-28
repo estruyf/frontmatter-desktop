@@ -1,8 +1,8 @@
-import { FileText, FolderTree, Puzzle, Search, SlidersHorizontal, Settings as Cog, Sparkles, Terminal } from 'lucide-react';
+import { Braces, FileText, FolderTree, ListChecks, Puzzle, Search, SlidersHorizontal, SunMoon, Settings as Cog, Sparkles, Terminal } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Collection } from '../core/astro';
 import { dirname, isInside, join } from '../core/paths';
-import { changedLines, findProblems, FOLDERS, originOf, ownFolders, ownSnippets, ownTypes, plainPath, readSettings, SNIPPETS, TYPES } from '../core/settings';
+import { changedLines, findProblems, FOLDERS, originOf, type Problem, ownFolders, ownSnippets, ownTypes, plainPath, readSettings, refuseSettings, SCRIPTS, SNIPPETS, TYPES, whatIsBroken } from '../core/settings';
 import type { SettingsInfo, Site } from '../core/types';
 import { AiSettings } from './ai';
 import { AllSettings } from './AllSettings';
@@ -10,6 +10,7 @@ import { type ApiError, getSettings, saveSettings } from './api';
 import { FoldersEditor } from './FoldersEditor';
 import { Diff } from './Form';
 import { GeneralEditor } from './GeneralEditor';
+import { JsonEditor } from './JsonEditor';
 import { PickContext } from './pick';
 import { ScriptsEditor } from './ScriptsEditor';
 import { SnippetsEditor } from './SnippetsEditor';
@@ -41,6 +42,9 @@ interface Props {
   onPanel: (panel: string) => void;
   /** Resolves when the site uses the new settings. */
   onSaved: (path: string, text: string) => Promise<void>;
+  /** The settings of the app itself, which are in no file of the site. */
+  app: React.ReactNode;
+  nonce: string;
 }
 
 /** `key`: the setting the screen is about, which decides the file that it changes. */
@@ -52,13 +56,19 @@ export const PANELS = [
   { id: 'scripts', group: 'Tools', label: 'Scripts', icon: Terminal, hint: 'Small programs that do something with your pages or images, at the press of a button.', key: '', local: true },
   { id: 'ai', group: 'Tools', label: 'AI assistant', icon: Sparkles, hint: 'Which AI tool helps you with titles, descriptions and texts.', key: '', local: true },
   { id: 'all', group: 'Advanced', label: 'All settings', icon: SlidersHorizontal, hint: 'Everything Front Matter knows, by its own name. You need this only for something special.', key: '', local: false },
+  { id: 'app', group: 'This app', label: 'App', icon: SunMoon, hint: 'Light or dark, the size of your text, and what happens at the start. Only for you, on this computer.', key: '', local: true },
+  // Not one of the forms, but all of them at once: the switch at the top shows it.
+  { id: 'json', group: '', label: 'JSON', icon: Braces, hint: 'The settings as they are in the file. Comments and trailing commas are fine. What you change here is in the forms too.', key: '', local: false },
 ] as const;
 const EDITORS = { general: GeneralEditor, folders: FoldersEditor, types: TypesEditor, snippets: SnippetsEditor, scripts: ScriptsEditor };
 
-export function SettingsView({ site, open, setOpen, panel: wanted, onPanel, onSaved }: Props) {
+export function SettingsView({ site, open, setOpen, panel: wanted, onPanel, onSaved, app, nonce }: Props) {
   const panels = PANELS.filter((p) => !p.local || site.local);
   const shown = panels.find((p) => p.id === wanted) ?? panels[0];
   const panel = shown.id;
+  const asJson = panel === 'json';
+  /** The form to go back to from the JSON, which begins at the same setting. */
+  const [form, setForm] = useState('general');
   const [search, setSearch] = useState('');
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
@@ -94,11 +104,13 @@ export function SettingsView({ site, open, setOpen, panel: wanted, onPanel, onSa
   // The files a setting can be in: the main one, and the ones it extends. A file under
   // .frontmatter/config holds one item and no settings by name, so it is not one of them.
   const files = useMemo(() => (info ? [{ path: info.path, sha: info.sha, saved: info.text }, ...(info.others ?? []).filter((o) => o.kind === 'extends').map((o) => ({ path: o.path, sha: o.sha as string | null, saved: o.text }))] : []), [info]);
-  const textOf = (path: string) => (open && path !== info?.path ? (open.others?.[path] ?? files.find((f) => f.path === path)?.saved ?? '') : (open?.text ?? ''));
-  const sources = useMemo(() => files.map((f) => ({ path: f.path, raw: readSettings(textOf(f.path)) ?? {} })), [files, open]); // eslint-disable-line react-hooks/exhaustive-deps
+  // As JSON those can be changed as well: it is their whole text.
+  const all = useMemo(() => [...files, ...(info?.others ?? []).filter((o) => o.kind === 'split').map((o) => ({ path: o.path, sha: o.sha as string | null, saved: o.text }))], [files, info]);
+  const textOf = (path: string) => (open && path !== info?.path ? (open.others?.[path] ?? all.find((f) => f.path === path)?.saved ?? '') : (open?.text ?? ''));
+  const sources = useMemo(() => files.map((f) => ({ path: f.path, text: textOf(f.path), raw: readSettings(textOf(f.path)) ?? {} })), [files, open]); // eslint-disable-line react-hooks/exhaustive-deps
   // The file this screen changes: the one that has these settings, so nobody has to know which.
   const holders = shown.key ? sources.filter((s) => s.raw[shown.key] !== undefined).map((s) => s.path) : [];
-  const file = open?.file && holders.includes(open.file) ? open.file : ((shown.key && originOf(sources, shown.key)?.path) || (info?.path ?? ''));
+  const file = asJson ? (all.find((f) => f.path === open?.file)?.path ?? info?.path ?? '') : open?.file && holders.includes(open.file) ? open.file : ((shown.key && originOf(sources, shown.key)?.path) || (info?.path ?? ''));
   const current = open ? textOf(file) : '';
   const raw = useMemo(() => (open ? readSettings(current) : null), [open, current]);
   const elsewhere = useMemo((): Elsewhere => {
@@ -118,10 +130,15 @@ export function SettingsView({ site, open, setOpen, panel: wanted, onPanel, onSa
     const root = info ? dirname(info.path) : '';
     const known = [...elsewhere.types.map((t) => t.name), ...sources.flatMap((s) => ownTypes(s.raw).map((t) => t.name))];
     // The file that is shown, and every other one that a save would change.
-    return sources
+    const broken = all.filter((f) => textOf(f.path) !== f.saved).flatMap((f): Problem[] => {
+      const wrong = whatIsBroken(textOf(f.path));
+      const refused = !wrong && !site.local && refuseSettings(f.sha === null ? null : f.saved, textOf(f.path));
+      return wrong ? [{ serious: true, text: `${f.path}, line ${wrong.line}: ${wrong.text}.` }] : refused ? [{ serious: true, text: refused }] : [];
+    });
+    return [...broken, ...sources
       .filter((s) => s.path === file || textOf(s.path) !== files.find((f) => f.path === s.path)?.saved)
-      .flatMap((s) => findProblems(s.raw, known, (f) => !f || info!.directories.includes(join(root, f) ?? '')));
-  }, [sources, file, info, elsewhere]); // eslint-disable-line react-hooks/exhaustive-deps
+      .flatMap((s) => findProblems(s.raw, known, (f) => !f || info!.directories.includes(join(root, f) ?? '')))];
+  }, [sources, file, info, elsewhere, all, open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (pointed > 0) {
@@ -136,22 +153,40 @@ export function SettingsView({ site, open, setOpen, panel: wanted, onPanel, onSa
     }
   }, [complete]);
 
-  const heading = (more?: React.ReactNode) => <div className="list-head"><h1>Settings</h1>{more}</div>;
+  const toJson = () => {
+    setForm(panel);
+    setTried(false);
+    setSearch('');
+    // The file of this form, which is not always the main one.
+    setOpen((o) => o && { ...o, file });
+    onPanel('json');
+  };
+  const heading = (more?: React.ReactNode) => (
+    <div className="list-head">
+      <h1>Settings</h1>
+      {more}
+      <div className="switcher" role="group" aria-label="Show the settings as">
+        <button aria-pressed={!asJson} onClick={() => asJson && onPanel(form)}><ListChecks size={15} aria-hidden /> Form</button>
+        <button aria-pressed={asJson} onClick={() => !asJson && toJson()}><Braces size={15} aria-hidden /> JSON</button>
+      </div>
+    </div>
+  );
   if (error && !open) {
     return <main className="list">{heading()}<div className="notice bad" role="alert">{error} <button className="link" onClick={() => setAttempt((n) => n + 1)}>Try again</button></div></main>;
   }
   if (!open || !info) {
     return <main className="list">{heading()}<p className="hint" role="status">Opening…</p></main>;
   }
-  if (!raw) {
-    return <main className="list">{heading()}<p className="notice bad">{file} is not valid JSON.</p>{file !== info.path && <button className="button" onClick={() => setOpen((o) => o && { ...o, file: undefined })}>Back to {info.path}</button>}</main>;
+  if (!raw && !asJson) {
+    return <main className="list">{heading()}<div className="notice bad row wrap" role="alert"><span className="grow">{file} is not valid JSON, so there is no form for it.</span><button className="button" onClick={toJson}>Fix it in the JSON</button></div>{file !== info.path && <button className="button" onClick={() => setOpen((o) => o && { ...o, file: undefined })}>Back to {info.path}</button>}</main>;
   }
 
-  const changed = files.filter((f) => textOf(f.path) !== f.saved).map((f) => ({ ...f, text: textOf(f.path) }));
+  const changed = all.filter((f) => textOf(f.path) !== f.saved).map((f) => ({ ...f, text: textOf(f.path) }));
   const dirty = changed.length > 0;
   const serious = problems.filter((p) => p.serious);
   // What was just added is empty, which is no mistake: only when it is about to be saved.
-  const said = problems.filter((p) => tried || !p.unfinished);
+  // In the JSON, the line under it already says what is wrong while someone types.
+  const said = problems.filter((p) => tried || (!asJson && !p.unfinished));
   const wrong = said.filter((p) => p.serious);
   const where = site.local ? '' : ` to ${site.branch}`;
   const save = async (message: string) => {
@@ -175,7 +210,7 @@ export function SettingsView({ site, open, setOpen, panel: wanted, onPanel, onSa
     onPanel(id);
   };
   const props: PanelProps = {
-    site, info, raw, collections, elsewhere, disabled: !site.canPush,
+    site, info, raw: raw ?? {}, collections, elsewhere, disabled: !site.canPush,
     file, sources,
     scripts: open.scripts ?? {},
     onScript: (path, edit) => setOpen((o) => {
@@ -206,7 +241,7 @@ export function SettingsView({ site, open, setOpen, panel: wanted, onPanel, onSa
       {!site.canPush && <p className="notice">You can look, but not change anything: you have no write access to this repository.</p>}
       <div className="settings-body">
         <nav className="settings-nav" aria-label="Part of the settings">
-          {[...new Set(panels.map((p) => p.group))].map((group) => (
+          {[...new Set(panels.filter((p) => p.group).map((p) => p.group))].map((group) => (
             <div key={group} role="group" aria-label={group}>
               <p>{group}</p>
               {panels.filter((p) => p.group === group).map(({ id, label, icon: Icon }) => <button key={id} aria-current={id === panel ? 'page' : undefined} onClick={() => toPanel(id)}><Icon size={16} aria-hidden /> {label}</button>)}
@@ -217,6 +252,14 @@ export function SettingsView({ site, open, setOpen, panel: wanted, onPanel, onSa
           <div className="settings-title">
             <h2>{shown.label}</h2>
             <p className="hint">{shown.hint}</p>
+            {asJson && all.length > 1 && (
+              <div className="settings-files">
+                <label htmlFor="settings-json-file" className="hint">File</label>
+                <select id="settings-json-file" value={file} onChange={(e) => setOpen((o) => o && { ...o, file: e.target.value })}>
+                  {all.map((f) => <option key={f.path} value={f.path}>{f.path}{textOf(f.path) !== f.saved ? ' (changed)' : ''}</option>)}
+                </select>
+              </div>
+            )}
             {holders.length > 1 && (
               <div className="settings-files">
                 <label htmlFor="settings-file" className="hint">This site has these in {holders.length} files. Showing</label>
@@ -226,13 +269,13 @@ export function SettingsView({ site, open, setOpen, panel: wanted, onPanel, onSa
               </div>
             )}
           </div>
-          {panel !== 'ai' && said.length > 0 && (
+          {panel !== 'ai' && panel !== 'app' && said.length > 0 && (
             <div ref={notice} tabIndex={-1} className={wrong.length > 0 ? 'notice bad' : 'notice'} role="group" aria-label="Problems">
               {wrong.length > 0 ? 'This has to be right before you can save:' : 'Worth a look:'}
               <ul>{(wrong.length > 0 ? wrong : said).map((p, i) => <li key={i}>{p.text}</li>)}</ul>
             </div>
           )}
-          {Editor ? <Editor key={`${panel} ${file}`} {...props} /> : panel === 'ai' ? <AiSettings /> : <AllSettings {...props} search={search} onPanel={(label) => toPanel(panels.find((p) => p.label === label)?.id ?? 'general')} />}
+          {Editor ? <Editor key={`${panel} ${file}`} {...props} /> : panel === 'ai' ? <AiSettings /> : panel === 'app' ? app : asJson ? <JsonEditor key={file} path={file} value={current} readOnly={!site.canPush} nonce={nonce} at={form === 'scripts' ? SCRIPTS : PANELS.find((p) => p.id === form)?.key} onChange={(text) => props.onEdit(() => text)} /> : <AllSettings {...props} search={search} onPanel={(label) => toPanel(panels.find((p) => p.label === label)?.id ?? 'general')} />}
         </div>
       </div>
       {dirty && (

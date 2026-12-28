@@ -7,10 +7,11 @@ import { previewPath } from '../core/create';
 import { afterMove, movedTo, nameFromTitle, placesFor, translationsOf, unitOf } from '../core/move';
 import { isInside } from '../core/paths';
 import type { Script, Site, SiteConfig } from '../core/types';
-import { getPage, movePage, pinPage } from './api';
+import { getPage, movePage, pinPage, showInFolder } from './api';
 import type { PendingRun } from './App';
 import { Confirm } from './Confirm';
 import type { Summary } from './ContentList';
+import { filesIn } from './FolderMenu';
 
 const typeOf = (page: Summary | undefined, config: SiteConfig) => config.contentTypes.find((t) => t.name === page?.type);
 /** Where a page is on the site, if its file were at `path`. */
@@ -29,6 +30,7 @@ interface MenuProps {
   scripts: Script[];
   onClose: () => void;
   onOpen: (path: string) => void;
+  onTab: (path: string) => void;
   onCreate: (path: string, text: string) => void;
   onRun: (run: PendingRun) => void;
   onPins: (pins: string[]) => void;
@@ -36,7 +38,7 @@ interface MenuProps {
   onDelete?: (page: Summary) => void;
 }
 
-export function PageMenu({ site, page, pages, unsaved, button, scripts, onClose, onOpen, onCreate, onRun, onPins, onMove, onDelete }: MenuProps) {
+export function PageMenu({ site, page, pages, unsaved, button, scripts, onClose, onOpen, onTab, onCreate, onRun, onPins, onMove, onDelete }: MenuProps) {
   const { config } = site;
   const ref = useRef<HTMLDivElement>(null);
   const [error, setError] = useState('');
@@ -59,8 +61,11 @@ export function PageMenu({ site, page, pages, unsaved, button, scripts, onClose,
     const at = button.getBoundingClientRect();
     const { offsetWidth: w, offsetHeight: h } = box;
     const below = at.bottom + 4 + h <= innerHeight - 8;
-    box.style.top = `${below ? at.bottom + 4 : Math.max(8, Math.min(at.top - h - 4, innerHeight - h - 8))}px`;
-    box.style.left = `${Math.max(8, Math.min(at.right - w, innerWidth - w - 8))}px`;
+    // Never over its own button: a second click there would be for what lies on top of it.
+    const beside = !below && at.top - h - 4 < 8;
+    const left = !beside ? at.right - w : at.right + 4 + w <= innerWidth - 8 ? at.right + 4 : at.left - w - 4;
+    box.style.top = `${below ? at.bottom + 4 : beside ? Math.max(8, Math.min(at.top, innerHeight - h - 8)) : at.top - h - 4}px`;
+    box.style.left = `${Math.max(8, Math.min(left, innerWidth - w - 8))}px`;
   }, [button, error]);
   useEffect(() => {
     const box = ref.current!;
@@ -106,11 +111,13 @@ export function PageMenu({ site, page, pages, unsaved, button, scripts, onClose,
       }}
     >
       <button onClick={then(() => onOpen(page.path))}>Open</button>
+      <button onClick={then(() => onTab(page.path))}>Open in new tab</button>
       {site.pins && page.published && <button onClick={attempt(async () => {
         const { pins } = await pinPage(site, page.path, !pinned);
         return () => onPins(pins);
       })}>{pinned ? 'Unpin' : 'Pin'}</button>}
       {config.websiteHost && page.published && <a href={config.websiteHost.replace(/\/$/, '') + addressOf(page, config)} target="_blank" rel="noreferrer" onClick={then(() => {})}>Open on the website <ExternalLink size={13} aria-hidden /></a>}
+      {site.local && page.published && <button onClick={attempt(async () => (await showInFolder(site, page.path), () => {}))}>Show in {filesIn(site.local.platform)}</button>}
       {canMove && (
         <>
           <hr />

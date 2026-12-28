@@ -1,5 +1,6 @@
 // Image paths: from what's written in a file to the file in the repo, and back.
 
+import { readJsonc, setAt } from './jsonc';
 import type { ContentType, MediaMeta, SiteConfig } from './types';
 import { basename, dirname, extname, isInside, isMedia, isSafePath, join, relative } from './paths';
 
@@ -137,12 +138,8 @@ export function uploadPath(folder: string, name: string, exists: (path: string) 
 /** Look up titles, alt texts and captions in the extension's media database, which nests
  *  lower-case folder names. */
 export function mediaMeta(text: string | undefined, root: string): (path: string) => MediaMeta | undefined {
-  let db: Record<string, unknown> = {};
-  try {
-    db = (text && JSON.parse(text)) || {};
-  } catch {
-    // Without it, images only miss their saved captions.
-  }
+  // Without it, images only miss their saved captions.
+  const db = (text && readDatabase(text)) || {};
   return (path) => {
     let node: unknown = db;
     for (const part of (root ? path.slice(root.length + 1) : path).toLowerCase().split('/')) {
@@ -159,29 +156,12 @@ export function mediaMeta(text: string | undefined, root: string): (path: string
 type Node = Record<string, unknown>;
 const isNode = (v: unknown): v is Node => !!v && typeof v === 'object' && !Array.isArray(v);
 const keysOf = (path: string, root: string) => (root ? path.slice(root.length + 1) : path).toLowerCase().split('/');
-const written = (db: Node, text: string) => JSON.stringify(db, null, /\n([ \t]+)/.exec(text)?.[1]);
 
 function readDatabase(text: string): Node | null {
-  try {
-    const db: unknown = JSON.parse(text);
-    return isNode(db) ? db : null;
-  } catch {
-    return null;
-  }
+  const db = readJsonc(text);
+  return isNode(db) ? db : null;
 }
 
-/** Put something in the database at the place of an image. */
-function putAt(db: Node, path: string[], value: Node): boolean {
-  if (path.includes('__proto__')) {
-    return false;
-  }
-  let node = db;
-  for (const part of path.slice(0, -1)) {
-    node = (node[part] = Object.hasOwn(node, part) && isNode(node[part]) ? node[part] : {}) as Node;
-  }
-  node[path.at(-1)!] = value;
-  return true;
-}
 const findIn = (db: Node, path: string[]) => path.reduce<unknown>((n, k) => (isNode(n) && Object.hasOwn(n, k) ? n[k] : undefined), db);
 
 /** The database with what it has about `from` also at `to`, or null when there is nothing to copy.
@@ -192,12 +172,10 @@ export function copyMediaMeta(text: string, root: string, from: string, to: stri
   if (!db || !isNode(found)) {
     return null;
   }
-  const old = keysOf(from, root);
-  const holder = findIn(db, old.slice(0, -1));
-  if (move && isNode(holder)) {
-    delete holder[old.at(-1)!];
-  }
-  return putAt(db, keysOf(to, root), found) ? written(db, text) : null;
+  // In the text itself, so that comments in it stay.
+  const next = move ? setAt(text, keysOf(from, root), undefined) : text;
+  const at = keysOf(to, root);
+  return at.includes('__proto__') ? null : setAt(next, at, found);
 }
 
 /** The database with other details for an image. Null when the file can't be read, or the path can't be used. */
@@ -218,5 +196,5 @@ export function setMediaMeta(text: string | undefined, root: string, path: strin
       delete next[name];
     }
   }
-  return putAt(db, keys, next) ? written(db, text?.trim() || '{\n  }') : null;
+  return keys.includes('__proto__') ? null : setAt(text?.trim() || '{}', keys, next);
 }

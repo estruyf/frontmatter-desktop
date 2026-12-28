@@ -1,23 +1,30 @@
-import { ArrowLeft, CalendarDays, ChartColumn, CloudDownload, CloudUpload, Send, Database, FileText, Image, LogOut, MonitorPlay, Puzzle, Save, Search, Settings, Tags } from 'lucide-react';
+import { ArrowLeft, CalendarDays, FileDiff, ChartColumn, CloudDownload, CloudUpload, Send, Database, FileText, Image, LogOut, MonitorPlay, Puzzle, Save, Search, Settings, Tags } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { THEMES } from '../core/preferences';
 import { frontMatterHead, parseFile, sameValue } from '../core/frontmatter';
 import { afterMove } from '../core/move';
 import { contentTypeFor } from '../core/fields';
 import { scriptsFor } from '../core/scripts';
 import type { DraftFile, FrontMatterData, GitState, PageFile, Script, Site } from '../core/types';
 import { AiProvider } from './ai';
-import { ApiError, getGit, getSite, pullGit, type Ref, signOut, trustFolder } from './api';
+import { ApiError, getGit, getSite, pullGit, type Ref, signOut, type SyncStep, trustFolder } from './api';
+import { AppSettings, THEME_NAMES } from './AppSettings';
 import { Boundary } from './Boundary';
 import { CalendarView } from './CalendarView';
+import { ChangesView } from './ChangesView';
+import { Beside } from './Beside';
 import { ContentList, type ListQuery, type OnQuery, summarise } from './ContentList';
 import { type DataEdit, DataView } from './DataView';
 import { Editor } from './Editor';
 import { Extensions, ExtensionsNotice } from './extensibility';
+import { FolderMenu, waysOut } from './FolderMenu';
 import { Guide } from './Guide';
 import { MediaView } from './MediaView';
-import { type Command, Palette, PALETTE_KEY, isMac } from './Palette';
+import { PageTabs, TabPage } from './PageTabs';
+import { type Command, Palette, PALETTE_KEY, isMac, isSettingsKey, ONLY_COMMANDS } from './Palette';
 import { dataOf, type Published } from './publish';
 import { PublishDialog } from './PublishDialog';
+import { prefer, usePreferences } from './preferences';
 import { forget, recall, recentKey, remember } from './remember';
 import { restoreDraft, useRecovery } from './recovery';
 import { RepoPicker } from './RepoPicker';
@@ -27,8 +34,10 @@ import { type OpenSettings, PANELS, SettingsView } from './SettingsView';
 import { SetupView } from './SetupView';
 import { SiteView } from './SiteView';
 import { SnippetsView } from './SnippetsView';
-import { SyncDialog, told } from './SyncDialog';
+import { type Choice, EVERYTHING, told } from './sync';
+import { SyncDialog } from './SyncDialog';
 import { InsightsView } from './InsightsView';
+import { add, nextTo, NO_TABS, only, rename, step, type Tabs, visit as withPage } from './tabs';
 import { TaxonomyView } from './TaxonomyView';
 import type { Upload } from './images';
 import { type Target, useWorkspace } from './workspace';
@@ -43,6 +52,8 @@ interface Route extends ListQuery {
   year?: string;
   /** The month that is open in the calendar. */
   month?: string;
+  /** The site's own filters of the content list, as `name=value` pairs. */
+  by?: string;
   file?: string;
 }
 const readRoute = (): Route => Object.fromEntries(new URLSearchParams(location.search));
@@ -52,6 +63,7 @@ const address = (route: Route) => {
 };
 const refOf = (repo: string, branch?: string): Ref => ({ owner: repo.split('/')[0], repo: repo.split('/')[1], branch });
 const RECENT = 8;
+const tabsKey = (user: string, repo: string, branch = '') => `tabs:${user} ${repo}@${branch}`;
 const LOOK_EVERY = 15 * 60_000;
 /** In a narrow window the tabs scroll sideways, and the one you are on can be out of sight. */
 const inView = (tab: HTMLElement | null) => tab?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -68,9 +80,17 @@ const VIEWS = [
   ['settings', 'Settings', Settings],
 ] as const;
 
+declare global {
+  interface Window {
+    frontMatterTabs?: { close: () => boolean };
+  }
+}
+
 export interface PendingRun {
   script: Script;
   targets: Target[];
+  /** The field whose button started it: what the script gives goes in there. */
+  field?: string;
 }
 
 /** `local`: the desktop app, where a site is a folder on this computer. */
@@ -85,10 +105,18 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
   /** In the desktop app: what Git knows about the folder. */
   const [git, setGit] = useState<GitState | null>(null);
   const [syncing, setSyncing] = useState(false);
+  const [choice, setChoice] = useState<Choice>(EVERYTHING);
   /** Whether to ask now and then if others published something. */
   const [looks, setLooks] = useState(() => stored('look-for-changes', true));
+  const changeLooks = (on: boolean) => (setLooks(on), store('look-for-changes', on));
+  const { theme } = usePreferences();
   const [creating, setCreating] = useState(false);
-  const [finding, setFinding] = useState(false);
+  /** What is typed in the search of the title bar when it opens. */
+  const [finding, setFinding] = useState<string | null>(null);
+  const [kept, setKept] = useState<Tabs>(NO_TABS);
+  /** The page to read next to the one that is shown. */
+  const [beside, setBeside] = useState<string | null>(null);
+  const [choosingBeside, setChoosingBeside] = useState(false);
   const [pulling, setPulling] = useState(false);
   /** What getting the latest did. Also shown next to unsaved edits, so it goes away by itself. */
   const [pulled, setPulled] = useState('');
@@ -165,14 +193,17 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
     const timer = setTimeout(() => settle.current === write && write(), 300);
     settle.current = write;
   };
-  // Where "All content" goes back to.
+  // Where "All content" goes back to, or the changes when a page was opened from there.
   const list = useRef<Route>({});
   useEffect(() => {
-    if (!file && view === 'content') {
+    if (!file && (view === 'content' || view === 'changes')) {
       list.current = route;
+    } else if (!file && list.current.view) {
+      list.current = {};
     }
   }, [route, file, view]);
-  const backToList = () => go(list.current.repo === repo && list.current.branch === branch ? list.current : { repo, branch });
+  const cameFrom = list.current.repo === repo && list.current.branch === branch ? list.current : { repo, branch };
+  const backToList = () => go(cameFrom);
 
   const place = `${repo ?? ''}@${branch ?? ''}`;
   // Every read of the folder can have found other files, and so can coming back to the window.
@@ -226,10 +257,11 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
   }, [linked, looks, place]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((isMac() ? e.metaKey && !e.ctrlKey : e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'p') {
+      if ((isMac() ? e.metaKey && !e.ctrlKey : e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'p') {
         // Also when it can't open now: nobody means to print this window.
         e.preventDefault();
-        setFinding((on) => on || !document.querySelector('dialog[open]'));
+        const typed = e.shiftKey ? ONLY_COMMANDS : '';
+        setFinding((on) => on ?? (document.querySelector('dialog[open]') ? null : typed));
       }
     };
     addEventListener('keydown', onKey);
@@ -285,6 +317,9 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
     setDataEdit(null);
     setSettings(null);
     setPublishing(false);
+    setChoice(EVERYTHING);
+    setKept(repo ? stored(tabsKey(user, repo, branch), NO_TABS) : NO_TABS);
+    setBeside(null);
     setPullError(null);
     setPulled('');
     setPublished('');
@@ -353,6 +388,34 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
     }
   }, [opened, repo, user]);
 
+  const changeTabs = useCallback((change: (tabs: Tabs) => Tabs) => setKept((now) => {
+    const next = change(now);
+    if (next !== now && repo) {
+      store(tabsKey(user, repo, branch), next);
+    }
+    return next;
+  }), [user, repo, branch]);
+  // The page that is shown always has a tab, also after going back or forward to it.
+  const tabs = opened ? withPage(kept, opened) : kept;
+  useEffect(() => {
+    if (opened) {
+      changeTabs((now) => withPage(now, opened));
+    } else if (!file) {
+      // One page without a tab bar is closed by leaving it.
+      changeTabs((now) => (now.paths.length === 1 && now.loose === now.paths[0] ? NO_TABS : now));
+    }
+  }, [opened, file, changeTabs]);
+  const exists = (path: string) => pages.some((p) => p.path === path);
+  const openTabs = only(tabs, exists);
+  const tabBar = openTabs.paths.length > 1 || (!file && openTabs.paths.length === 1 && openTabs.loose === null);
+  useEffect(() => {
+    // Pages that were deleted. Only when the site is read again: a page that gets another name
+    // is not in it for a moment.
+    if (checked === place) {
+      changeTabs((now) => only(now, exists));
+    }
+  }, [site, checked, place]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const onSaved: Saved = (files, shas = {}) => {
     changes.current++;
     setSite((s) => s && afterSave(s, files, shas));
@@ -405,6 +468,78 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
     }
   };
 
+  /** Whether the click that is handled now asks for a tab of its own. */
+  const asksTab = useRef(false);
+  const openFile = (path: string) => {
+    if (asksTab.current) {
+      asksTab.current = false;
+      return openTab(path, !!file);
+    }
+    go({ repo, branch, file: path });
+  };
+  /** In a tab of its own. From a list it stays behind, so that one can go on choosing. */
+  const openTab = (path: string, show: boolean) => {
+    changeTabs((now) => add(opened ? withPage(now, opened) : now, path, opened));
+    if (show) {
+      go({ repo, branch, file: path });
+    }
+  };
+  const closeTab = (path: string) => {
+    const next = nextTo(openTabs, path);
+    changeTabs((now) => only(now, (p) => p !== path));
+    if (path === file) {
+      if (next) {
+        go({ repo, branch, file: next });
+      } else {
+        backToList();
+      }
+    }
+  };
+  // The usual shortcut for settings, for those of the app.
+  const toAppSettings = useRef(() => {});
+  toAppSettings.current = () => site?.local && go({ repo, branch, view: 'settings', panel: 'app' });
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (isSettingsKey(e) && !document.querySelector('dialog[open]')) {
+        e.preventDefault();
+        toAppSettings.current();
+      }
+    };
+    addEventListener('keydown', onKey);
+    return () => removeEventListener('keydown', onKey);
+  }, []);
+  const keys = useRef<{ step: (by: 1 | -1) => boolean; close: () => boolean }>({ step: () => false, close: () => false });
+  keys.current = {
+    step: (by) => {
+      const next = tabBar && !document.querySelector('dialog[open]') ? step(openTabs, opened, by) : undefined;
+      if (next && next !== file) {
+        go({ repo, branch, file: next });
+      }
+      return !!next;
+    },
+    close: () => {
+      if (!opened || openTabs.paths.length < 2 || document.querySelector('dialog[open]')) {
+        return false;
+      }
+      closeTab(opened);
+      return true;
+    },
+  };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Tab' && e.ctrlKey && !e.metaKey && !e.altKey && keys.current.step(e.shiftKey ? -1 : 1)) {
+        e.preventDefault();
+      }
+    };
+    addEventListener('keydown', onKey, true);
+    // The window of the desktop app asks this first when it gets the shortcut to close.
+    window.frontMatterTabs = { close: () => keys.current.close() };
+    return () => {
+      removeEventListener('keydown', onKey, true);
+      delete window.frontMatterTabs;
+    };
+  }, []);
+
   if (!repo) {
     return <RepoPicker onPick={(r) => go({ repo: `${r.owner}/${r.name}` })} />;
   }
@@ -415,7 +550,6 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
     ...site.drafts.filter((d) => !drafts[d.path]).map(({ path }) => ({ path })),
   ];
   const edited = changed.some((c) => 'draft' in c);
-  const openFile = (path: string) => go({ repo, branch, file: path });
   const counts: Record<string, number | undefined> = site
     ? { content: pages.length, media: site.media.length, snippets: site.config.snippets.length, data: site.config.dataFiles.length }
     : {};
@@ -447,23 +581,57 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
       setPulling(false);
     }
   };
+  const showChanges = () => go({ repo, branch, view: 'changes' });
+  /** The same for the dialog and the page with all changes. */
+  const sending = (from: Site) => ({
+    site: from,
+    unsaved: changed.length,
+    choice,
+    onChoice: setChoice,
+    onDone: (state: GitState, steps: SyncStep[]) => {
+      setGit(state);
+      setChoice(EVERYTHING);
+      setPublished(told(steps, state));
+      if (steps.some((s) => s.received > 0)) {
+        // Pages from others are on disk now.
+        void received(from);
+      }
+    },
+    onUndone: (state: GitState) => {
+      setGit(state);
+      void received(from);
+    },
+  });
   const commands = (from: Site): Command[] => {
     const recent = stored<string[]>(recentKey(user, repo), []);
     const summaries = pages.map((p) => summarise(p, from)).sort((a, b) => (recent.indexOf(a.path) + 1 || 99) - (recent.indexOf(b.path) + 1 || 99));
     const current = file ? drafts[file] : undefined;
     const data = current && dataOf(current);
-    const page = (path: string, label: string): Command => ({ id: `page ${path}`, label, kind: 'Page', hint: path, first: recent.includes(path), run: () => openFile(path) });
+    const page = (path: string, label: string): Command => ({ id: `page ${path}`, label, kind: 'Page', hint: path, first: recent.includes(path), run: (tab) => (tab ? openTab(path, true) : openFile(path)) });
     return [
       ...summaries.filter((p) => recent.includes(p.path) && p.path !== file).map((p) => page(p.path, p.title)),
       ...(from.canPush ? [{ id: 'new', label: 'New page', kind: 'Action', first: true, run: () => (go({ repo, branch }), setCreating(true)) }] : []),
-      ...(from.local && git?.git ? [{ id: 'publish', label: 'Publish', kind: 'Action', hint: 'Look at your changes and send them', first: true, run: () => (setPublished(''), setSyncing(true)) }] : []),
+      ...(from.local && git?.git ? [{ id: 'publish', label: 'Publish', kind: 'Action', hint: 'Look at your changes and send them', first: true, run: () => (setPublished(''), setSyncing(true)) }, { id: 'changes', label: 'View all changes', kind: 'Action', hint: 'Everything you did not publish yet, below each other', first: true, run: showChanges }] : []),
       ...(from.local && git?.repos.some((r) => r.remote) ? [{ id: 'latest', label: 'Get latest', kind: 'Action', hint: 'Bring in what others published', first: true, run: () => void getLatest(from) }] : []),
       ...(data && workspace.available ? scriptsFor(from.config.scripts, contentTypeFor(data, file!, from.config)).map((s, i): Command => ({ id: `script ${i}`, label: s.title, kind: 'Script', hint: 'For this page', run: () => setRun({ script: s, targets: [{ path: file!, data }] }) })) : []),
+      ...(from.local ? waysOut(from).map((w): Command => ({ id: `folder ${w.label}`, label: w.label, kind: 'Action', hint: from.local!.folder, run: () => void w.run().catch((e: Error) => setStale(e.message)) })) : []),
       ...VIEWS.filter(([id]) => id !== 'site' || workspace.available).map(([id, label]): Command => ({ id: `view ${id}`, label, kind: 'Screen', first: true, run: () => go({ repo, branch, view: id === 'content' ? undefined : id }) })),
       ...PANELS.filter((p) => !p.local || from.local).map((p): Command => ({ id: `panel ${p.id}`, label: p.label, kind: 'Settings', hint: p.hint, run: () => go({ repo, branch, view: 'settings', panel: p.id }) })),
+      ...(from.local ? THEMES.filter((t) => t !== theme).map((t): Command => ({ id: `theme ${t}`, label: `Colors: ${THEME_NAMES[t][0].toLowerCase()}`, kind: 'Settings', hint: t === 'system' ? 'Light or dark mode, as the computer is' : `${THEME_NAMES[t][0]} mode`, run: () => void prefer({ theme: t }).catch((e: Error) => setStale(e.message)) })) : []),
       ...summaries.filter((p) => !recent.includes(p.path)).map((p) => page(p.path, p.title)),
       { id: 'leave', label: local ? 'Open another site' : 'Open another repository', kind: 'Action', run: leaveSite },
     ];
+  };
+  /** What can be read next to this page: what is open first, then what was opened before. */
+  const toRead = (from: Site): Command[] => {
+    const known = [...openTabs.paths, ...stored<string[]>(recentKey(user, repo), [])];
+    const place = (path: string) => known.indexOf(path) + 1 || Infinity;
+    return pages.filter((p) => p.path !== file).map((p) => summarise(p, from)).sort((a, b) => (place(a.path) === place(b.path) ? 0 : place(a.path) - place(b.path)))
+      .map((p) => ({ id: p.path, label: p.title, kind: openTabs.paths.includes(p.path) ? 'Open' : 'Page', hint: p.path, first: true, run: () => setBeside(p.path) }));
+  };
+  const titleOf = (from: Site, path: string): string => {
+    const data = drafts[path] && dataOf(drafts[path]);
+    return String((data && (data[from.config.seo.titleField] || data.title)) || summarise(pages.find((p) => p.path === path)!, from).title);
   };
   const behind = git?.repos.reduce((n, r) => n + r.behind, 0) ?? 0;
   const toPublish = git?.git ? git.repos.reduce((n, r) => n + r.changes.filter((c) => c.state !== 'folder').length, 0) : 0;
@@ -472,17 +640,28 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
   return (
     <AiProvider on={local}>
     <Extensions site={checked === place ? site : null} nonce={nonce} extended={extended}>
-    <div className="app">
+    <div className="app" onClickCapture={(e) => {
+      asksTab.current = isMac() ? e.metaKey : e.ctrlKey;
+      // Only for what this click opens itself.
+      setTimeout(() => (asksTab.current = false));
+    }}>
       <div className="header">
       <header className="bar">
+        <div className="bar-start">
         <button className="crumb" onClick={leaveSite} title={local ? 'Choose another site' : 'Choose another repository'}>
           <img src="/icon.svg" alt="" width={24} height={24} />
           <span>{site?.local?.name ?? (local ? '' : repo)}</span>
         </button>
         {site && !(site.local && site.branch === 'local') && <span className="pill" title={site.local ? 'The branch this folder is on' : 'Saves go to this branch'}>{site.branch}</span>}
         {site && checked !== place && !stale && <span className="muted text checking" role="status">Checking for changes…</span>}
-        <span className="grow" />
-        {site && <button className="ghost" aria-label="Go to…" title={`Go to a page, a setting or an action (${PALETTE_KEY()})`} onClick={() => setFinding(true)}><Search size={17} /></button>}
+        </div>
+        {site && (
+          <button className="command-box" aria-label="Search or run a command" title={`Go to a page, a setting or an action (${PALETTE_KEY()})`} onClick={() => setFinding('')}>
+            <Search size={15} aria-hidden /> <span>Search or run a command</span> <kbd aria-hidden>{PALETTE_KEY()}</kbd>
+          </button>
+        )}
+        <div className="bar-end">
+        {site?.local && <FolderMenu site={site} />}
         {site && workspace.available && workspace.state !== 'off' && (
           <button className="ghost running" onClick={() => go({ repo, branch, view: 'site' })} title="Show the running site">
             <span className={`dot ${workspace.state}`} /> <span className="text">{{ busy: 'Starting…', running: 'Site running', failed: 'Site stopped' }[workspace.state]}</span>
@@ -501,7 +680,7 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
             <CloudDownload size={16} /> <span className="text">{pulling ? 'Getting the latest…' : 'Get latest'}</span>{behind > 0 && <span className="count">{behind}</span>}
           </button>
         )}
-        {site?.local && git?.git && (
+        {site?.local && git?.git && (file || view !== 'changes') && (
           <button className={`button ${changed.length === 0 && (toPublish > 0 || waiting) ? 'primary' : ''}`} onClick={() => (setPublished(''), setSyncing(true))} title="Send your changes to the site's repository, and get what is new there">
             <Send size={16} /> <span className="text">Publish</span>{toPublish > 0 && <span className="count">{toPublish}</span>}
           </button>
@@ -516,11 +695,12 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
         }}>
           <LogOut size={16} />
         </button>}
+        </div>
       </header>
       {site && (
         <nav className="views" aria-label="Dashboards">
           {file ? (
-            <button className="back" onClick={backToList}><ArrowLeft size={16} /> All content</button>
+            <button className="back" onClick={backToList}><ArrowLeft size={16} /> {cameFrom.view === 'changes' ? 'All changes' : 'All content'}</button>
           ) : (
             VIEWS.filter(([id]) => id !== 'site' || workspace.available).map(([id, label, Icon]) => (
               <button key={id} ref={view === id ? inView : undefined} aria-current={view === id ? 'page' : undefined} onClick={() => go({ repo, branch, view: id === 'content' ? undefined : id })}>
@@ -528,7 +708,23 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
               </button>
             ))
           )}
+          {!file && view === 'changes' && <button ref={inView} aria-current="page"><FileDiff size={16} /> Changes {toPublish > 0 && <span className="muted">{toPublish}</span>}</button>}
         </nav>
+      )}
+      {site && tabBar && (
+        <PageTabs
+          tabs={openTabs.paths.map((path) => ({ path, title: titleOf(site, path), unsaved: unsavedPages.includes(path) }))}
+          shown={opened}
+          onShow={(path) => path !== file && go({ repo, branch, file: path })}
+          onClose={closeTab}
+          onCloseOthers={(path) => {
+            changeTabs((now) => only(now, (p) => p === path));
+            if (file && file !== path) {
+              go({ repo, branch, file: path });
+            }
+          }}
+          onBeside={opened ? setBeside : undefined}
+        />
       )}
       </div>
       {recovery.failed && <p className="notice bad old" role="alert">Local recovery is unavailable. Save your changes to GitHub before leaving.</p>}
@@ -548,7 +744,8 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
           </div>
         </div>
       ))}
-      {site?.local && site.local.asksTrust.length > 0 && (
+      {/* Not from the copy of last time: it can have been answered since. */}
+      {site?.local && checked === place && site.local.asksTrust.length > 0 && (
         <div className="notice old" role="note" aria-label="Trust this folder">
           <span>This site has code of its own: {site.local.asksTrust.join(', and ')}. Only allow that for a site you know.</span>
           <button className="button" onClick={() => void trustFolder(site).then(() => (unsaved ? check(place, refOf(repo, branch), site) : location.reload()))}>Trust this folder</button>
@@ -567,6 +764,17 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
           <button className="button" onClick={() => void check(place, refOf(repo, branch), site)}>Try again</button>
         </div>
       )}
+      {site && !error && (tabBar ? openTabs.paths : openTabs.paths.filter((p) => p === opened)).map((path) => (
+        <TabPage key={path} shown={path === opened}>
+          {path === opened && open && (
+            <Editor site={site} checked={checked === place} page={open} draft={drafts[path]} localSaved={!!drafts[path] && recovery.saved[path] === drafts[path]} setDraft={setDraft} setStored={setStored} onSaved={onSaved} nonce={nonce} workspace={workspace} onRun={setRun} onGone={() => closeTab(path)} onReload={() => void check(place, refOf(repo, branch), site)}
+              beside={beside && beside !== path && exists(beside) ? <Beside key={beside} site={site} path={beside} draft={drafts[beside]} setDraft={setDraft} onOpen={() => openTab(beside, true)} onClose={() => setBeside(null)} /> : undefined}
+              onChooseBeside={() => setChoosingBeside(true)}
+              onCloseBeside={() => setBeside(null)}
+            />
+          )}
+        </TabPage>
+      ))}
       <Boundary key={`${view} ${file ?? ''}`}>
       {error?.setup ? (
         <SetupView place={{ owner: repo.split('/')[0], repo: repo.split('/')[1], branch }} onDone={() => setAttempt((n) => n + 1)} onLeave={() => go({})} />
@@ -589,9 +797,7 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
           <p>“{file}” is not part of this site’s content.</p>
           <button className="button" onClick={() => go({ repo, branch })}>All content</button>
         </div>
-      ) : open ? (
-        <Editor key={open.path} site={site} checked={checked === place} page={open} draft={drafts[open.path]} localSaved={!!drafts[open.path] && recovery.saved[open.path] === drafts[open.path]} setDraft={setDraft} setStored={setStored} onSaved={onSaved} nonce={nonce} workspace={workspace} onRun={setRun} onGone={() => go({ repo, branch })} onReload={() => void check(place, refOf(repo, branch), site)} />
-      ) : view === 'media' ? (
+      ) : open ? null : view === 'media' ? (
         <MediaView site={site} query={route} onQuery={onQuery} onSaved={onSaved} canRun={workspace.available} onRun={setRun} unsaved={unsavedPages} onOpenPage={openFile} onReload={() => received(site)} />
       ) : view === 'calendar' ? (
         <CalendarView site={site} pages={pages} month={route.month} onMonth={(month) => go({ repo, branch, view: 'calendar', month })} onOpen={openFile} />
@@ -604,7 +810,10 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
       ) : view === 'insights' ? (
         <InsightsView site={site} pages={pages} year={route.year} onYear={(year) => go({ repo, branch, view: 'insights', year })} onOpen={openFile} />
       ) : view === 'settings' ? (
-        <SettingsView site={site} open={settings} setOpen={setSettings} panel={route.panel} onPanel={(panel) => go({ repo, branch, view: 'settings', panel })} onSaved={onSettings} />
+        <SettingsView site={site} open={settings} setOpen={setSettings} panel={route.panel} onPanel={(panel) => go({ repo, branch, view: 'settings', panel })} onSaved={onSettings} nonce={nonce}
+          app={<AppSettings looks={looks} onLooks={changeLooks} onStart={(id) => setSite((s) => s && (s.local ? { ...s, local: { ...s.local, first: s.repo === id } } : s))} />} />
+      ) : view === 'changes' && site.local ? (
+        <ChangesView {...sending(site)} onOpen={openFile} onLost={setPullError} />
       ) : view === 'site' && workspace.available ? (
         <SiteView site={site} pages={pages} workspace={workspace} onRun={setRun} />
       ) : (
@@ -616,10 +825,16 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
           unsaved={unsavedPages}
           recent={stored(recentKey(user, repo), [])}
           onOpen={openFile}
-          onCreate={(path, text) => {
+          onTab={(path) => openTab(path, false)}
+          workspace={workspace}
+          onCreate={(path, text, made = []) => {
             setCreating(false);
             setDraft(path, () => freshDraft(null, text));
             openFile(path);
+            if (made.length > 0) {
+              // Such as an image a script made for this page.
+              void received(site);
+            }
           }}
           canRun={workspace.available}
           onRun={setRun}
@@ -632,6 +847,7 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
             store(key, stored<string[]>(key, []).map((p) => afterMove(p, from, to)));
             // They have no edits, so they are simply opened again under the new name.
             setDrafts((all) => Object.fromEntries(Object.entries(all).filter(([p]) => afterMove(p, from, to) === p)));
+            changeTabs((now) => rename(now, (p) => afterMove(p, from, to)));
             await received(site);
             setPublished(`It is now ${to}.`);
           }}
@@ -662,26 +878,22 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
       </Boundary>
       {syncing && site && (
         <SyncDialog
-          site={site}
-          unsaved={changed.length}
+          {...sending(site)}
           looks={looks}
-          onLooks={(on) => (setLooks(on), store('look-for-changes', on))}
-          onClose={() => setSyncing(false)}
-          onDone={(state, steps) => {
-            setGit(state);
-            setPublished(told(steps, state));
-            if (steps.some((s) => s.received > 0)) {
-              // Pages from others are on disk now.
-              void received(site);
-            }
-          }}
-          onUndone={(state) => {
-            setGit(state);
-            void received(site);
-          }}
+          onLooks={changeLooks}
+          onAll={() => (setSyncing(false), showChanges())}
+          onClose={() => (setSyncing(false), setChoice(EVERYTHING))}
         />
       )}
-      {finding && site && <Palette commands={commands(site)} onClose={() => setFinding(false)} />}
+      {finding !== null && site && (
+        <Palette
+          commands={commands(site)}
+          start={finding}
+          searchFor={(q) => ({ id: 'search', label: `Search all content for “${q}”`, kind: 'Search', hint: local ? 'In titles, tags and text' : 'In titles, tags and file names', run: () => go({ repo, branch, q }) })}
+          onClose={() => setFinding(null)}
+        />
+      )}
+      {choosingBeside && site && <Palette name="Open beside" label="Which page do you want to read next to this one?" commands={toRead(site)} onClose={() => setChoosingBeside(false)} />}
       {publishing && site && <PublishDialog site={site} changed={changed} onOpen={openFile} onPublished={onPublished} onClose={() => setPublishing(false)} />}
       {run && site && (
         <ScriptRun

@@ -29,7 +29,7 @@ export interface PanelProps {
   onEdit: (change: (text: string) => string, file?: string) => void;
   /** The file that is open, and every file a setting can be in: the main one first. */
   file: string;
-  sources: Array<{ path: string; raw: Raw }>;
+  sources: Array<{ path: string; text: string; raw: Raw }>;
   /** The code of scripts that was changed and not saved, and how to keep that. */
   scripts: Record<string, ScriptEdit>;
   onScript: (path: string, edit: ScriptEdit | null) => void;

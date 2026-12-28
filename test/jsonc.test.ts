@@ -1,6 +1,6 @@
 import { parse, type ParseError } from 'jsonc-parser';
 import { describe, expect, it } from 'vitest';
-import { addTo, setAt, swapWithNext } from '../src/core/jsonc';
+import { addTo, readJsonc, setAt, setTextAt, swapWithNext, textAt } from '../src/core/jsonc';
 
 const T = `{
   "list": [
@@ -19,6 +19,23 @@ const change = (after: string) => {
   const [a, b] = [T.split('\n'), after.split('\n')];
   return [a.filter((l) => !b.includes(l)), b.filter((l) => !a.includes(l))];
 };
+
+describe('JSON with comments', () => {
+  it('is read with comments and trailing commas, and nothing looser', () => {
+    expect(readJsonc('{ "a": [1, 2,], /* x */ } // y')).toEqual({ a: [1, 2] });
+    expect(readJsonc("{ a: 'x' }")).toBeUndefined();
+    expect(readJsonc('')).toBeUndefined();
+  });
+  it('shows and takes a value as it is written, with its comments', () => {
+    expect(textAt(T, ['list'])).toBe('[\n  { "a": 1, "b": ["x"] }, // one\n  { "a": 2 }, // two\n]');
+    expect(setTextAt(T, ['list'], textAt(T, ['list'])!)).toBe(T);
+    const next = setTextAt(T, ['list'], '// before\n[\n  { "a": 1 }, // uno\n] // after');
+    expect(next).toContain('  "list": [\n    { "a": 1 }, // uno\n  ],\n  "o"');
+    const added = setTextAt(T, ['new'], '{\n  // why\n  "x": 1,\n}');
+    expect(added).toContain('  "new": {\n    // why\n    "x": 1,\n  }\n}');
+    expect(readJsonc(added)).toMatchObject({ new: { x: 1 } });
+  });
+});
 
 describe('changing JSON with comments', () => {
   it('adds a line of its own, in the style of the one above', () => {

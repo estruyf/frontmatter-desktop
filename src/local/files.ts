@@ -1,7 +1,7 @@
 // A site's files in a folder on this computer: which ones there are, what they hold, and
 // writing them. Paths are relative to the folder and use `/`, as everywhere else in the app.
 
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { chmod, lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
@@ -17,7 +17,34 @@ export interface Entry {
 const SKIP = new Set(['.git', 'node_modules', '.astro', '.next', '.nuxt', '.svelte-kit', '.cache', '.wrangler', '.vercel', '.netlify', '.turbo', '.workspaces']);
 const MAX_FILES = 200_000;
 
-export const gitBinary = () => process.env.FM_GIT || 'git';
+/** On a Mac without Apple's developer tools, `/usr/bin/git` is there, but all it does is open an
+ *  installer: for every look at a folder again. So there it counts as not installed. */
+const developerTools = () => {
+  try {
+    return existsSync(execFileSync('/usr/bin/xcode-select', ['-p'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 }).trim());
+  } catch {
+    return false;
+  }
+};
+let tools = { there: false, at: -Infinity };
+
+/** The name or path of Git; null when it is not on this computer. */
+export function gitProgram(env: NodeJS.ProcessEnv = process.env, platform = process.platform, hasTools = () => {
+  // Once they are there they stay; until then someone can be installing them.
+  if (!tools.there && Date.now() - tools.at > 3000) {
+    tools = { there: developerTools(), at: Date.now() };
+  }
+  return tools.there;
+}): string | null {
+  if (env.FM_GIT) {
+    return env.FM_GIT;
+  }
+  const first = platform === 'darwin' ? (env.PATH ?? '').split(':').find((dir) => dir && existsSync(`${dir}/git`)) : undefined;
+  return first === '/usr/bin' && !hasTools() ? null : 'git';
+}
+
+/** For starting it. One that is not there fails as a missing program does. */
+export const gitBinary = () => gitProgram() ?? 'git-is-not-installed';
 
 /** Run Git in a folder. Resolves with what it printed, or null when it failed. */
 export function git(cwd: string, args: string[], { limit = 200_000_000, env }: { limit?: number; env?: NodeJS.ProcessEnv } = {}): Promise<string | null> {

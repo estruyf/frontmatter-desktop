@@ -1,7 +1,7 @@
 // How the text and the panel next to it share the window. The person's own choice, kept on
 // this computer for every site.
 
-import { Columns2, FileText, Focus, MonitorPlay, MoveHorizontal } from 'lucide-react';
+import { BookOpen, Columns2, FileText, Focus, MonitorPlay, MoveHorizontal } from 'lucide-react';
 import { type CSSProperties, type RefObject, useEffect, useRef, useState } from 'react';
 import { store, stored } from './site';
 
@@ -37,13 +37,21 @@ const GAP = 28;
 
 export function useLayout() {
   const [layout, setLayout] = useState<Layout>(() => ({ view: 'standard', before: 'standard', wide: false, side: null, previewSide: null, siteSide: null, typewriter: false, ...stored<Partial<Layout>>(KEY, {}) }));
-  const change = (next: Partial<Layout>) =>
-    setLayout((old) => {
-      const all = { ...old, ...next };
-      // Not the focus view: without the menu, a page that opens in it is a surprise.
-      store(KEY, { ...all, view: all.view === 'focus' ? all.before : all.view });
-      return all;
-    });
+  // Every tab has a view of its own. The widths are the same in all of them, so that nothing
+  // moves when going from one to the other.
+  useEffect(() => {
+    const follow = (e: Event) => setLayout((old) => ({ ...old, ...(e as CustomEvent<Partial<Layout>>).detail }));
+    addEventListener(KEY, follow);
+    return () => removeEventListener(KEY, follow);
+  }, []);
+  const change = (next: Partial<Layout>) => {
+    const all = { ...layout, ...next };
+    setLayout(all);
+    // Not the focus view: without the menu, a page that opens in it is a surprise.
+    store(KEY, { ...all, view: all.view === 'focus' ? all.before : all.view });
+    const { view: _, before: _before, ...shared } = next;
+    dispatchEvent(new CustomEvent(KEY, { detail: shared }));
+  };
   return [layout, change] as const;
 }
 
@@ -119,7 +127,7 @@ export function Divider({ panes, side, onChange }: { panes: RefObject<HTMLDivEle
 }
 
 /** Choose what is on the screen. The number of a view is also its shortcut. */
-export function ViewMenu({ view, views, wide, onView, onWide }: { view: View; views: ReadonlyArray<(typeof VIEWS)[number]>; wide: boolean; onView: (view: View) => void; onWide: (wide: boolean) => void }) {
+export function ViewMenu({ view, views, wide, onView, onWide, onBeside }: { view: View; views: ReadonlyArray<(typeof VIEWS)[number]>; wide: boolean; onView: (view: View) => void; onWide: (wide: boolean) => void; onBeside: () => void }) {
   const menu = useRef<HTMLDetailsElement>(null);
   const now = VIEWS.find((v) => v.id === view)!;
   const mac = /Mac/.test(navigator.platform);
@@ -131,7 +139,7 @@ export function ViewMenu({ view, views, wide, onView, onWide }: { view: View; vi
     const onKey = (e: KeyboardEvent) => {
       // With Cmd or Ctrl and Alt, the digits make headings.
       const pressed = mac ? e.metaKey && e.ctrlKey && !e.altKey : e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey;
-      const chosen = pressed && !document.querySelector('dialog[open]') && latest.current.views.find((v) => e.code === `Digit${VIEWS.indexOf(v) + 1}`);
+      const chosen = pressed && menu.current?.checkVisibility() && !document.querySelector('dialog[open]') && latest.current.views.find((v) => e.code === `Digit${VIEWS.indexOf(v) + 1}`);
       if (chosen) {
         e.preventDefault();
         latest.current.onView(chosen.id);
@@ -160,6 +168,7 @@ export function ViewMenu({ view, views, wide, onView, onWide }: { view: View; vi
             <kbd aria-hidden>{mac ? '⌃⌘' : 'Alt+'}{VIEWS.indexOf(v) + 1}</kbd>
           </button>
         ))}
+        <button onClick={() => (close(), onBeside())}><BookOpen size={16} aria-hidden /><span><strong>Another page…</strong><small>Read a second page next to this one</small></span></button>
         {(view === 'standard' || view === 'focus') && <button className="wide-toggle" aria-pressed={wide} disabled={view === 'focus'} onClick={() => (close(), onWide(!wide))}><MoveHorizontal size={16} aria-hidden /><span><strong>Use the full width</strong><small>Of the window, instead of a column in the middle</small></span></button>}
       </div>
     </details>

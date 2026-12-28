@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { setAt } from '../core/jsonc';
+import { readJsonc, setTextAt, textAt, setAt } from '../core/jsonc';
 import { Select, Switch, Text } from './Form';
 import { originOf } from '../core/settings';
 import { useTyped } from './typed';
@@ -41,6 +41,7 @@ export function AllSettings({ site, sources, file, disabled, onEdit, search, onP
   useEffect(() => void import('../core/settings-schema.json').then((m) => setSchema(m.default.settings as Setting[])), []);
 
   const origin = (key: string) => originOf(sources, key);
+  const write = (key: string, next: string | undefined, path: string) => onEdit((t) => (next === undefined ? setAt(t, [key], undefined) : setTextAt(t, [key], next)), path);
 
   if (!schema) {
     return <p className="hint" role="status">Opening…</p>;
@@ -72,7 +73,7 @@ export function AllSettings({ site, sources, file, disabled, onEdit, search, onP
                 {OWN[s.key] && (site.local || OWN[s.key] !== 'Scripts') ? (
                   <div className="field"><span className="label">{titleOf(s.key)}</span><p className="hint">{s.description} <button type="button" className="link" onClick={() => onPanel(OWN[s.key])}>Change this under “{OWN[s.key]}”</button></p></div>
                 ) : (
-                  <Control setting={s} value={value} disabled={disabled} onChange={set} />
+                  <Control setting={s} value={value} source={from && textAt(from.text, [s.key])} disabled={disabled} onChange={set} onText={(next) => write(s.key, next, target)} />
                 )}
                 <p className="hint setting-from">
                   <code>{s.key}</code>
@@ -92,7 +93,7 @@ export function AllSettings({ site, sources, file, disabled, onEdit, search, onP
             const from = sources.find((s) => s.raw[key] !== undefined)!;
             return (
               <div key={key} className="setting set" role="group" aria-label={key}>
-                <Json label={key} value={from.raw[key]} disabled={disabled} onChange={(next) => onEdit((t) => setAt(t, [key], next), from.path)} />
+                <Json label={key} value={from.raw[key]} source={textAt(from.text, [key])} disabled={disabled} onChange={(next) => write(key, next, from.path)} />
                 <p className="hint setting-from">in {from.path} <button type="button" className="link" disabled={disabled} onClick={() => onEdit((t) => setAt(t, [key], undefined), from.path)}>Remove</button></p>
               </div>
             );
@@ -113,13 +114,13 @@ const PATHS: Record<string, NonNullable<Parameters<typeof Text>[0]['pick']>> = {
   'frontMatter.templates.folder': { kind: 'folder' },
 };
 
-function Control({ setting: s, value, disabled, onChange }: { setting: Setting; value: unknown; disabled: boolean; onChange: (value: unknown) => void }) {
+function Control({ setting: s, value, source, disabled, onChange, onText }: { setting: Setting; value: unknown; source?: string; disabled: boolean; onChange: (value: unknown) => void; onText: (text: string | undefined) => void }) {
   const label = titleOf(s.key);
   const fallback = s.default;
   // A value of another kind than expected, such as a list where a text should be: as it is.
   const fits = value === undefined || (s.kind === 'boolean' ? typeof value === 'boolean' : s.kind === 'number' ? typeof value === 'number' : s.kind === 'string' || s.kind === 'choice' ? typeof value === 'string' : s.kind === 'texts' ? Array.isArray(value) && value.every((v) => typeof v === 'string') : true);
   if (s.kind === 'json' || !fits) {
-    return <Json label={label} hint={s.description} value={value} placeholder={fallback} disabled={disabled} onChange={onChange} />;
+    return <Json label={label} hint={s.description} value={value} source={source} placeholder={fallback} disabled={disabled} onChange={onText} />;
   }
   if (s.kind === 'boolean') {
     return <Switch label={label} hint={s.description} disabled={disabled} checked={(value ?? fallback) === true} onChange={onChange} />;
@@ -144,19 +145,13 @@ function Lines({ label, setting: s, value, disabled, onChange }: { label: string
   return <Text label={label} hint={<>{s.description} One on each line.</>} long pick={PATHS[s.key]} disabled={disabled} value={typed.value} placeholder={Array.isArray(s.default) ? s.default.join('\n') : undefined} onChange={typed.change} />;
 }
 
-/** A setting with a shape of its own, as JSON. Only goes on when it can be read. */
-function Json({ label, hint, value, placeholder, disabled, onChange }: { label: string; hint?: string; value: unknown; placeholder?: unknown; disabled: boolean; onChange: (value: unknown) => void }) {
-  const given = value === undefined ? '' : JSON.stringify(value, null, 2);
+/** A setting with a shape of its own, as JSON. Only goes on when it can be read. Comments are kept,
+ *  so it is the text of the file that is changed. */
+function Json({ label, hint, value, source, placeholder, disabled, onChange }: { label: string; hint?: string; value: unknown; source?: string; placeholder?: unknown; disabled: boolean; onChange: (text: string | undefined) => void }) {
+  const given = value === undefined ? '' : (source ?? JSON.stringify(value, null, 2));
   const [typed, setTyped] = useState<string | null>(null);
   const text = typed ?? given;
-  let valid = true;
-  try {
-    if (text.trim()) {
-      JSON.parse(text);
-    }
-  } catch {
-    valid = false;
-  }
+  const valid = !text.trim() || readJsonc(text) !== undefined;
   return (
     <details className="json-setting" open={typed !== null || undefined}>
       <summary><span className="label">{label}</span> <span className="hint">{value === undefined ? 'not set' : Array.isArray(value) ? `${value.length} ${value.length === 1 ? 'item' : 'items'}` : typeof value === 'object' && value ? `${Object.keys(value).length} ${Object.keys(value).length === 1 ? 'entry' : 'entries'}` : show(value)}</span></summary>
@@ -172,10 +167,11 @@ function Json({ label, hint, value, placeholder, disabled, onChange }: { label: 
         onChange={(e) => {
           const next = e.target.value;
           setTyped(next);
-          try {
-            onChange(next.trim() ? JSON.parse(next) : undefined);
-          } catch {
-            // Kept under the fingers until it can be read again.
+          // Until it can be read, it is only kept under the fingers.
+          if (!next.trim()) {
+            onChange(undefined);
+          } else if (readJsonc(next) !== undefined) {
+            onChange(next);
           }
         }}
         onBlur={() => valid && setTyped(null)}

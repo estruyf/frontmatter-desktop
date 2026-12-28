@@ -1,4 +1,4 @@
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -404,6 +404,8 @@ describe('paths and tools', () => {
     if (process.platform === 'win32') {
       return;
     }
+    // The first start of a new program can take macOS longer than the app waits for a version.
+    await Promise.all(['gemini', 'claude'].map((name) => new Promise((resolve) => execFile(join(bin, name), resolve))));
     const env = { PATH: bin, HOME: join(folder, 'home') };
     expect(await findOnPath('gemini', env)).toBe(join(bin, 'gemini'));
     expect(await findOnPath('not-runnable', env)).toBeNull();
@@ -415,5 +417,5 @@ describe('paths and tools', () => {
     expect(byId.claude).toMatchObject({ found: true, command: 'claude', speaks: 'claude', version: '1.2.3' });
     expect(byId.gemini).toEqual({ id: 'gemini', name: 'Gemini', command: 'gemini', args: ['--acp'], found: true, path: join(bin, 'gemini'), version: '9.8.7' });
     expect(byId.copilot).toEqual({ id: 'copilot', name: 'GitHub Copilot', command: 'copilot', args: ['--acp'], found: false, reason: 'GitHub Copilot is not installed on this computer.' });
-  });
+  }, 20_000);
 });

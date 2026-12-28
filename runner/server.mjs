@@ -32,6 +32,18 @@ const inside = (root, path) => path === root || path.startsWith(root + sep);
 // eslint-disable-next-line no-control-regex
 const plain = (text) => text.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\r(?!\n)/g, '\n');
 
+/** Why a command could not start, when its program is not on this computer; else ''. A shell says
+ *  127 for that, but also when something that program starts is missing. */
+export const notHere = (command, code, path = process.env.PATH ?? '') => {
+  const program = command.trim().split(/\s+/)[0];
+  if (code !== 127 || !/^[\w.-]+$/.test(program) || program === 'cd' || path.split(delimiter).some((dir) => dir && existsSync(join(dir, program)))) {
+    return '';
+  }
+  return ['npm', 'npx', 'node', 'pnpm', 'yarn'].includes(program)
+    ? `Your site needs Node.js to run here, and “${program}” was not found. Get Node.js from nodejs.org, then open the app again. Writing and publishing work without it.`
+    : `“${program}” is not on this computer, and your site needs it to run here.`;
+};
+
 export class Workspace {
   /**
    * `inPlace`: the folder is the person's own copy of the site, on their own computer.
@@ -275,7 +287,7 @@ export class Workspace {
     this.log(source, `$ ${command}`);
     const { code } = await run('sh', ['-c', command], { cwd: this.root, env: this.env(), timeout: 15 * 60_000, running: this.setup, onText: (t) => this.log(source, t) });
     if (code !== 0) {
-      throw new Error(`"${command}" failed. See the log for the reason.`);
+      throw new Error((this.inPlace && notHere(command, code)) || `"${command}" failed. See the log for the reason.`);
     }
   }
 
@@ -329,7 +341,7 @@ export class Workspace {
     child.once('exit', (code) => {
       if (this.child === child) {
         this.child = null;
-        Object.assign(server, { state: 'failed', port: null, error: `The site stopped (exit code ${code ?? 'none'}). See the log for the reason.` });
+        Object.assign(server, { state: 'failed', port: null, error: (this.inPlace && notHere(command, code)) || `The site stopped (exit code ${code ?? 'none'}). See the log for the reason.` });
       }
     });
   }
@@ -482,6 +494,8 @@ export class Workspace {
         this.root,
         ...(target?.path !== undefined ? [join(this.dir, target.path)] : []),
         // The extension escapes quotes like this, and its script library undoes it.
+        // A placeholder of the site gets the title of the page instead of its fields.
+        ...(target?.text !== undefined ? [String(target.text)] : []),
         ...(target?.data ? [JSON.stringify(target.data).replace(/'/g, '%27')] : []),
       ];
       // Settings often hold the path of Node on someone's computer.

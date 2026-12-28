@@ -8,7 +8,7 @@ import { readData } from '../core/data';
 import { parseFile } from '../core/frontmatter';
 import { basename, dirname } from '../core/paths';
 import { contentTypeFor } from '../core/fields';
-import type { Field, FrontMatterData, Site, SiteConfig } from '../core/types';
+import type { Field, FrontMatterData, Script, Site, SiteConfig } from '../core/types';
 import { getPage } from './api';
 import { usePick } from './pick';
 
@@ -18,6 +18,8 @@ export interface FieldSite {
   path: string;
   /** Its text as it is in the editor now. */
   body?: () => string;
+  /** Run a script that belongs to a field. */
+  onAction?: (script: Script, field: string) => void;
 }
 export const FieldSiteContext = createContext<FieldSite | null>(null);
 

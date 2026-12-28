@@ -8,7 +8,7 @@ import { formatDate, parseDate, tokens } from './dates';
 import { isVisible } from './fields';
 import { basename, dirname, extname, join } from './paths';
 import { CHARACTERS, STOP_WORDS } from './slug-tables';
-import type { ContentType, Field, FrontMatterData, PageFolder, SiteConfig } from './types';
+import type { ContentType, Field, FrontMatterData, PageFolder, Placeholder, SiteConfig } from './types';
 
 const stem = (path: string) => basename(path).replace(/\.[^.]+$/, '');
 
@@ -49,6 +49,32 @@ export function timePlaceholders(text: string, config: SiteConfig, format = conf
     .replace(/{{hour24}}/g, () => at('HH'))
     .replace(/{{ampm}}/g, () => at('aaa'))
     .replace(/{{minute}}/g, () => at('mm'));
+}
+
+/** The site's own placeholders that are a fixed text. The ones a script fills in are left. */
+export function ownPlaceholders(text: string, config: SiteConfig): string {
+  return config.placeholders.filter((p) => !p.script).reduce((all, p) => all.split(`{{${p.id}}}`).join(p.value), text);
+}
+
+/** What a script printed for a placeholder, read as the extension reads it: JSON, a list of
+ *  lines, or a text. */
+export function readPlaceholder(printed: string): unknown {
+  const text = printed.trim();
+  if (text.includes('{') && text.includes('}')) {
+    try {
+      return JSON.parse(text);
+    } catch {
+      return text;
+    }
+  }
+  return text.includes('\n') ? text.split(/\r?\n/) : text;
+}
+
+/** The placeholders of the site that need a script to run before a page of this type is made. */
+export function scriptsNeeded(fields: Field[], config: SiteConfig): Placeholder[] {
+  const texts = (list: Field[]): string[] => list.flatMap((f) => [...[f.default].flat().filter((d) => typeof d === 'string'), ...(f.type === 'fields' ? texts(f.fields ?? []) : [])]);
+  const all = texts(fields);
+  return config.placeholders.filter((p) => p.script && all.some((t) => t.includes(`{{${p.id}}}`)));
 }
 
 /** `{{date|yyyy-MM}}`, for the date of the page. */
@@ -111,6 +137,7 @@ export function nameFor(title: string, folder: PageFolder, type: ContentType, co
     return String(count + 1).padStart(Number(zeros ?? 3), '0');
   });
   const date = is?.date ?? undefined;
+  prefix = ownPlaceholders(prefix, config);
   prefix = datePlaceholders(timePlaceholders(is ? fieldPlaceholders(prefix, is.data, config) : prefix, config, undefined, date), config, date);
   if (prefix.includes('{{')) {
     throw new Error(`The file prefix "${prefix}" uses a placeholder that only works in VS Code.`);
@@ -130,15 +157,27 @@ export function newPath(title: string, folder: PageFolder, type: ContentType, co
   return path;
 }
 
-/** The fields a new page starts with. */
-export function newFields(title: string, type: ContentType, path: string, config: SiteConfig, start: FrontMatterData = {}): FrontMatterData {
+/** The fields a new page starts with. `printed`: what the scripts of placeholders gave, by id;
+ *  one that gave nothing leaves its place empty. */
+export function newFields(title: string, type: ContentType, path: string, config: SiteConfig, start: FrontMatterData = {}, printed: Record<string, unknown> = {}): FrontMatterData {
   const { titleField } = config.seo;
-  const fill = (text: string, data: FrontMatterData, format?: string) =>
-    timePlaceholders(
+  const fill = (given: string, data: FrontMatterData, format?: string): unknown => {
+    let text = ownPlaceholders(given, config);
+    // Names and dates first: what a script printed is a value, not a pattern.
+    text = timePlaceholders(
       text.replace(/{{title}}/g, () => title).replace(/{{slug}}/g, () => createSlug(title, data, path, config, type.slugTemplate)),
       config,
       format || config.dateFormat,
     );
+    for (const { id } of config.placeholders.filter((p) => p.script)) {
+      const value = printed[id] ?? '';
+      if (text === `{{${id}}}`) {
+        return value;
+      }
+      text = text.split(`{{${id}}}`).join(typeof value === 'object' ? JSON.stringify(value) : String(value));
+    }
+    return text;
+  };
   const empty = (f: Field): unknown => {
     switch (f.type) {
       case 'draft': return config.draftField.type === 'choice' ? (type.clearEmpty ? undefined : '') : !config.draftField.invert;
@@ -213,7 +252,7 @@ export function previewPath(path: string, data: FrontMatterData, type: ContentTy
     const inFolder = folder && !folder.path.includes('*') ? dirname(path).slice(folder.path.length).replace(/^\//, '') : '';
     const dateField = type.fields.find((f) => f.isPublishDate) ?? type.fields.find((f) => f.type === 'datetime');
     const date = parseDate(data[dateField?.name ?? 'date'], { format: dateField?.dateFormat ?? config.dateFormat, timezone: config.timezone });
-    base = timePlaceholders(base, config)
+    base = timePlaceholders(ownPlaceholders(base, config), config)
       .replace(/{{pathToken\.relPath}}/g, () => inFolder)
       .replace(/{{pathToken\.(\d+)}}/g, (_, i: string) => tokens[Number(i)] ?? '')
       .replace(/{{locale(?:\.\w+)?}}/g, () => folder?.locale ?? '');

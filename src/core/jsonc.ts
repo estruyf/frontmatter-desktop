@@ -2,7 +2,7 @@
 // the file; its own way of editing formats everything around a change, and lets a comment
 // behind a line end up behind another one.
 
-import { findNodeAtLocation, type JSONPath, type Node, parseTree } from 'jsonc-parser';
+import { findNodeAtLocation, type JSONPath, type Node, parse, type ParseError, parseTree } from 'jsonc-parser';
 
 /** The longest line that is kept on one line when something is added to it. */
 const LINE = 160;
@@ -11,6 +11,34 @@ const tree = (text: string) => parseTree(text, [], { allowTrailingComma: true })
 const end = (n: Node) => n.offset + n.length;
 const oneLine = (text: string, n: Node) => !text.slice(n.offset, end(n)).includes('\n');
 const splice = (text: string, from: number, to: number, by: string) => text.slice(0, from) + by + text.slice(to);
+
+/** The value of JSON with comments and trailing commas, as the extension reads its files.
+ *  Undefined when it is something else. */
+export function readJsonc(text: string): unknown {
+  const errors: ParseError[] = [];
+  const value: unknown = parse(text, errors, { allowTrailingComma: true });
+  return errors.length === 0 ? value : undefined;
+}
+
+/** A value as it is written in the file, with its comments. Starts at the margin. */
+export function textAt(text: string, path: JSONPath): string | undefined {
+  const root = tree(text);
+  const node = root && findNodeAtLocation(root, path);
+  return node && text.slice(node.offset, end(node)).replace(/\r\n/g, '\n').replaceAll(`\n${indentAt(text, node.offset)}`, '\n');
+}
+
+/** Set a value to what someone wrote, comments included. */
+export function setTextAt(text: string, path: JSONPath, written: string): string {
+  const value = tree(written);
+  if (!value) {
+    return text;
+  }
+  const next = setAt(text, path, valueOf(value));
+  const root = tree(next);
+  const node = root && findNodeAtLocation(root, path);
+  // Around the value there can be comments too: a line of those would swallow what follows it.
+  return node ? splice(next, node.offset, end(node), written.slice(value.offset, end(value)).replace(/\r?\n/g, eolOf(text) + indentAt(next, node.offset))) : next;
+}
 
 /** Set a value; `undefined` removes it. Objects on the way are made when they are missing. */
 export function setAt(text: string, path: JSONPath, value: unknown): string {

@@ -1,5 +1,5 @@
 import { EditorView } from '@codemirror/view';
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { ExternalLink, History, MonitorPlay, Play, Trash2 } from 'lucide-react';
 import { folderFor } from '../core/config';
 import { createSlug, previewPath } from '../core/create';
@@ -13,7 +13,7 @@ import { ChatPanel, useAi } from './ai';
 import { Divider, paneStyle, sideOf, useLayout, type View, ViewMenu, VIEWS } from './panes';
 import { PanelView } from './extensibility';
 import { FieldSiteContext } from './MoreFields';
-import type { DraftFile, FileChange, FrontMatterData, PageFile, Site, Snippet } from '../core/types';
+import type { DraftFile, FileChange, FrontMatterData, PageFile, Script, Site, Snippet } from '../core/types';
 import { ApiError, assetUrl, removeDraft, saveDraft, saveFiles } from './api';
 import type { PendingRun } from './App';
 import { checkPage } from './check';
@@ -35,6 +35,10 @@ import { WritingPreview } from './WritingPreview';
 
 function measureEditorHead(head: HTMLDivElement) {
   const observer = new ResizeObserver(() => {
+    // A tab that is not shown has no size, and has to look right as soon as it is.
+    if (!head.checkVisibility()) {
+      return;
+    }
     head.parentElement?.style.setProperty('--editor-head-height', `${head.getBoundingClientRect().height}px`);
   });
   observer.observe(head);
@@ -64,9 +68,13 @@ interface Props {
   onGone: () => void;
   /** Files in the folder were changed from outside the editor. */
   onReload?: () => void;
+  /** A second page to read, in the place of the panel. */
+  beside?: ReactNode;
+  onChooseBeside: () => void;
+  onCloseBeside: () => void;
 }
 
-export function Editor({ site, page, checked, draft, localSaved, setDraft, setStored, onSaved, nonce, workspace, onRun, onGone, onReload }: Props) {
+export function Editor({ site, page, checked, draft, localSaved, setDraft, setStored, onSaved, nonce, workspace, onRun, onGone, onReload, beside, onChooseBeside, onCloseBeside }: Props) {
   const { config } = site;
   const { path } = page;
   const [error, setError] = useState<ApiError | null>(null);
@@ -93,18 +101,30 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
   // A site that can't run here has no view for it; the choice is kept for one that can.
   const views = VIEWS.filter((v) => v.id !== 'site' || workspace.available);
   const view = views.some((v) => v.id === layout.view) ? layout.view : 'standard';
+  const now = useRef(view);
+  now.current = view;
   const setView = (next: View) => {
     setLayout({ view: next, before: view === 'focus' ? layout.before : view });
+    if (next !== 'focus') {
+      onCloseBeside();
+    }
     setPreview(false);
   };
   const leaveFocus = useRef(() => {});
-  leaveFocus.current = () => setView(layout.before === 'focus' ? 'standard' : layout.before);
+  leaveFocus.current = () => setLayout({ view: layout.before === 'focus' ? 'standard' : layout.before, before: layout.before });
+  const hasBeside = !!beside;
+  useEffect(() => {
+    // The focus view has no room for it.
+    if (hasBeside && now.current === 'focus') {
+      leaveFocus.current();
+    }
+  }, [hasBeside]);
   useEffect(() => {
     if (view !== 'focus') {
       return;
     }
     // Before the text gets the key: there, Escape first closes the "/" menu when it is open.
-    const exit = (e: KeyboardEvent) => e.key === 'Escape' && !(e.target as Element | null)?.closest?.('.ai-inline') && !document.querySelector('dialog[open], .cm-tooltip-autocomplete') && leaveFocus.current();
+    const exit = (e: KeyboardEvent) => e.key === 'Escape' && panes.current?.checkVisibility() && !(e.target as Element | null)?.closest?.('.ai-inline') && !document.querySelector('dialog[open], .cm-tooltip-autocomplete') && leaveFocus.current();
     document.addEventListener('keydown', exit, true);
     return () => document.removeEventListener('keydown', exit, true);
   }, [view]);
@@ -132,14 +152,18 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
   draftNow.current = draft;
   const bodyNow = useRef('');
   bodyNow.current = draft?.body ?? '';
-  const fieldSite = useMemo(() => ({ site, path, body: () => bodyNow.current }), [site, path]);
+  /** The page as it is now, for a script that starts from a field. */
+  const runNow = useRef<(script: Script, field: string) => void>(() => {});
+  const canRun = workspace.available;
+  const fieldSite = useMemo(() => ({ site, path, body: () => bodyNow.current, onAction: canRun ? (script: Script, field: string) => runNow.current(script, field) : undefined }), [site, path, canRun]);
   const saveNow = useRef(() => {});
   useEffect(() => {
     if (!site.local) {
       return;
     }
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 's') {
+      // Of the tabs, only the one that is shown.
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 's' && panes.current?.checkVisibility()) {
         e.preventDefault();
         saveNow.current();
       }
@@ -253,6 +277,7 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
   };
 
   const scripts = scriptsFor(config.scripts, type);
+  runNow.current = (script, field) => onRun({ script, field, targets: [{ path, data }] });
   const livePath = previewPath(path, data, type, folderFor(path, config), config);
   const state = draftState(data, config);
   const missing = missingRequired(type.fields, data);
@@ -396,11 +421,13 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
     if (view !== 'standard') {
       setView('standard');
     }
+    onCloseBeside();
     setSide('chat');
     setQuotes((all) => (all.includes(text) ? all : [...all, text]));
   };
 
   const startSite = () => {
+    onCloseBeside();
     setSide('site');
     void workspace.open();
     // On a small screen the site is below the text.
@@ -434,18 +461,20 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
   };
 
   // The two views with a preview have that in the panel, whatever its tab was.
-  const panel = view === 'preview' || view === 'site' ? view : side;
+  const two = !!beside && view !== 'focus';
+  const panel = two ? 'beside' : view === 'preview' || view === 'site' ? view : side;
+  const width = two ? 'previewSide' : sideOf(view);
   const what = [...Object.keys(draft.changes).map((k) => type.fields.find((f) => f.name === k)?.title || k), ...(draft.body !== parsed.body ? ['text'] : [])];
   return (
     <FieldSiteContext value={fieldSite}>
     <ImagesContext value={images}>
-      <div className={`editor view-${view}${layout.wide || view === 'preview' || view === 'site' ? ' wide' : ''}`}>
+      <div className={`editor view-${view}${layout.wide || view === 'preview' || view === 'site' || two ? ' wide' : ''}${two ? ' with-beside' : ''}`}>
         <div className="editor-head" ref={measureEditorHead}>
           <div className="grow">
             <h1>{title}</h1>
             <p className="page-path">{path}</p>
           </div>
-          <ViewMenu view={view} views={views} wide={layout.wide} onView={setView} onWide={(wide) => setLayout({ wide })} />
+          <ViewMenu view={view} views={views} wide={layout.wide} onView={setView} onWide={(wide) => setLayout({ wide })} onBeside={onChooseBeside} />
           <span role="status" className={saved ? 'saved' : 'muted'}>{saving || saved || (unsaved ? localSaved ? 'Saved on this device' : 'Unsaved changes' : draft.stored ? 'Draft, not published yet' : '')}</span>
           {unsaved && !saving && <button className="button" onClick={() => {
             const isNew = draft.sha === null && !draft.stored;
@@ -519,7 +548,7 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
         )}
 
         {/* Typing while a save to GitHub runs would be lost when the saved version comes back. */}
-        <div ref={panes} className="panes" style={paneStyle(layout[sideOf(view)])} inert={still}>
+        <div ref={panes} className="panes" style={paneStyle(layout[width])} inert={still}>
           <section className="sheet" aria-label="Text">
             <MarkdownEditor key={draft.revision} site={site} path={path} preview={preview && view !== 'preview'} onPreview={view === 'preview' ? undefined : setPreview} focus={view === 'focus'} onFocus={() => (view === 'focus' ? leaveFocus.current() : setView('focus'))} typing={layout.typewriter} onTyping={(typewriter) => setLayout({ typewriter })} value={draft.body} readOnly={!site.canPush} nonce={nonce} onChange={(body) => update((d) => ({ ...d, body }))} onMedia={(picked, insert) => {
               if (mediaSnippets.length > 0) {
@@ -532,8 +561,8 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
             {preview && view !== 'preview' && <WritingPreview text={draft.body} mdx={/\.mdx$/i.test(path)} images={images} />}
           </section>
 
-          <Divider key={sideOf(view)} panes={panes} side={layout[sideOf(view)]} onChange={(side) => setLayout({ [sideOf(view)]: side })} />
-          <aside ref={sidePanel} className="fields" aria-label={panel === 'site' ? 'Site' : panel === 'preview' ? 'Preview' : 'Fields'}>
+          <Divider key={width} panes={panes} side={layout[width]} onChange={(side) => setLayout({ [width]: side })} />
+          <aside ref={sidePanel} className="fields" aria-label={panel === 'beside' ? 'Second page' : panel === 'site' ? 'Site' : panel === 'preview' ? 'Preview' : 'Fields'}>
             {panel === side && view !== 'site' && (workspace.available || ai.ready || config.health.enabled) && (
               <div className="tabs" role="group" aria-label="Side">
                 <button aria-pressed={side === 'fields'} onClick={() => setSide('fields')}>Fields</button>
@@ -542,6 +571,7 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
                 {ai.ready && <button aria-pressed={side === 'chat'} onClick={() => setSide('chat')}>Chat</button>}
               </div>
             )}
+            {panel === 'beside' && beside}
             {/* Kept while looking at the fields, so that the conversation is not lost. */}
             {ai.ready && <div className="side-body" hidden={panel !== 'chat'}><ChatPanel key={path} site={site} path={path} text={() => draftText(draft, site)} quotes={quotes} onQuotes={setQuotes} onApply={takeProposal} onChanged={() => onReload?.()} /></div>}
             {panel === 'check' && <div className="side-body"><CheckPanel site={site} check={check} share={share} onJump={jump} /></div>}

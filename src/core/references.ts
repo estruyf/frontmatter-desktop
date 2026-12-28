@@ -27,7 +27,11 @@ const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 export function repoint(text: string, file: string, from: string, to: string, config: Pick<SiteConfig, 'staticFolder' | 'root' | 'websiteHost'>): { text: string; count: number } {
   const [old, next] = [spellings(file, from, config), spellings(file, to, config)];
   const by = new Map<string, string>();
-  old.forEach((o, i) => o && !by.has(o) && by.set(o, next[i] || next[1]));
+  // Between the public folder and a page's own folder the address is of another kind: from the
+  // site there, and from the page here. The three spellings of each are next to each other.
+  const [was, is] = [isInside(config.staticFolder, from), isInside(config.staticFolder, to)];
+  const [ofSite, ofPage] = [3, old.length - 6];
+  old.forEach((o, i) => o && !by.has(o) && by.set(o, (was === is && next[i]) || next[(is ? ofSite : ofPage) + (i % 3)]));
   // The longest first: `/images/a.png` is also the end of the address on the site.
   const any = [...by.keys()].sort((a, b) => b.length - a.length).map(escape).join('|');
   let count = 0;

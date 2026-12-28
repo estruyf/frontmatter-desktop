@@ -1,10 +1,10 @@
 import { Suggest } from './ai';
 import { CustomField } from './extensibility';
 import { BlockField, DataFileField, FieldSiteContext, FileField, JsonField, RelationshipField } from './MoreFields';
-import { ImageOff, ImagePlus, RefreshCw, X } from 'lucide-react';
+import { ImageOff, ImagePlus, Play, RefreshCw, X } from 'lucide-react';
 import { type ReactNode, useContext, useId, useState } from 'react';
 import { stringify } from 'yaml';
-import { expandFields, groupFields } from '../core/config';
+import { expandFields, fieldActions, groupFields } from '../core/config';
 import { formatDate, fromInput, isDateOnly, parseDate, toInput } from '../core/dates';
 import { asList, choicesOf, isEditableType, isEmpty, isVisible, optionsOf } from '../core/fields';
 import type { SuggestInput } from '../core/ai';
@@ -67,10 +67,18 @@ function FieldRow(props: RowProps) {
 
   const name = <>{label}{field.required && <span className="required" title="Required"> *</span>}</>;
   const hint = field.description && <p className="hint">{field.description}</p>;
+  /** The site's own scripts for this field. They get the whole page, so only at the top. */
+  const own = props.page && at?.onAction ? fieldActions(field) : [];
+  const actions = own.length > 0 && (
+    <div className="row wrap field-actions">
+      {own.map((s, i) => <button key={`${s.title} ${i}`} type="button" className="ghost hint" disabled={disabled} onClick={() => at!.onAction!(s, field.name)}><Play size={13} aria-hidden /> {s.title}</button>)}
+    </div>
+  );
   const frame = (control: ReactNode, extra?: ReactNode) => (
     <div className="field">
       <div className="row"><label htmlFor={id} className="grow">{name}</label>{extra}</div>
       {control}
+      {actions}
       {hint}
     </div>
   );
@@ -79,6 +87,7 @@ function FieldRow(props: RowProps) {
     <div className="field" role="group" aria-labelledby={id}>
       <span id={id} className="label">{name}</span>
       {control}
+      {actions}
       {hint}
     </div>
   );
@@ -147,6 +156,7 @@ function FieldRow(props: RowProps) {
             <input type="checkbox" role="switch" checked={value === true || value === 'true'} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
             <span>{label}</span>
           </label>
+          {actions}
           {field.description && <p className="hint">{field.description}</p>}
         </div>
       );

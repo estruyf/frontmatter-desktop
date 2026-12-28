@@ -98,6 +98,7 @@ describe('scripts', () => {
     expect(readOutput('hello\n', '/w')).toEqual({ kind: 'text', text: 'hello' });
     expect(readOutput('3', '/w')).toEqual({ kind: 'text', text: '3' });
     expect(readOutput('{"frontmatter":{"a":1}}', '/w')).toEqual({ kind: 'fields', fields: { a: 1 } });
+    expect(readOutput('{ "frontmatter": { "a": 1, }, /* x */ }', '/w')).toEqual({ kind: 'fields', fields: { a: 1 } });
     expect(readOutput('{"fmAction":"open","fmPath":"/w/x/y.md"}', '/w')).toEqual({ kind: 'open', path: 'x/y.md' });
     expect(readOutput('{"fmAction":"open","fmPath":"javascript:alert(1)"}', '/w')).toMatchObject({ kind: 'open', path: 'javascript:alert(1)' });
     expect(readOutput('{"fmAction":"promptCopilot"}', '/w')).toMatchObject({ kind: 'unsupported' });
