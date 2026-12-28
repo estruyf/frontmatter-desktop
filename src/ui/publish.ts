@@ -7,8 +7,9 @@ import { parseFile, sameValue, updateFile } from '../core/frontmatter';
 import { basename } from '../core/paths';
 import { rebase } from '../core/rebase';
 import type { FileChange, FrontMatterData, Site } from '../core/types';
-import { type ApiError, getPage, removeDraft, saveFiles } from './api';
-import { type Draft, freshDraft, openPage } from './site';
+import { editPage, type PageEdit } from '../core/terms';
+import { type ApiError, getPage, removeDraft, saveAll, saveFiles } from './api';
+import { type Draft, freshDraft, openPage, type Saved } from './site';
 import type { Upload } from './images';
 
 /** The fields as they are now, edits included. */
@@ -167,4 +168,26 @@ export async function publishAll(site: Site, pages: Array<{ path: string; draft?
       }
     }
   }
+}
+
+/** Make the same change in several pages. One that can't be changed is told, and the others go on. */
+export async function changePages(site: Site, paths: string[], edit: PageEdit, message: string, onSaved: Saved): Promise<{ changed: number; failed: Array<{ path: string; why: string }> }> {
+  const files: FileChange[] = [];
+  const failed: Array<{ path: string; why: string }> = [];
+  const queue = [...paths];
+  await Promise.all(Array.from({ length: 8 }, async () => {
+    for (let path = queue.shift(); path !== undefined; path = queue.shift()) {
+      try {
+        const { sha, text } = await getPage(site, path);
+        const next = editPage(text, path, edit, site.config);
+        if (next !== null) {
+          files.push({ path, baseSha: sha, content: next });
+        }
+      } catch (e) {
+        failed.push({ path, why: (e as Error).message });
+      }
+    }
+  }));
+  await saveAll(site, files, message, onSaved);
+  return { changed: files.length, failed };
 }

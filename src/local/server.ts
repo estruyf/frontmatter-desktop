@@ -18,7 +18,8 @@ import type { FileChange } from '../core/types';
 import { locate } from './files';
 import { AiError, aiStatus, createAi } from './aiApi';
 import type { AiToolSpec } from './ai/tools';
-import { GitError, gitState, pull, sync } from './git';
+import { changeOf, GitError, gitState, history, pull, sync, undoChange, versionAt } from './git';
+import { checkLinks } from './links';
 import { BadRequest, ConflictError, type Project } from './project';
 import { Registry } from './registry';
 import { choosePath } from './choose';
@@ -232,7 +233,16 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, aiTool
   }
 
   let syncing: Promise<unknown> = Promise.resolve();
+  /** A page or a data file, the only files that open as text. */
+  const pagePath = (path: string | null): string => {
+    if (!path || (!isWritablePath(path) && !(isSafePath(path) && /\.(json|ya?ml)$/i.test(path)))) {
+      throw new BadRequest('This file can not be opened here.');
+    }
+    return path;
+  };
   const text = (v: unknown, max = 2000) => (typeof v === 'string' ? v.slice(0, max) : '');
+
+  const names = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
 
   /** Returns what to send as JSON, or undefined when it answered itself. */
   async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise<unknown> {
@@ -320,9 +330,33 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, aiTool
       }
       case 'POST local/media-meta': {
         const given = await body(req);
-        await (await project(given.repo)).copyMeta(text(given.from), text(given.to));
+        const p = await project(given.repo);
+        if (given.meta && typeof given.meta === 'object') {
+          const meta = given.meta as Record<string, unknown>;
+          await p.setMeta(text(given.path), { title: text(meta.title), alt: text(meta.alt), caption: text(meta.caption) });
+        } else {
+          await p.copyMeta(text(given.from), text(given.to));
+        }
         return { ok: true };
       }
+      case 'POST local/media-uses': {
+        const given = await body(req);
+        return (await project(given.repo)).uses(names(given.paths));
+      }
+      case 'POST local/media-rename': {
+        const given = await body(req);
+        return (await project(given.repo)).renameMedia(text(given.path), text(given.name, 200));
+      }
+      case 'GET local/search':
+        return (await project(query.get('repo'))).search(text(query.get('q'), 200));
+      case 'POST local/terms': {
+        const given = await body(req);
+        const to = text(given.to, 200).trim();
+        await (await project(given.repo)).saveTerms(text(given.kind, 200), names(given.from), to || null);
+        return { ok: true };
+      }
+      case 'POST local/links':
+        return checkLinks(names((await body(req)).urls));
       case 'POST local/pin': {
         const given = await body(req);
         return { pins: await (await project(given.repo)).pin(String(given.path ?? ''), given.pinned !== false) };
@@ -334,10 +368,7 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, aiTool
         return { ...site, ...(site.local && { local: { ...site.local, canPick: !!host.pickFile } }) };
       }
       case 'GET page': {
-        const path = query.get('path') ?? '';
-        if (!isWritablePath(path) && !(isSafePath(path) && /\.(json|ya?ml)$/i.test(path))) {
-          throw new BadRequest('This file can not be opened here.');
-        }
+        const path = pagePath(query.get('path'));
         const found = await (await project(query.get('repo'))).page(path);
         if (!found) {
           throw new NotFound('This file is no longer in the folder.');
@@ -403,7 +434,11 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, aiTool
       case 'POST ai/chat/close':
         return ai.close(await body(req));
       case 'GET git':
-        return gitState((await project(query.get('repo'))).root, { fetch: query.get('fetch') === '1' });
+        {
+          const { root } = await project(query.get('repo'));
+          // Two of Git getting changes at once get in each other's way.
+          return query.get('fetch') === '1' ? (syncing = syncing.catch(() => null).then(() => gitState(root, { fetch: true }))) : gitState(root);
+        }
       case 'POST git/pull': {
         const p = await project((await body(req)).repo);
         const { config } = await p.load();
@@ -414,7 +449,28 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, aiTool
         const p = await project(given.repo);
         const { config } = await p.load();
         // One at a time: two runs of Git in one folder get in each other's way.
-        return (syncing = syncing.catch(() => null).then(() => sync(p.root, config.git, text(given.message, 5000))));
+        return (syncing = syncing.catch(() => null).then(() => sync(p.root, config.git, text(given.message, 5000), Array.isArray(given.only) ? names(given.only) : undefined)));
+      }
+      case 'GET git/history':
+        return history((await project(query.get('repo'))).root, pagePath(query.get('path')));
+      case 'GET git/version': {
+        const found = await versionAt((await project(query.get('repo'))).root, pagePath(query.get('path')), query.get('commit') ?? '');
+        if (found === null) {
+          throw new NotFound('This version can no longer be found.');
+        }
+        return { text: found };
+      }
+      case 'GET git/change': {
+        const found = await changeOf((await project(query.get('repo'))).root, query.get('path') ?? '');
+        if (!found) {
+          throw new NotFound('This file has no changes any more.');
+        }
+        return found;
+      }
+      case 'POST git/undo': {
+        const given = await body(req);
+        const p = await project(given.repo);
+        return (syncing = syncing.catch(() => null).then(() => undoChange(p.root, text(given.path))));
       }
       // A folder has no drafts on GitHub: the file on disk is the draft.
       case 'GET draft':

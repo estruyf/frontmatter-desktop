@@ -6,8 +6,8 @@ import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { GitChange, GitRepoState, GitRules, GitState } from '../core/types';
-import { gitBinary, repositories } from './files';
+import type { FileComparison, FileVersion, GitChange, GitRepoState, GitRules, GitState } from '../core/types';
+import { decode, gitBinary, readBytes, repositories } from './files';
 
 /** Publishing could not be done. The message is for the person. */
 export class GitError extends Error {
@@ -35,7 +35,8 @@ function run(cwd: string, args: string[], timeout = LOCAL): Promise<Ran> {
       gitBinary(),
       // A folder's own settings can name a program to watch it: not run, as nobody was asked.
       // A pull in the site must not move the content folder on its own: that one is done first.
-      ['-c', 'core.fsmonitor=false', '-c', 'submodule.recurse=false', '-c', 'core.quotepath=false', ...args],
+      ['-c', 'core.fsmonitor=false', '-c', 'submodule.recurse=false', '-c', 'core.quotepath=false', '--literal-pathspecs', ...args],
+      // A file name is a name, also with a * in it.
       // Never wait for a password in a terminal nobody sees; never open an editor.
       { cwd, timeout, maxBuffer: 50_000_000, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_EDITOR: 'true', GIT_MERGE_AUTOEDIT: 'no', LC_ALL: 'C' } },
       (error, stdout, stderr) => resolve({ ok: !error, out: String(stdout), err: String(stderr), late: !!error?.killed && String(error.code) !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' }),
@@ -77,9 +78,10 @@ export function parseStatus(out: string): Pick<GitRepoState, 'branch' | 'upstrea
   return state;
 }
 
+/** A renamed file is one that is gone and one that is new, so that either can be left out. */
 async function repoState(root: string, path: string): Promise<GitRepoState | null> {
   const cwd = join(root, path);
-  const status = await run(cwd, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all']);
+  const status = await run(cwd, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all', '--no-renames']);
   if (!status.ok) {
     return null;
   }
@@ -169,6 +171,23 @@ async function onBranch(root: string, now: GitRepoState, rules: GitRules): Promi
   return (await repoState(root, path)) ?? now;
 }
 
+/** The files others changed since, as far as the last fetch knows. */
+async function incomingFiles(cwd: string, name: string): Promise<string[]> {
+  const diff = await run(cwd, ['diff', '--raw', '--no-renames', '--abbrev=1', '-z', 'HEAD...@{upstream}']);
+  if (!diff.ok) {
+    throw new GitError(explain(`${name} could not be compared with what is published`, diff));
+  }
+  const parts = diff.out.split('\0');
+  const files: string[] = [];
+  for (let i = 0; i + 1 < parts.length; i += 2) {
+    // Mode 160000 is a content folder that points to another version: that one is done by itself.
+    if (!parts[i].slice(1, 14).split(' ').includes('160000')) {
+      files.push(parts[i + 1]);
+    }
+  }
+  return files;
+}
+
 /** Bring in what others published, and nothing else: no version is made of the person's own
  *  changes and nothing is sent. When both changed the same file, nothing is touched at all. */
 export async function pull(root: string, rules: GitRules): Promise<{ files: number; state: GitState }> {
@@ -205,18 +224,7 @@ export async function pull(root: string, rules: GitRules): Promise<{ files: numb
       }
       continue;
     }
-    // Mode 160000 is a content folder that points to another version: that one is done by itself.
-    const diff = await run(cwd, ['diff', '--raw', '--no-renames', '--abbrev=1', '-z', 'HEAD...@{upstream}']);
-    if (!diff.ok) {
-      throw new GitError(explain(`${name} could not be compared with what is published`, diff));
-    }
-    const parts = diff.out.split('\0');
-    const files: string[] = [];
-    for (let i = 0; i + 1 < parts.length; i += 2) {
-      if (!parts[i].slice(1, 14).split(' ').includes('160000')) {
-        files.push(parts[i + 1]);
-      }
-    }
+    const files = await incomingFiles(cwd, name);
     const mine = new Set(repo.changes.filter((c) => c.state !== 'folder').map((c) => c.path));
     const both = files.filter((f) => mine.has(f));
     if (both.length > 0) {
@@ -258,8 +266,34 @@ export interface SyncStep {
   sent: boolean;
 }
 
-/** Keep a version of every change, get what others published, and send it on. */
-export async function sync(root: string, rules: GitRules, message: string): Promise<{ steps: SyncStep[]; state: GitState }> {
+/** The changes of a repository that were not chosen. A content folder is never left out by itself. */
+const leftOut = (repo: GitRepoState, only?: Set<string>) =>
+  only ? repo.changes.filter((c) => c.state !== 'folder' && !only.has(repo.path ? `${repo.path}/${c.path}` : c.path)).map((c) => c.path) : [];
+
+/** Files that stay behind are in the way when others changed them too: found out before anything is done. */
+async function checkLeftOut(root: string, repos: GitRepoState[], rules: GitRules, only: Set<string>): Promise<void> {
+  const clash: string[] = [];
+  for (const repo of repos) {
+    const left = new Set(leftOut(repo, only));
+    if (left.size === 0 || !repo.remote || !repo.upstream || (repo.path && !rules.submodule.pull)) {
+      continue;
+    }
+    const name = repo.path ? `“${repo.path}”` : 'The site';
+    const cwd = join(root, repo.path);
+    const fetched = await run(cwd, ['fetch', '--no-tags'], NETWORK);
+    if (!fetched.ok) {
+      throw new GitError(explain(`${name} could not get the latest changes`, fetched));
+    }
+    clash.push(...(await incomingFiles(cwd, name)).filter((f) => left.has(f)).map((f) => (repo.path ? `${repo.path}/${f}` : f)));
+  }
+  if (clash.length > 0) {
+    throw new GitError(`Someone else changed ${clash.length === 1 ? 'a file' : 'files'} that you leave out. Nothing was published. Include ${clash.length === 1 ? 'it' : 'them'}, or undo your change to ${clash.length === 1 ? 'it' : 'them'} first.`, clash);
+  }
+}
+
+/** Keep a version of every change, get what others published, and send it on.
+ *  With `chosen`, only those files; the others stay as they are in the folder. */
+export async function sync(root: string, rules: GitRules, message: string, chosen?: string[]): Promise<{ steps: SyncStep[]; state: GitState }> {
   const before = await gitState(root);
   if (!before.git) {
     throw new GitError('This folder is not a Git repository, so there is nowhere to publish to.');
@@ -271,6 +305,10 @@ export async function sync(root: string, rules: GitRules, message: string): Prom
   const text = message.trim() || rules.commitMessage;
   if (!message.trim() && rules.requiresCommitMessage.includes(site.branch)) {
     throw new GitError('Say what you changed first.');
+  }
+  const only = chosen && new Set(chosen);
+  if (only) {
+    await checkLeftOut(root, before.repos, rules, only);
   }
   const steps: SyncStep[] = [];
   for (const { path } of before.repos) {
@@ -288,22 +326,29 @@ export async function sync(root: string, rules: GitRules, message: string): Prom
     const step: SyncStep = { path, saved: 0, received: 0, sent: false };
     // A content folder that is not sent on: the site keeps pointing at what others can get.
     const unsent = !path && !rules.submodule.push ? now.changes.filter((c) => c.state === 'folder').map((c) => c.path) : [];
+    const left = [...unsent, ...leftOut(now, only)];
     if (now.changes.length > 0) {
-      const added = await run(cwd, ['add', '-A'], COMMIT);
-      if (added.ok && unsent.length > 0) {
-        await run(cwd, ['reset', '-q', '--', ...unsent]);
+      let staged = await run(cwd, ['add', '-A'], COMMIT);
+      // In parts: a command can only be so long.
+      for (let i = 0; staged.ok && i < left.length; i += 500) {
+        staged = await run(cwd, ['reset', '-q', '--', ...left.slice(i, i + 500)]);
       }
-      const committed = added.ok ? await run(cwd, ['commit', '-m', text], COMMIT) : added;
-      if (!committed.ok && !/nothing to commit/i.test(committed.out)) {
+      if (staged.ok) {
+        staged = await run(cwd, ['diff', '--cached', '--name-only', '--no-renames', '-z']);
+      }
+      const files = staged.out.split('\0').filter(Boolean).length;
+      const committed = staged.ok && files > 0 ? await run(cwd, ['commit', '-m', text], COMMIT) : staged;
+      if (!committed.ok) {
         throw new GitError(explain(`${name} could not keep a version`, committed));
       }
-      step.saved = committed.ok ? now.changes.length - unsent.length : 0;
+      step.saved = files;
     }
     const pull = path ? rules.submodule.pull : true;
     const push = path ? rules.submodule.push : true;
     if (now.remote && now.upstream && pull) {
       const head = (await run(cwd, ['rev-parse', 'HEAD'])).out.trim();
-      const pulled = await run(cwd, ['pull', '--rebase', '--no-tags'], COMMIT);
+      // What stays behind was compared with the last fetch, so it goes on with that one.
+      const pulled = await run(cwd, left.length > unsent.length ? ['rebase', '--autostash', '@{upstream}'] : ['pull', '--rebase', '--no-tags'], COMMIT);
       if (!pulled.ok) {
         const clash = (await run(cwd, ['diff', '--name-only', '--diff-filter=U', '-z'])).out.split('\0').filter(Boolean);
         const rebasing = (await repoState(root, path))?.busy === 'rebase';
@@ -340,4 +385,82 @@ export async function sync(root: string, rules: GitRules, message: string): Prom
     steps.push(step);
   }
   return { steps, state: await gitState(root) };
+}
+
+/** The repository a file is in, and its path there. */
+async function placeOf(root: string, path: string): Promise<{ cwd: string; repo: string; inner: string } | null> {
+  const repo = (await repositories(root)).filter((r) => !r || path.startsWith(`${r}/`)).sort((a, b) => b.length - a.length)[0];
+  return repo === undefined ? null : { cwd: join(root, repo), repo, inner: repo ? path.slice(repo.length + 1) : path };
+}
+
+export const VERSIONS = 50;
+
+/** The versions of a file, newest first, also from before it was renamed. */
+export async function history(root: string, path: string): Promise<{ git: boolean; versions: FileVersion[] }> {
+  const at = await placeOf(root, path);
+  if (!at) {
+    return { git: false, versions: [] };
+  }
+  // One more than is shown: the oldest is compared with the one before it.
+  const out = await run(at.cwd, ['log', '--follow', '--no-show-signature', `--max-count=${VERSIONS + 1}`, '--format=%x1e%H%x1f%aI%x1f%an%x1f%s%x1f', '--name-status', '-z', 'HEAD', '--', at.inner]);
+  let inner = at.inner;
+  const versions = out.out.split('\x1e').slice(1).flatMap((record): FileVersion[] => {
+    const [commit, when, author, message, rest = ''] = record.split('\x1f');
+    const [status = '', from, to] = rest.replace(/^[\0\n]+/, '').split('\0');
+    const path = to && /^[RC]/.test(status) ? to : from || inner;
+    // Older versions have the name from before.
+    inner = /^[RC]/.test(status) && from ? from : path;
+    return status.startsWith('D') ? [] : [{ commit, at: when, author, message, path: at.repo ? `${at.repo}/${path}` : path }];
+  });
+  return { git: true, versions };
+}
+
+const LARGE = 1_000_000;
+
+/** The text of a file as it was in a version. Null when it was not there. */
+export async function versionAt(root: string, path: string, commit: string): Promise<string | null> {
+  const at = await placeOf(root, path);
+  if (!at || !/^[0-9a-f]{40,64}$/.test(commit)) {
+    return null;
+  }
+  const out = await run(at.cwd, ['cat-file', 'blob', `${commit}:${at.inner}`]);
+  return out.ok ? out.out : null;
+}
+
+/** A change in the folder, next to the version that was last kept. Null when the file did not change. */
+export async function changeOf(root: string, path: string): Promise<FileComparison | null> {
+  const at = await placeOf(root, path);
+  const found = at && (await repoState(root, at.repo))?.changes.find((c) => c.path === at.inner);
+  // Only what Git reports as changed: this is not a way to read other files.
+  if (!at || !found || found.state === 'folder') {
+    return null;
+  }
+  const size = await run(at.cwd, ['cat-file', '-s', `HEAD:${at.inner}`]);
+  const bytes = await readBytes(root, path);
+  if (Number(size.out) > LARGE || (bytes?.length ?? 0) > LARGE) {
+    return { state: found.state, before: null, after: null, unreadable: 'large' };
+  }
+  const old = size.ok ? await run(at.cwd, ['cat-file', 'blob', `HEAD:${at.inner}`]) : null;
+  const [before, after] = [old?.ok ? old.out : null, bytes && decode(bytes)];
+  if (before?.includes('\0') || after?.includes('\0')) {
+    return { state: found.state, before: null, after: null, unreadable: 'binary' };
+  }
+  return { state: found.state, before, after };
+}
+
+/** Put a changed or deleted file back as it was last kept. */
+export async function undoChange(root: string, path: string): Promise<GitState> {
+  const at = await placeOf(root, path);
+  const found = at && (await repoState(root, at.repo))?.changes.find((c) => c.path === at.inner);
+  if (!at || !found) {
+    throw new GitError('This file has no changes any more.');
+  }
+  if (found.state !== 'changed' && found.state !== 'deleted') {
+    throw new GitError('There is no earlier version of this file to go back to.');
+  }
+  const out = await run(at.cwd, ['checkout', '-q', 'HEAD', '--', at.inner]);
+  if (!out.ok) {
+    throw new GitError(explain('The change could not be undone', out));
+  }
+  return gitState(root);
 }

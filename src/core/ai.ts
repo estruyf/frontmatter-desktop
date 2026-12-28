@@ -61,3 +61,33 @@ export function readSuggestions(answer: string): string[] {
       .map((l) => l.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, '').replace(/^["“'](.*)["”'],?$/, '$1')),
   );
 }
+
+export interface ChangeInput {
+  title: string;
+  /** The page around the part, and the part itself. Without a part, something new is written. */
+  before: string;
+  part: string;
+  after: string;
+  instruction: string;
+}
+/** How much of the page around the part is sent along. */
+const AROUND = 4000;
+
+export function changePrompt({ title, before, part, after, instruction }: ChangeInput): string {
+  return [
+    `You help a blogger with a page in Markdown. ${part ? 'Rewrite only the part inside the "change" tag, as asked. Keep its language, meaning, links and all Markdown marks (also those of lists at the start of a line), unless the wish says otherwise.' : 'Write what is asked, for the place of the empty "change" tag, in Markdown and in the language and tone of the page.'} The rest of the page is only there so that you know what it is about.`,
+    'Do not use any tools and do not read or change any files. Answer with the new text for that place inside a "new" tag, and nothing else: no explanation, no code fence.',
+    '',
+    `The wish: ${instruction}`,
+    '',
+    `Title of the page: ${title || '(none yet)'}`,
+    '',
+    `${before.length > AROUND ? '[…]' : ''}${before.slice(-AROUND)}<change>${part}</change>${after.slice(0, AROUND)}${after.length > AROUND ? '[…]' : ''}`,
+  ].join('\n');
+}
+
+/** The new text out of an answer, or null when it is not in there. */
+export function readChange(answer: string): string | null {
+  const found = /<new>([\s\S]*)<\/new>/.exec(answer)?.[1];
+  return found === undefined ? null : found.replace(/<\/?change>/g, '').replace(/\r\n/g, '\n').trim();
+}

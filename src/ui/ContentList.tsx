@@ -1,5 +1,5 @@
 import { CheckSquare, FileText, LayoutGrid, List, MoreHorizontal, Pin, Plus } from 'lucide-react';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { folderFor } from '../core/config';
 import { createSlug } from '../core/create';
 import { isDateOnly, parseDate, toInput } from '../core/dates';
@@ -8,15 +8,16 @@ import { parseFile } from '../core/frontmatter';
 import { pageOf, statusName, statusOf } from '../core/list';
 import { basename, dirname } from '../core/paths';
 import type { FileChange, PageFile, Site, SiteConfig } from '../core/types';
-import { saveAll, smallUrl } from './api';
+import { saveAll, searchText, smallUrl } from './api';
 import type { PendingRun } from './App';
+import { BulkEdit } from './BulkEdit';
 import { Confirm } from './Confirm';
 import { CardSlot, type CardPart } from './extensibility';
 import { NewPage } from './NewPage';
 import { MovePage, PageMenu } from './PageActions';
 import { Pager } from './Pager';
 import { SelectionBar, useSelection } from './Selection';
-import { imageUrl, store, stored } from './site';
+import { imageUrl, type Saved, store, stored } from './site';
 
 /** Cards are large, and each has a picture to load. */
 const PER_PAGE = { cards: 24, list: 50 };
@@ -90,6 +91,12 @@ function read(page: PageFile, site: Site) {
   };
 }
 
+/** A piece of text with the words someone looked for marked in it. */
+function Marked({ text, words }: { text: string; words: string[] }) {
+  const parts = text.split(new RegExp(`(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'gi'));
+  return parts.map((p, i) => (i % 2 ? <mark key={i}>{p}</mark> : p));
+}
+
 /** What is shown of a list. It is part of the address, so that going back returns to it. */
 export interface ListQuery {
   q?: string;
@@ -115,16 +122,24 @@ interface Props {
   canRun: boolean;
   onRun: (run: PendingRun) => void;
   onDeleted: (files: FileChange[]) => void;
+  onSaved: Saved;
+  /** Several pages were changed: what to say about it. */
+  onChanged: (said: string) => void;
+  /** Whether the dialog for a new page is open. */
+  creating: boolean;
+  onCreating: (open: boolean) => void;
   onPins: (pins: string[]) => void;
   onMoved: (from: string, to: string) => Promise<void>;
   /** Shown under the title: help for who is new here. */
   children?: React.ReactNode;
 }
 
-export function ContentList({ site, pages: files, query, onQuery, unsaved, recent, onOpen, onCreate, canRun, onRun, onDeleted, onPins, onMoved, children }: Props) {
+export function ContentList({ site, pages: files, query, onQuery, unsaved, recent, onOpen, onCreate, canRun, onRun, onDeleted, onSaved, onChanged, creating, onCreating: setCreating, onPins, onMoved, children }: Props) {
   const { q = '', folder = '', tag = '', status = '', sort = 'date' } = query;
   const [layout, setLayout] = useState<'cards' | 'list'>(() => stored('layout', 'cards'));
-  const [creating, setCreating] = useState(false);
+  const [editing, setEditing] = useState(false);
+  /** In the desktop app, the pages with the words in their text. */
+  const [inText, setInText] = useState<{ q: string; found: Record<string, string> }>({ q: '', found: {} });
   /** The pages to delete, once that is confirmed. */
   const [deleting, setDeleting] = useState<Summary[] | null>(null);
   const [menu, setMenu] = useState<{ path: string; pin: boolean; button: HTMLElement } | null>(null);
@@ -140,14 +155,29 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, recen
     return [...counts];
   }, [pages]);
   const tags = useMemo(() => [...new Set([...pages.flatMap((p) => [...p.tags, ...p.categories]), ...(tag ? [tag] : [])])].sort((a, b) => a.localeCompare(b)), [pages, tag]);
+  const wanted = site.local && q.trim().length > 1 ? q.trim() : '';
+  useEffect(() => {
+    if (!wanted) {
+      return;
+    }
+    let current = true;
+    const timer = setTimeout(() => void searchText(site, wanted).then((found) => current && setInText({ q: wanted, found }), () => {}), 200);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [site, wanted]);
+  const texts = wanted && inText.q === wanted ? inText.found : null;
+  const words = useMemo(() => q.toLowerCase().split(/\s+/).filter(Boolean), [q]);
+  /** The piece of text it was found by, when the words are not in what the list shows anyway. */
+  const foundIn = (p: Summary) => (texts?.[p.path] && !words.every((w) => p.words.includes(w)) ? texts[p.path] : '');
   const drafts = useMemo(() => new Set(site.drafts.map((d) => d.path)), [site.drafts]);
   // Everything that matches, by status, so that the counts are about what you look for.
   const { found, states } = useMemo(() => {
-    const words = q.toLowerCase().split(/\s+/).filter(Boolean);
     const names = site.config.draftField.type === 'choice' ? [...new Set(pages.flatMap((p) => (p.draft ? [`is:${p.draft}`] : []))), 'none'] : ['published', 'draft', 'scheduled'];
     const states = new Map(['', ...names, 'changes'].map((s) => [s, { all: 0, found: [] as typeof pages }]));
     for (const p of pages) {
-      const matches = (!folder || p.folder === folder) && (!tag || p.tags.includes(tag) || p.categories.includes(tag)) && words.every((w) => p.words.includes(w));
+      const matches = (!folder || p.folder === folder) && (!tag || p.tags.includes(tag) || p.categories.includes(tag)) && (words.every((w) => p.words.includes(w)) || (!!texts && p.path in texts));
       const own = statusOf(p, site.config);
       for (const s of ['', ...(own ? [own] : []), ...(drafts.has(p.path) || unsaved.includes(p.path) ? ['changes'] : [])]) {
         const state = states.get(s)!;
@@ -173,7 +203,7 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, recen
     }
     const compare = order[sort] ?? order.date;
     return { states, found: [...(states.get(status) ?? states.get('')!).found].sort((a, b) => compare(a, b) || a.title.localeCompare(b.title)) };
-  }, [pages, q, folder, tag, status, sort, drafts, unsaved, site.config]);
+  }, [pages, words, texts, folder, tag, status, sort, drafts, unsaved, site.config]);
   const shown = pageOf(found, PER_PAGE[layout], query.page);
 
   const everything = useMemo(() => found.map((p) => p.path), [found]);
@@ -231,7 +261,7 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, recen
     <main className="list">
       <div className="list-head">
         <h1>Content</h1>
-        <input type="search" aria-label="Search content" placeholder="Search by title, tag or file name" value={q} onChange={(e) => change({ q: e.target.value })} />
+        <input type="search" aria-label="Search content" placeholder={site.local ? 'Search in titles, tags and text' : 'Search by title, tag or file name'} value={q} onChange={(e) => change({ q: e.target.value })} />
         {site.canPush && <button className="button primary" onClick={() => setCreating(true)}><Plus size={16} /> New page</button>}
       </div>
       {children}
@@ -317,7 +347,7 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, recen
                   {slot('Title', p, <span className="page-title">{p.title}</span>)}
                   {slot('Status', p, badges(p))}
                 </span>
-                {layout === 'cards' ? slot('Description', p, p.description && <span className="page-text">{p.description}</span>) : <span className="page-path">{p.path}</span>}
+                {foundIn(p) ? <span className="page-text"><Marked text={foundIn(p)} words={words} /></span> : layout === 'cards' ? slot('Description', p, p.description && <span className="page-text">{p.description}</span>) : <span className="page-path">{p.path}</span>}
                 {layout === 'cards' && slot('Tags', p)}
                 {slot('Date', p, <time>{p.day}</time>)}
               </button>
@@ -342,8 +372,10 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, recen
         scripts={scripts}
         refuse={(s) => (s.contentTypes?.length && picked.some((p) => !s.contentTypes!.includes(p.type)) ? `Only for: ${s.contentTypes.join(', ')}` : '')}
         onRun={(script) => onRun({ script, targets: picked.map((p) => ({ path: p.path, data: p.data })) })}
+        onEdit={canDelete ? () => setEditing(true) : undefined}
         onDelete={canDelete ? () => setDeleting(picked) : undefined}
       />
+      {editing && <BulkEdit site={site} pages={picked} unsaved={unsaved} known={{ tags: [...new Set([...site.config.tags, ...pages.flatMap((p) => p.tags)])], categories: [...new Set([...site.config.categories, ...pages.flatMap((p) => p.categories)])] }} onSaved={onSaved} onDone={(said) => (selection.stop(), onChanged(said))} onClose={() => setEditing(false)} />}
       {menu && pages.some((p) => p.path === menu.path) && (
         <PageMenu
           key={`${menu.path} ${menu.pin}`}

@@ -201,6 +201,122 @@ const scenarios = {
     await dialog.getByText('Nothing has changed since the last time.').waitFor();
   },
 
+  async 'publish: look at each change, leave one out, undo one'(t) {
+    const { page } = t;
+    const remote = join(t.folder, '..', 'site.git');
+    const others = git(t.folder, 'ls-files', 'content').trim().split('\n').filter((f) => f.endsWith('.md') && f !== LOAF);
+    const [left, undone] = others;
+    const original = read(t, undone);
+    writeFileSync(join(t.folder, LOAF), read(t, LOAF).replace(/^title: .*$/m, 'title: Our better loaf'));
+    writeFileSync(join(t.folder, left), `${read(t, left)}\nNot finished.\n`);
+    writeFileSync(join(t.folder, undone), `${original}\nA mistake.\n`);
+    writeFileSync(join(t.folder, 'fresh.png'), PNG);
+    await page.reload();
+    await page.getByRole('button', { name: /^Publish\s*4$/ }).click();
+    const dialog = page.getByRole('dialog', { name: 'Publish' });
+    await dialog.getByText('4 of 4 chosen').waitFor();
+    await dialog.getByRole('button', { name: `Show changes in ${LOAF}` }).click();
+    const changes = dialog.getByRole('group', { name: 'Changes' });
+    await changes.locator('mark', { hasText: 'better' }).waitFor();
+    await page.screenshot({ path: `${OUT}local-review.png` });
+    await dialog.getByRole('button', { name: 'Show changes in fresh.png' }).click();
+    await page.waitForFunction(() => document.querySelector('.review-image')?.naturalWidth === 1);
+    assert.equal(await dialog.getByRole('button', { name: 'Undo changes in fresh.png' }).count(), 0, 'a new file has nothing to go back to');
+    await dialog.getByRole('button', { name: `Undo changes in ${undone}` }).click();
+    const sure = page.getByRole('dialog', { name: /^Undo your changes/ });
+    await page.screenshot({ path: `${OUT}local-review-undo.png` });
+    assert.match(read(t, undone), /A mistake/, 'nothing happens before the answer');
+    await sure.getByRole('button', { name: 'Undo changes' }).click();
+    await dialog.getByText('3 of 3 chosen').waitFor();
+    assert.equal(read(t, undone), original);
+    await dialog.getByLabel(/^3 of 3/).uncheck();
+    assert.ok(await dialog.getByRole('button', { name: /^Publish/ }).isDisabled());
+    await dialog.getByLabel(/^0 of 3/).check();
+    await dialog.getByLabel(`Include ${left}`).uncheck();
+    for (const width of [600, 390]) {
+      await page.setViewportSize({ width, height: 860 });
+      assert.ok(await dialog.evaluate((d) => d.scrollWidth <= d.clientWidth), `the dialog fits at ${width}`);
+      await page.screenshot({ path: `${OUT}local-review-${width}.png` });
+    }
+    await dialog.getByRole('button', { name: 'Publish 2 changes' }).click();
+    await page.getByRole('status').filter({ hasText: 'Published 2 changes.' }).waitFor();
+    assert.match(git(remote, 'show', `main:${LOAF}`), /Our better loaf/);
+    assert.doesNotMatch(git(remote, 'show', `main:${left}`), /Not finished/);
+    assert.equal(git(t.folder, 'status', '--porcelain').trim(), `M ${left}`);
+  },
+
+  async 'history: see what changed, and go back'(t) {
+    const { page } = t;
+    const first = read(t, LOAF);
+    writeFileSync(join(t.folder, LOAF), first.replace(/^title: .*$/m, 'title: Second title'));
+    git(t.folder, 'commit', '-qam', 'A second title');
+    writeFileSync(join(t.folder, LOAF), `${read(t, LOAF)}\nThird version.\n`);
+    git(t.folder, 'commit', '-qam', 'More text');
+    await page.reload();
+    await page.getByRole('button', { name: /Second title/ }).first().click();
+    await page.getByLabel('Title *').waitFor();
+    await page.getByRole('button', { name: 'Page history' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Page history' });
+    const versions = dialog.getByRole('list', { name: 'Versions' }).getByRole('button');
+    await versions.first().waitFor();
+    assert.equal(await versions.count(), 3);
+    const changes = dialog.getByRole('group', { name: 'Changes' });
+    await changes.getByText('Third version.').waitFor();
+    assert.ok(await dialog.getByRole('button', { name: 'Go back to this version' }).isDisabled(), 'it is this version already');
+    await versions.nth(1).click();
+    await changes.locator('.came', { hasText: 'Second title' }).waitFor();
+    await page.screenshot({ path: `${OUT}local-history.png` });
+    await versions.nth(2).click();
+    await dialog.getByRole('button', { name: 'Compared with now' }).click();
+    await changes.locator('.came', { hasText: 'Third version.' }).waitFor();
+    for (const width of [600, 390]) {
+      await page.setViewportSize({ width, height: 860 });
+      assert.ok(await dialog.evaluate((d) => d.scrollWidth <= d.clientWidth), `the dialog fits at ${width}`);
+      await page.screenshot({ path: `${OUT}local-history-${width}.png` });
+    }
+    await page.setViewportSize({ width: 1360, height: 860 });
+    const now = read(t, LOAF);
+    await dialog.getByRole('button', { name: 'Go back to this version' }).click();
+    await dialog.waitFor({ state: 'detached' });
+    assert.doesNotMatch(await page.getByLabel('Title *').inputValue(), /Second title/);
+    assert.equal(await page.locator('.cm-content').getByText('Third version.').count(), 0);
+    assert.equal(read(t, LOAF), now, 'the file changes only with Save');
+    await save(t);
+    // The title is written again, so its quotes can differ.
+    const plain = (text) => text.replace(/"/g, '');
+    assert.deepEqual(lines(plain(first), plain(read(t, LOAF))).gone.filter((l) => !/^lastmod:/.test(l)), []);
+  },
+
+  async 'history: what is not published yet is at the top'(t) {
+    const { page } = t;
+    await openLoaf(t);
+    const dialog = page.getByRole('dialog', { name: 'Page history' });
+    const versions = dialog.getByRole('list', { name: 'Versions' }).getByRole('button');
+    const changes = dialog.getByRole('group', { name: 'Changes' });
+    const look = () => page.getByRole('button', { name: 'Page history' }).click();
+    await look();
+    await versions.first().waitFor();
+    assert.equal(await versions.count(), 1, 'nothing changed, so there is no entry for it');
+    await dialog.getByRole('button', { name: 'Close' }).click();
+    await append(t, '\n\nNot in Git yet.');
+    await look();
+    await versions.filter({ hasText: 'With changes you did not save yet' }).waitFor();
+    await changes.locator('.came', { hasText: 'Not in Git yet.' }).waitFor();
+    await dialog.getByRole('button', { name: 'Close' }).click();
+    await save(t);
+    await look();
+    const top = versions.filter({ hasText: 'Saved, not published yet' });
+    await top.waitFor();
+    assert.equal(await top.getAttribute('aria-pressed'), 'true');
+    await changes.locator('.came', { hasText: 'Not in Git yet.' }).waitFor();
+    assert.equal(await dialog.getByRole('button', { name: 'Go back to this version' }).count(), 0);
+    await page.screenshot({ path: `${OUT}local-history-now.png` });
+    await versions.nth(1).click();
+    await dialog.getByRole('button', { name: 'Go back to this version' }).click();
+    await dialog.waitFor({ state: 'detached' });
+    assert.equal(await page.locator('.cm-content').getByText('Not in Git yet.').count(), 0);
+  },
+
   async 'publish: brings in what others published'(t) {
     const { page } = t;
     const remote = join(t.folder, '..', 'site.git');
@@ -467,6 +583,14 @@ const scenarios = {
     await chat.getByLabel('Message').fill(`read:${LOAF}`);
     await chat.getByRole('button', { name: 'Send' }).click();
     await chat.getByText(/\[read: ---[\s\S]*title: "?Hello, world\."?/).waitFor();
+    // The tool, its models and the button are next to each other, also in a narrow panel.
+    for (const width of [1360, 940, 390]) {
+      await page.setViewportSize({ width, height: 860 });
+      const [name, models, button] = await Promise.all([chat.getByText('Test tool'), chat.getByLabel('Model'), chat.getByRole('button', { name: 'Send' })].map((l) => l.boundingBox()));
+      assert.ok(name.width > 50 && name.height < 30 && name.x + name.width <= models.x && models.x + models.width <= button.x && button.x + button.width <= width, `${width}: ${JSON.stringify({ name, models, button })}`);
+      await chat.locator('.chat-ask').screenshot({ path: `${OUT}local-chat-row-${width}.png` });
+    }
+    await page.setViewportSize({ width: 1360, height: 860 });
     // A change comes back as a proposal: the file is not touched, the editor only when taken.
     const before = read(t, LOAF);
     await chat.getByLabel('Message').fill(`write:${LOAF}`);
@@ -1419,9 +1543,446 @@ const scenarios = {
     assert.equal((await fetch(`${origin}/api/asset?repo=${t.app.id}&path=${encodeURIComponent('../x.png')}&sha=${'0'.repeat(40)}`, { headers: { cookie: t.cookie } })).status, 400);
     assert.equal((await fetch(`${origin}/api/site`, { method: 'POST', body: JSON.stringify({ repo: 'not-a-site' }), headers: { cookie: t.cookie, origin, 'content-type': 'application/json' } })).status, 404);
   },
+
+  async 'write: the menu behind a slash, and more formatting'(t) {
+    const { page } = t;
+    await openLoaf(t);
+    const text = page.locator('.cm-content');
+    await text.click();
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.type('Half and/or whole\n');
+    assert.equal(await page.locator('.cm-tooltip-autocomplete').count(), 0, 'not in a sentence');
+    await page.keyboard.type('\n/');
+    const menu = page.locator('.cm-tooltip-autocomplete');
+    await menu.getByText('Table').waitFor();
+    await page.screenshot({ path: `${OUT}local-slash.png` });
+    await page.keyboard.type('tab');
+    await menu.getByText('Heading 2').waitFor({ state: 'detached' });
+    await page.waitForTimeout(120);
+    await page.keyboard.press('Enter');
+    await text.getByText('---').first().waitFor();
+    await page.keyboard.press('ControlOrMeta+End');
+    await page.keyboard.type('\n\nFeed it');
+    await page.getByRole('button', { name: 'Task list' }).click();
+    await page.keyboard.press('ControlOrMeta+End');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('Wrong');
+    await page.keyboard.press('Shift+Home');
+    await page.getByRole('button', { name: 'Strikethrough' }).click();
+    await save(t);
+    const after = read(t, LOAF);
+    assert.match(after, /Half and\/or whole\n\n\|.*\|\n\|[ -|]+\|\n/);
+    // The second Enter ended the list, and the marks go around the words only.
+    assert.match(after, /- \[ \] Feed it\n+~~Wrong~~\s*$/);
+    assert.ok(!after.includes('/tab'));
+  },
+
+  async 'check: says what is wrong, and goes there'(t) {
+    const { page } = t;
+    await openLoaf(t);
+    const side = page.getByRole('group', { name: 'Side' });
+    await page.getByLabel('Description *').fill('');
+    await append(t, '\n\n![](/images/none.png) and [the terms](/journal/nowhere)');
+    await side.getByRole('button', { name: /^Check/ }).click();
+    const panel = page.locator('.check');
+    await panel.getByText(/description/i).first().waitFor();
+    await panel.getByText(/none\.png/).first().waitFor();
+    await page.screenshot({ path: `${OUT}local-check.png`, fullPage: true });
+    await panel.getByRole('button').filter({ hasText: /none\.png/ }).first().click();
+    await page.waitForFunction(() => /none\.png/.test(getSelection().toString()));
+    assert.match(await page.locator('.cm-found').first().innerText(), /none/);
+    assert.match(await panel.locator('[aria-current]').innerText(), /none\.png/);
+    // How it looks elsewhere follows what is typed.
+    await panel.getByRole('region', { name: 'How others see it' }).getByText('Our country loaf, step by step').first().waitFor();
+    await side.getByRole('button', { name: 'Fields' }).click();
+    await page.getByLabel('Description *').fill('A loaf for everyone.');
+    await side.getByRole('button', { name: /^Check/ }).click();
+    await panel.getByText('A loaf for everyone.').first().waitFor();
+  },
+
+  async 'ask: the line or the selection under a right-click goes to the chat'(t) {
+    const { page } = t;
+    await openLoaf(t);
+    await page.getByRole('group', { name: 'Side' }).getByRole('button', { name: 'Chat' }).waitFor();
+    const chat = page.getByRole('group', { name: 'Chat' });
+    // The menu itself is the desktop app's: here is what it asks the page, and tells it.
+    const label = () => page.evaluate(() => window.frontMatterMenu.labels());
+    const run = () => page.evaluate(() => window.frontMatterMenu.run(1));
+    const line = page.locator('.cm-line', { hasText: 'Mix flour and water' });
+    await page.getByLabel('Focus mode').click();
+    await line.click({ button: 'right' });
+    assert.deepEqual(await label(), ['Change this line with AI…', 'Ask AI about this line']);
+    assert.deepEqual(await label(), [], 'one click, one answer');
+    await run();
+    const about = chat.getByRole('list', { name: 'About' });
+    await about.getByText('- Mix flour and water, and leave it alone').waitFor();
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Message');
+    assert.match(await page.locator('.cm-found').first().innerText(), /Mix flour/);
+    // A selection, with a right-click inside it.
+    const first = page.locator('.cm-line', { hasText: 'Shape it' });
+    await first.click();
+    await page.keyboard.press('Home');
+    await page.keyboard.press('Shift+End');
+    const chosen = await page.evaluate(() => getSelection().toString());
+    await first.click({ button: 'right', position: { x: 60, y: 10 } });
+    assert.deepEqual(await label(), ['Change the selection with AI…', 'Ask AI about the selection']);
+    await run();
+    await about.getByRole('listitem').nth(1).waitFor();
+    await page.screenshot({ path: `${OUT}local-ask.png` });
+    await about.getByRole('button', { name: 'Leave this out' }).first().click();
+    await chat.getByLabel('Message').fill('Make it shorter');
+    const sent = page.waitForRequest((r) => r.method() === 'POST' && (r.postData() ?? '').includes('Make it shorter'));
+    await chat.getByRole('button', { name: 'Send' }).click();
+    const text = (await sent).postData();
+    assert.ok(text.includes(JSON.stringify(`<part>\n${chosen}\n</part>\n\nMake it shorter`).slice(1, -1)) && !text.includes('<part>\\n- Mix'), text.slice(0, 900));
+    await chat.locator('.chat-me blockquote').waitFor();
+    assert.equal(await about.count(), 0);
+    // Somewhere else there is nothing to ask.
+    await page.getByLabel('Title *').count();
+    await page.getByRole('heading', { level: 1 }).first().click({ button: 'right' });
+    assert.deepEqual(await label(), []);
+  },
+
+  async 'inline: the AI changes a line in the text, to keep or undo'(t) {
+    const { page } = t;
+    await openLoaf(t);
+    const text = page.locator('.cm-content');
+    const box = page.getByRole('group', { name: 'Change with AI' });
+    const wish = box.getByLabel('What should change?');
+    const line = page.locator('.cm-line', { hasText: 'Mix flour and' });
+    const saveNow = async () => (await save(t), read(t, LOAF));
+    const original = '- Mix flour and water, and leave it alone';
+    const changed = '- Mix flour and cold water and leave it alone';
+    await line.click({ button: 'right' });
+    await page.evaluate(() => (window.frontMatterMenu.labels(), window.frontMatterMenu.run(0)));
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'What should change?');
+    await page.screenshot({ path: `${OUT}local-inline-ask.png` });
+    // Typing is for the box, not for the text around it.
+    await page.keyboard.type('Say that it is cold');
+    await page.keyboard.press('Enter');
+    await box.getByRole('button', { name: 'Keep' }).waitFor();
+    assert.equal(await page.locator('.cm-came').first().innerText(), 'cold ');
+    assert.ok(await page.locator('.cm-gone').count() > 0);
+    await page.screenshot({ path: `${OUT}local-inline.png` });
+    // Undo brings back exactly what was there.
+    await box.getByRole('button', { name: 'Undo' }).click();
+    await box.waitFor({ state: 'detached' });
+    assert.equal(await line.innerText(), original);
+    // Another time with the keyboard, and kept.
+    await line.click();
+    await page.keyboard.press('ControlOrMeta+j');
+    await box.getByRole('button', { name: 'Make shorter' }).click();
+    await box.getByRole('button', { name: 'Try again' }).click();
+    await box.getByRole('button', { name: 'Keep' }).click();
+    await box.waitFor({ state: 'detached' });
+    assert.equal(await page.locator('.cm-gone, .cm-came').count(), 0);
+    const kept = await saveNow();
+    assert.ok(kept.includes(`\n${changed}\n`) && !kept.includes(original), kept);
+    // A tool that repeats the mark of the list does not get it in twice.
+    await line.click();
+    await page.keyboard.press('ControlOrMeta+j');
+    await wish.fill('marked');
+    await page.keyboard.press('Enter');
+    await box.getByRole('button', { name: 'Keep' }).click();
+    assert.equal(await line.innerText(), changed.replace('cold', 'cold cold'));
+    await page.keyboard.press('ControlOrMeta+z');
+    // The undo of the editor knows it too.
+    await line.click();
+    await page.keyboard.press('ControlOrMeta+z');
+    assert.equal(await line.innerText(), original);
+    // It can be stopped, and what comes back after that is not used. Text elsewhere can be written meanwhile.
+    await page.keyboard.press('ControlOrMeta+j');
+    await wish.fill('hang');
+    await page.keyboard.press('Enter');
+    await box.getByText('Working…').waitFor();
+    await page.locator('.cm-line', { hasText: 'Shape it' }).click();
+    await page.keyboard.press('ControlOrMeta+End');
+    await page.keyboard.type('Eat it warm.');
+    assert.equal(await box.count(), 1);
+    await box.getByRole('button', { name: 'Stop' }).click();
+    await box.waitFor({ state: 'detached' });
+    // An answer without a new text changes nothing.
+    await line.click();
+    await page.keyboard.press('ControlOrMeta+j');
+    await wish.fill('nonsense');
+    await page.keyboard.press('Enter');
+    await box.getByText('The tool gave no usable answer.').waitFor();
+    await page.keyboard.press('Escape');
+    await box.waitFor({ state: 'detached' });
+    assert.equal(await line.innerText(), original);
+    // On an empty line it writes something new.
+    await page.keyboard.press('ControlOrMeta+End');
+    await page.keyboard.type('\n\n');
+    await page.getByRole('button', { name: 'Change with AI' }).click();
+    await wish.fill('An ending');
+    await box.getByRole('button', { name: 'Write' }).click();
+    await box.getByRole('button', { name: 'Keep' }).click();
+    assert.match(await saveNow(), /Eat it warm\.\n+Something new\.\s*$/);
+    assert.ok((await text.innerText()).includes(original));
+  },
+
+  async 'image: details, where it is used, and another name'(t) {
+    const { page } = t;
+    await tab(t, 'Media');
+    await openMedia(t, /^images/);
+    await page.getByRole('button', { name: 'loaf.svg' }).click();
+    const dialog = page.locator('dialog.image');
+    const used = dialog.getByRole('region', { name: 'Used in' });
+    await used.getByText('Our country loaf').waitFor();
+    assert.equal(await dialog.getByRole('button', { name: 'Crop' }).count(), 0, 'an SVG has no pixels to cut');
+    await dialog.getByLabel('Alt text').fill('A round loaf');
+    // It does not close over details that are not saved.
+    page.once('dialog', (d) => d.dismiss());
+    await dialog.getByRole('button', { name: 'Close' }).click();
+    await dialog.getByRole('button', { name: 'Save details' }).click();
+    await dialog.getByText('Saved.').waitFor();
+    assert.equal(JSON.parse(read(t, '.frontmatter/database/mediaDb.json')).public.images['loaf.svg'].alt, 'A round loaf');
+    await page.screenshot({ path: `${OUT}local-image.png` });
+    await dialog.getByRole('button', { name: 'Rename' }).click();
+    const rename = page.getByRole('dialog', { name: 'Rename loaf.svg' });
+    await rename.getByLabel('Name').fill('country');
+    await rename.getByRole('button', { name: 'Rename' }).click();
+    await page.getByRole('dialog', { name: 'country.svg' }).waitFor();
+    assert.ok(existsSync(join(t.folder, 'public/images/country.svg')) && !existsSync(join(t.folder, 'public/images/loaf.svg')));
+    assert.match(read(t, LOAF), /cover: \/images\/country\.svg/);
+    assert.match(read(t, LOAF), /!\[A round loaf with three cuts\]\(\/images\/country\.svg\)/);
+    assert.equal(JSON.parse(read(t, '.frontmatter/database/mediaDb.json')).public.images['country.svg'].alt, 'A round loaf');
+    await dialog.getByRole('button', { name: 'Delete' }).click();
+    await page.getByRole('dialog', { name: /^Delete/ }).getByText('1 file still shows this image').waitFor();
+    await page.getByRole('dialog', { name: /^Delete/ }).getByRole('button', { name: 'Cancel' }).click();
+    await used.getByRole('button', { name: /Our country loaf/ }).click();
+    await page.getByLabel('Title *').waitFor();
+  },
+
+  async 'image: crop it, as a copy and in place'(t) {
+    const { page } = t;
+    const size = (path) => { const b = readFileSync(join(t.folder, path)); return [b.readUInt32BE(16), b.readUInt32BE(20)]; };
+    // A picture with a red left half and a blue right half.
+    const data = await page.evaluate(() => {
+      const c = Object.assign(document.createElement('canvas'), { width: 400, height: 200 });
+      const x = c.getContext('2d');
+      x.fillStyle = '#f00'; x.fillRect(0, 0, 200, 200);
+      x.fillStyle = '#00f'; x.fillRect(200, 0, 200, 200);
+      return c.toDataURL('image/png').split(',')[1];
+    });
+    writeFileSync(join(t.folder, 'public/images/wide.png'), Buffer.from(data, 'base64'));
+    await page.reload();
+    await tab(t, 'Media');
+    await openMedia(t, /^images/);
+    await page.getByRole('button', { name: 'wide.png' }).click();
+    await page.locator('dialog.image').getByRole('button', { name: 'Crop' }).click();
+    const crop = page.getByRole('dialog', { name: 'Crop wide.png' });
+    await crop.getByText('400 × 200, from 400 × 200').waitFor();
+    assert.equal(await crop.getByRole('button', { name: 'Save' }).isDisabled(), true);
+    await crop.getByLabel('Shape').selectOption('Square');
+    await crop.getByText('200 × 200, from 400 × 200').waitFor();
+    // Drag it to the right end: only blue is left.
+    const box = await crop.locator('.crop-box').boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 3, box.y + box.height / 2, { steps: 5 });
+    await page.mouse.up();
+    await page.screenshot({ path: `${OUT}local-crop.png` });
+    await crop.getByLabel(/^Not wider than/).fill('100');
+    await crop.getByLabel(/Keep the original/).check();
+    await crop.getByRole('button', { name: 'Save' }).click();
+    await page.getByRole('dialog', { name: 'wide-cropped.png' }).waitFor();
+    assert.deepEqual(size('public/images/wide-cropped.png'), [100, 100]);
+    assert.deepEqual(size('public/images/wide.png'), [400, 200]);
+    const colour = await page.evaluate(async (png) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${png}`;
+      await image.decode();
+      const c = Object.assign(document.createElement('canvas'), { width: 100, height: 100 });
+      c.getContext('2d').drawImage(image, 0, 0);
+      return [...c.getContext('2d').getImageData(3, 50, 1, 1).data];
+    }, readFileSync(join(t.folder, 'public/images/wide-cropped.png')).toString('base64'));
+    assert.deepEqual(colour, [0, 0, 255, 255]);
+    // In place, with the keyboard.
+    await page.locator('dialog.image').getByRole('button', { name: 'Crop' }).click();
+    const again = page.getByRole('dialog', { name: 'Crop wide-cropped.png' });
+    await again.getByText('from 100 × 100').waitFor();
+    await again.locator('.crop-box').focus();
+    for (let i = 0; i < 10; i++) {
+      await page.keyboard.press('Shift+ArrowLeft');
+    }
+    await again.getByText('90 × 100').waitFor();
+    await again.getByRole('button', { name: 'Save' }).click();
+    await again.waitFor({ state: 'detached' });
+    assert.deepEqual(size('public/images/wide-cropped.png'), [90, 100]);
+  },
+
+  async 'search: finds words in the text of a page'(t) {
+    const { page } = t;
+    await page.getByRole('searchbox').first().fill('no hurry');
+    await page.locator('.pages mark', { hasText: 'no' }).first().waitFor();
+    await page.getByRole('button', { name: /About the bakery/ }).waitFor();
+    assert.equal(await page.locator('.pages > li').count(), 1);
+    await page.screenshot({ path: `${OUT}local-search.png` });
+    await page.getByRole('searchbox').first().fill('zebra');
+    await page.locator('.pages > li').waitFor({ state: 'detached' });
+  },
+
+  async 'bulk: tags and status of several pages'(t) {
+    const { page } = t;
+    const [starter, summer] = ['content/journal/keeping-a-starter.md', 'content/journal/summer-hours.md'];
+    await page.getByRole('button', { name: 'Select', exact: true }).click();
+    await page.getByRole('button', { name: /Keeping a starter/ }).last().click();
+    await page.getByRole('button', { name: /We open earlier/ }).last().click();
+    await page.getByRole('region', { name: 'Selection' }).getByRole('button', { name: 'Edit…' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Edit 2 pages' });
+    await dialog.getByRole('button', { name: 'Save' }).click();
+    await dialog.getByText('Choose what to change first.').waitFor();
+    await dialog.getByLabel('Add tags').fill('news, bread');
+    await dialog.getByLabel('Remove a tag').selectOption('summer');
+    await dialog.getByLabel('Status').selectOption('Not a draft');
+    await page.screenshot({ path: `${OUT}local-bulk.png` });
+    await dialog.getByRole('button', { name: 'Save' }).click();
+    await page.getByText('Changed 2 pages.').waitFor();
+    assert.match(read(t, summer), /draft: false\ntags:\n {2}- shop\n {2}- news\n {2}- bread\n/);
+    assert.match(read(t, starter), /tags:\n {2}- sourdough\n {2}- starter\n {2}- news\n {2}- bread\n/);
+    assert.match(read(t, starter), /We once forgot one/);
+    assert.equal(git(t.folder, 'status', '--porcelain').trim().split('\n').length, 2, 'no other file is touched');
+  },
+
+  async 'tags: rename, merge, delete and add to the list'(t) {
+    const { page } = t;
+    const DB = '.frontmatter/database/taxonomyDb.json';
+    const tags = () => JSON.parse(read(t, DB)).taxonomy.tags;
+    await tab(t, 'Taxonomy');
+    await page.screenshot({ path: `${OUT}local-tags.png` });
+    await page.getByRole('button', { name: 'Rename starter' }).click();
+    let dialog = page.getByRole('dialog', { name: 'Rename “starter”' });
+    await dialog.getByLabel('New name').fill('levain');
+    await dialog.getByText('This changes 1 page.').waitFor();
+    await dialog.getByRole('button', { name: 'Rename' }).click();
+    await page.getByText('It is now “levain”, also in 1 page.').waitFor();
+    assert.match(read(t, 'content/journal/keeping-a-starter.md'), /tags:\n {2}- sourdough\n {2}- levain\n/);
+    assert.ok(tags().includes('levain') && !tags().includes('starter'));
+    await page.getByRole('button', { name: 'Rename levain' }).click();
+    dialog = page.getByRole('dialog', { name: 'Rename “levain”' });
+    await dialog.getByLabel('New name').fill('sourdough');
+    await dialog.getByText('so the two become one').waitFor();
+    await dialog.getByRole('button', { name: 'Merge' }).click();
+    await page.getByText('It is now “sourdough”').waitFor();
+    assert.match(read(t, 'content/journal/keeping-a-starter.md'), /tags:\n {2}- sourdough\nkind/);
+    assert.equal(tags().filter((n) => n === 'sourdough').length, 1);
+    await page.getByRole('button', { name: 'Delete rye' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
+    await page.getByText('Deleted, also from 1 page.').waitFor();
+    assert.ok(!tags().includes('rye') && !/- rye/.test(read(t, LOAF)));
+    // A page with changes that are not saved is never overtaken.
+    await tab(t, 'Content');
+    await openLoaf(t);
+    await page.getByLabel('Title *').fill('Not saved');
+    await page.getByRole('button', { name: 'All content' }).click();
+    await tab(t, 'Taxonomy');
+    const before = read(t, LOAF);
+    await page.getByRole('button', { name: 'Delete sourdough' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
+    await page.getByRole('dialog').getByText(/Save your changes first/).waitFor();
+    assert.equal(read(t, LOAF), before);
+  },
+
+  async 'palette: go to a page, a setting and a new page'(t) {
+    const { page } = t;
+    const input = page.getByRole('combobox', { name: 'Go to a page, a setting or an action' });
+    await page.getByRole('button', { name: 'Go to…' }).click();
+    await input.waitFor();
+    await page.screenshot({ path: `${OUT}local-palette.png` });
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('dialog'));
+    await page.keyboard.press('ControlOrMeta+p');
+    await input.fill('starter alive');
+    await page.keyboard.press('Enter');
+    await page.getByLabel('Title *').waitFor();
+    assert.equal(await page.getByLabel('Title *').inputValue(), 'Keeping a starter alive');
+    // From the text too.
+    await page.locator('.cm-content').click();
+    await page.keyboard.press('ControlOrMeta+p');
+    await input.fill('settings ai');
+    await page.getByRole('option', { name: /AI/ }).first().click();
+    await page.getByRole('navigation', { name: 'Part of the settings' }).waitFor();
+    await page.keyboard.press('ControlOrMeta+p');
+    await input.fill('new page');
+    await page.keyboard.press('Enter');
+    const dialog = page.getByRole('dialog', { name: 'New page' });
+    await dialog.getByLabel('Title').fill('From the palette');
+    // Not on top of another dialog.
+    await page.keyboard.press('ControlOrMeta+p');
+    assert.equal(await input.count(), 0);
+    await dialog.getByRole('button', { name: 'Create' }).click();
+    await page.getByLabel('Title *').waitFor();
+    await page.getByRole('button', { name: 'All content' }).click();
+    await page.getByRole('heading', { name: 'Content' }).waitFor();
+    assert.equal(await dialog.count(), 0, 'the dialog does not come back');
+  },
+
+  async 'calendar: what was published when, and what is coming'(t) {
+    const { page } = t;
+    const now = new Date();
+    const next = new Date(now.getFullYear(), now.getMonth() + 1, 15);
+    const day = `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, '0')}-15`;
+    const month = (d) => d.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+    writeFileSync(join(t.folder, 'content/journal/coming.md'), `---\ntitle: Coming soon\ndescription: x\ndate: ${day}\ndraft: false\n---\n\nSoon.\n`);
+    for (let i = 0; i < 6; i++) {
+      writeFileSync(join(t.folder, `content/journal/busy-${i}.md`), `---\ntitle: Busy ${i}\ndescription: x\ndate: ${day.replace(/15$/, '20')}\ndraft: true\n---\n\nSoon.\n`);
+    }
+    writeFileSync(join(t.folder, 'content/journal/idea.md'), '---\ntitle: An idea\ndescription: x\ndraft: true\n---\n\nSome day.\n');
+    await page.reload();
+    await tab(t, 'Calendar');
+    await page.getByRole('heading', { name: month(now) }).waitFor();
+    await page.getByRole('region', { name: 'Drafts without a date' }).getByRole('button', { name: 'An idea' }).waitFor();
+    await page.getByRole('button', { name: 'Next month' }).click();
+    await page.getByRole('heading', { name: month(next) }).waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Coming soon' }).getAttribute('class'), 'scheduled');
+    await page.getByText(/goes online when your site is built/).waitFor();
+    assert.equal(await page.locator('.month').getByRole('button', { name: /^Busy/ }).count(), 3);
+    await page.screenshot({ path: `${OUT}local-calendar.png`, fullPage: true });
+    await page.getByRole('button', { name: '3 more' }).click();
+    assert.equal(await page.locator('.month').getByRole('button', { name: /^Busy/ }).count(), 6);
+    await page.setViewportSize({ width: 390, height: 860 });
+    await page.screenshot({ path: `${OUT}local-calendar-phone.png`, fullPage: true });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'nothing sticks out');
+    await page.setViewportSize({ width: 1360, height: 860 });
+    await page.getByRole('button', { name: 'Coming soon' }).click();
+    await page.getByLabel('Title *').waitFor();
+    await page.goBack();
+    await page.getByRole('heading', { name: month(next) }).waitFor();
+  },
+
+  async 'look: sees what others published, unless that is turned off'(t) {
+    const { page } = t;
+    const remote = join(t.folder, '..', 'site.git');
+    const latest = page.getByRole('button', { name: /Get latest/ });
+    const other = (name) => elsewhere(remote, (copy) => writeFileSync(join(copy, name), 'x\n'));
+    other('one.txt');
+    await page.reload();
+    await latest.filter({ hasText: '1' }).waitFor();
+    assert.ok(!existsSync(join(t.folder, 'one.txt')), 'it only looks');
+    // A required field that is empty, and a draft: told before it goes online.
+    writeFileSync(join(t.folder, LOAF), read(t, LOAF).replace(/^description: .*$/m, 'description: ""').replace('draft: false', 'draft: true'));
+    await page.reload();
+    await page.getByRole('button', { name: /^Publish\s*1$/ }).click();
+    const dialog = page.getByRole('dialog', { name: 'Publish' });
+    await dialog.getByText('Still empty, but required: Description.').waitFor();
+    await dialog.getByText(/Still a draft/).waitFor();
+    await page.screenshot({ path: `${OUT}local-publish-hints.png` });
+    await dialog.getByLabel(/Look for changes from others/).uncheck();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    other('two.txt');
+    await page.reload();
+    await latest.filter({ hasText: '1' }).waitFor();
+    await page.waitForTimeout(1500);
+    assert.equal(git(t.folder, 'rev-list', '--count', 'HEAD..origin/main').trim(), '1', 'it did not ask');
+  },
 };
 
 const options = {
+  'inline: the AI changes a line in the text, to keep or undo': { ai: true },
+  'ask: the line or the selection under a right-click goes to the chat': { ai: true },
+  'look: sees what others published, unless that is turned off': { remote: true },
   'start: get a site from another place': { remote: true },
   'actions: other languages, and the page on the website': {
     patch: (text) => text
@@ -1482,6 +2043,7 @@ const options = {
     patch: (text) => text.replace('{', '{\n  "frontMatter.config.dynamicFilePath": "./frontmatter.config.js",'),
   },
   'publish: saved changes go to the repository': { remote: true },
+  'publish: look at each change, leave one out, undo one': { remote: true },
   'publish: brings in what others published': { remote: true },
   'publish: the same page changed elsewhere is not overwritten': { remote: true },
   'publish: content in a submodule goes first, then the site': { submodule: true },
@@ -1504,7 +2066,7 @@ async function runOne([name, run], index) {
   const folder = join(base, String(index), 'site');
   mkdirSync(folder, { recursive: true });
   makeSite(folder, options[name]);
-  const app = await startLocalApp({ dataDir: join(base, String(index), 'data'), folder, host: host || undefined, aiTools: options[name]?.ai ? [{ id: 'test', name: 'Test tool', command: process.execPath, args: [new URL('../ai/fake-agent.mjs', import.meta.url).pathname] }, { id: 'claude', name: 'Claude Code', command: process.execPath, args: [new URL('../ai/fake-claude.mjs', import.meta.url).pathname], speaks: 'claude' }, ...['copilot', 'gemini', 'antigravity'].map((id) => ({ id, name: id, command: 'not-installed-here', args: [] }))] : [{ id: 'copilot', name: 'x', command: 'not-installed-here', args: [] }, { id: 'gemini', name: 'x', command: 'not-installed-here', args: [] }, { id: 'antigravity', name: 'x', command: 'not-installed-here', args: [] }, { id: 'claude', name: 'x', command: 'not-installed-here', args: [] }] });
+  const app = await startLocalApp({ dataDir: join(base, String(index), 'data'), folder, host: host || undefined, aiTools: options[name]?.ai ? [{ id: 'test', name: 'Test tool', command: process.execPath, args: [new URL('../ai/fake-agent.mjs', import.meta.url).pathname, '--models', '--long-names'] }, { id: 'claude', name: 'Claude Code', command: process.execPath, args: [new URL('../ai/fake-claude.mjs', import.meta.url).pathname], speaks: 'claude' }, ...['copilot', 'gemini', 'antigravity'].map((id) => ({ id, name: id, command: 'not-installed-here', args: [] }))] : [{ id: 'copilot', name: 'x', command: 'not-installed-here', args: [] }, { id: 'gemini', name: 'x', command: 'not-installed-here', args: [] }, { id: 'antigravity', name: 'x', command: 'not-installed-here', args: [] }, { id: 'claude', name: 'x', command: 'not-installed-here', args: [] }] });
   const context = await browser.newContext({ viewport: { width: 1360, height: 860 } });
   const page = await context.newPage();
   page.setDefaultTimeout(8000);

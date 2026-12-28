@@ -1,6 +1,7 @@
 // What is in frontmatter.json, what is wrong with it, and what may be changed from here.
 // Changes are made in its text (see jsonc.ts), so comments and order stay as they are.
 
+import { align } from './diff';
 import { parse, type ParseError } from 'jsonc-parser';
 import { frameworks } from './frameworks';
 import { setAt } from './jsonc';
@@ -196,38 +197,7 @@ function commands(value: unknown): string[] {
 /** Lines that were removed and added, with where they are. */
 export function changedLines(before: string, after: string): Array<{ sign: '-' | '+' | ' '; text: string }> {
   const [a, b] = [before ? before.split('\n') : [], after.split('\n')];
-  let start = 0;
-  while (start < a.length && start < b.length && a[start] === b[start]) {
-    start++;
-  }
-  let end = 0;
-  while (end < a.length - start && end < b.length - start && a[a.length - 1 - end] === b[b.length - 1 - end]) {
-    end++;
-  }
-  const [x, y] = [a.slice(start, a.length - end), b.slice(start, b.length - end)];
-  const out: Array<{ sign: '-' | '+' | ' '; text: string }> = [];
-  if (x.length * y.length > 2_000_000) {
-    x.forEach((text) => out.push({ sign: '-', text }));
-    y.forEach((text) => out.push({ sign: '+', text }));
-    return out;
-  }
-  // Longest common part, from the back, so that reading it forwards is simple.
-  const long = Array.from({ length: x.length + 1 }, () => new Uint32Array(y.length + 1));
-  for (let i = x.length - 1; i >= 0; i--) {
-    for (let j = y.length - 1; j >= 0; j--) {
-      long[i][j] = x[i] === y[j] ? long[i + 1][j + 1] + 1 : Math.max(long[i + 1][j], long[i][j + 1]);
-    }
-  }
-  let [i, j] = [0, 0];
-  while (i < x.length || j < y.length) {
-    if (i < x.length && j < y.length && x[i] === y[j]) {
-      out.push({ sign: ' ', text: x[i++] });
-      j++;
-    } else if (j >= y.length || (i < x.length && long[i + 1][j] >= long[i][j + 1])) {
-      out.push({ sign: '-', text: x[i++] });
-    } else {
-      out.push({ sign: '+', text: y[j++] });
-    }
-  }
-  return out;
+  const steps = align(a, b) ?? [...a.map((text) => ({ sign: '-' as const, text })), ...b.map((text) => ({ sign: '+' as const, text }))];
+  const [first, last] = [steps.findIndex((s) => s.sign !== ' '), steps.findLastIndex((s) => s.sign !== ' ')];
+  return first < 0 ? [] : steps.slice(first, last + 1);
 }

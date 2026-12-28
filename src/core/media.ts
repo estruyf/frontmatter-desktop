@@ -115,7 +115,7 @@ export function newFolder(parent: string, name: string, existing: string[]): str
 }
 
 /** A name that works in any address. */
-const clean = (name: string) =>
+export const clean = (name: string) =>
   name
     .normalize('NFKD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -156,29 +156,67 @@ export function mediaMeta(text: string | undefined, root: string): (path: string
   };
 }
 
-/** The database with what it has about `from` also at `to`, or null when there is nothing to copy. */
-export function copyMediaMeta(text: string, root: string, from: string, to: string): string | null {
-  type Node = Record<string, unknown>;
-  const isNode = (v: unknown): v is Node => !!v && typeof v === 'object' && !Array.isArray(v);
-  const parts = (p: string) => (root ? p.slice(root.length + 1) : p).toLowerCase().split('/');
-  let db: unknown;
+type Node = Record<string, unknown>;
+const isNode = (v: unknown): v is Node => !!v && typeof v === 'object' && !Array.isArray(v);
+const keysOf = (path: string, root: string) => (root ? path.slice(root.length + 1) : path).toLowerCase().split('/');
+const written = (db: Node, text: string) => JSON.stringify(db, null, /\n([ \t]+)/.exec(text)?.[1]);
+
+function readDatabase(text: string): Node | null {
   try {
-    db = JSON.parse(text);
+    const db: unknown = JSON.parse(text);
+    return isNode(db) ? db : null;
   } catch {
     return null;
   }
-  const found = parts(from).reduce<unknown>((n, k) => (isNode(n) && Object.hasOwn(n, k) ? n[k] : undefined), db);
-  if (!isNode(db) || !isNode(found)) {
-    return null;
+}
+
+/** Put something in the database at the place of an image. */
+function putAt(db: Node, path: string[], value: Node): boolean {
+  if (path.includes('__proto__')) {
+    return false;
   }
-  const path = parts(to);
   let node = db;
   for (const part of path.slice(0, -1)) {
-    if (part === '__proto__') {
-      return null;
-    }
     node = (node[part] = Object.hasOwn(node, part) && isNode(node[part]) ? node[part] : {}) as Node;
   }
-  node[path.at(-1)!] = found;
-  return JSON.stringify(db, null, /\n([ \t]+)/.exec(text)?.[1]);
+  node[path.at(-1)!] = value;
+  return true;
+}
+const findIn = (db: Node, path: string[]) => path.reduce<unknown>((n, k) => (isNode(n) && Object.hasOwn(n, k) ? n[k] : undefined), db);
+
+/** The database with what it has about `from` also at `to`, or null when there is nothing to copy.
+ *  With `move`, it is no longer at `from`. */
+export function copyMediaMeta(text: string, root: string, from: string, to: string, move = false): string | null {
+  const db = readDatabase(text);
+  const found = db && findIn(db, keysOf(from, root));
+  if (!db || !isNode(found)) {
+    return null;
+  }
+  const old = keysOf(from, root);
+  const holder = findIn(db, old.slice(0, -1));
+  if (move && isNode(holder)) {
+    delete holder[old.at(-1)!];
+  }
+  return putAt(db, keysOf(to, root), found) ? written(db, text) : null;
+}
+
+/** The database with other details for an image. Null when the file can't be read, or the path can't be used. */
+export function setMediaMeta(text: string | undefined, root: string, path: string, meta: MediaMeta): string | null {
+  const db = readDatabase(text?.trim() || '{}');
+  if (!db) {
+    return null;
+  }
+  const keys = keysOf(path, root);
+  const before = findIn(db, keys);
+  // What else is known about the image stays.
+  const next: Node = { ...(isNode(before) ? before : {}) };
+  for (const name of ['title', 'alt', 'caption'] as const) {
+    const value = meta[name]?.trim();
+    if (value) {
+      next[name] = value;
+    } else {
+      delete next[name];
+    }
+  }
+  return putAt(db, keys, next) ? written(db, text?.trim() || '{\n  }') : null;
 }

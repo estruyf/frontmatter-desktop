@@ -1,14 +1,16 @@
-import { CheckSquare, Copy, Folder, FolderPlus, Play, Puzzle, Trash2, Upload as UploadIcon } from 'lucide-react';
+import { CheckSquare, Copy, Crop, Folder, FolderPlus, Pencil, Play, Puzzle, Trash2, Upload as UploadIcon } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_CONTENT_TYPE } from '../core/config';
 import { holdsMedia, imageValue, listFolder, mediaTop, newFolder, uploadPath } from '../core/media';
 import { pageOf } from '../core/list';
 import { basename, dirname, isInside, isVideo, join } from '../core/paths';
 import type { FileChange, Site } from '../core/types';
-import { assetUrl, saveAll, saveFiles } from './api';
+import { assetUrl, getUses, renameMedia, saveAll, saveFiles, setMediaMeta } from './api';
 import type { PendingRun } from './App';
 import type { ListQuery, OnQuery } from './ContentList';
 import { Confirm } from './Confirm';
+import { summarise } from './ContentList';
+import { canCrop, CropDialog } from './CropDialog';
 import { ACCEPT, checkUpload, toBase64 } from './images';
 import { Pager } from './Pager';
 import { foldersKey } from './remember';
@@ -22,9 +24,32 @@ interface Props {
   onSaved: Saved;
   canRun: boolean;
   onRun: (run: PendingRun) => void;
+  /** Pages with edits that are not saved. */
+  unsaved: string[];
+  onOpenPage: (path: string) => void;
+  /** Read the folder again, after files in it were changed. */
+  onReload: () => Promise<void>;
 }
 
-export function MediaView({ site, query, onQuery, onSaved, canRun, onRun }: Props & { query: ListQuery; onQuery: OnQuery }) {
+/** Which pages and data files show each of these; null while that is looked up, or when it can't be. */
+function useUses(site: Site, paths: string[]): Record<string, string[]> | null {
+  const [uses, setUses] = useState<Record<string, string[]> | null>(null);
+  const key = paths.join('\n');
+  useEffect(() => {
+    if (!site.local || !key) {
+      return;
+    }
+    let current = true;
+    setUses(null);
+    getUses(site, key.split('\n')).then((found) => current && setUses(found), () => {});
+    return () => {
+      current = false;
+    };
+  }, [site, key]);
+  return uses;
+}
+
+export function MediaView({ site, query, onQuery, onSaved, canRun, onRun, unsaved, onOpenPage, onReload }: Props & { query: ListQuery; onQuery: OnQuery }) {
   const { config } = site;
   const { q: search = '' } = query;
   const [open, setOpen] = useState<string | null>(null);
@@ -49,6 +74,8 @@ export function MediaView({ site, query, onQuery, onSaved, canRun, onRun }: Prop
   const { items, ...pager } = pageOf(shown, 60, query.page);
   const selection = useSelection(shown);
   const picked = shown.filter((p) => selection.picked.has(p));
+  const goneUses = useUses(site, deleting ? picked.slice(0, 200) : []);
+  const showing = goneUses ? [...new Set(Object.values(goneUses).flat())] : [];
   const fileScripts = canRun ? config.scripts.filter((s) => s.type === 'mediaFile') : [];
   // Above the public folder an image would not be on the site.
   const target = holdsMedia(folder, config) ? folder : config.staticFolder;
@@ -164,7 +191,9 @@ export function MediaView({ site, query, onQuery, onSaved, canRun, onRun }: Prop
           }}
         >
           <ul className="changed">{picked.slice(0, 8).map((p) => <li key={p}><code>{p}</code></li>)}{picked.length > 8 && <li>and {picked.length - 8} more</li>}</ul>
-          <p>Pages that show these will have an empty spot.</p>
+          {showing.length > 0 ? (
+            <><p><strong>{showing.length === 1 ? '1 file still shows these' : `${showing.length} files still show these`}</strong>, and will have an empty spot:</p><ul className="changed">{showing.slice(0, 8).map((p) => <li key={p}><code>{p}</code></li>)}{showing.length > 8 && <li>and {showing.length - 8} more</li>}</ul></>
+          ) : goneUses ? <p>No page or data file shows these. The design of your site was not checked.</p> : <p>Pages that show these will have an empty spot.</p>}
         </Confirm>
       )}
       {naming && (
@@ -178,7 +207,7 @@ export function MediaView({ site, query, onQuery, onSaved, canRun, onRun }: Prop
           }}
         />
       )}
-      {open && index.has(open) && <ImageDialog site={site} path={open} onSaved={onSaved} onClose={() => setOpen(null)} canRun={canRun} onRun={onRun} />}
+      {open && index.has(open) && <ImageDialog key={open} site={site} path={open} onSaved={onSaved} onClose={() => setOpen(null)} canRun={canRun} onRun={onRun} unsaved={unsaved} onOpenPage={onOpenPage} onReload={onReload} onRenamed={(path, said) => (setOpen(path), setStatus(said))} />}
     </main>
   );
 }
@@ -212,21 +241,38 @@ function FolderDialog({ parent, existing, onCreate, onClose }: { parent: string;
   );
 }
 
-function ImageDialog({ site, path, onSaved, onClose, canRun, onRun }: Props & { path: string; onClose: () => void }) {
+const DETAILS = [['alt', 'Alt text', 'What is in the picture, for people who can’t see it.'], ['caption', 'Caption', ''], ['title', 'Title', '']] as const;
+
+function ImageDialog({ site, path, onSaved, onClose, canRun, onRun, unsaved, onOpenPage, onReload, onRenamed }: Props & { path: string; onClose: () => void; onRenamed: (path: string, said: string) => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [size, setSize] = useState('');
   const [copied, setCopied] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [asSnippet, setAsSnippet] = useState(false);
+  const [cropping, setCropping] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [said, setSaid] = useState('');
   useEffect(() => ref.current?.showModal(), []);
   const sha = mediaIndex(site).get(path)!;
   const value = imageValue(path, '', DEFAULT_CONTENT_TYPE, { ...site.config, staticRelative: false });
   const meta = site.media.find((m) => m.path === path)?.meta;
+  const [details, setDetails] = useState({ alt: meta?.alt ?? '', caption: meta?.caption ?? '', title: meta?.title ?? '' });
+  const edited = DETAILS.some(([k]) => details[k].trim() !== (meta?.[k] ?? ''));
+  const paths = useMemo(() => [path], [path]);
+  const uses = useUses(site, paths)?.[path];
+  const local = !!site.local;
   const snippets = site.config.snippets.filter((s) => s.isMediaSnippet);
   const scripts = canRun ? site.config.scripts.filter((s) => s.type === 'mediaFile') : [];
+  const page = (p: string) => site.pages.find((x) => x.path === p);
+  const leave = () => !edited || confirm('Close without saving the details of this image?');
+  const busyPages = (uses ?? []).filter((p) => unsaved.includes(p));
+  const close = () => leave() && ref.current?.close();
   return (
     <>
-      <dialog ref={ref} className="media image" onClose={() => !deleting && onClose()} aria-label={basename(path)}>
+      <dialog ref={ref} className="media image" onCancel={(e) => !leave() && e.preventDefault()} onClose={() => !deleting && !cropping && onClose()} aria-label={basename(path)}>
         {isVideo(path) ? (
           <video src={assetUrl(site, path, sha)} controls />
         ) : (
@@ -235,21 +281,84 @@ function ImageDialog({ site, path, onSaved, onClose, canRun, onRun }: Props & { 
         <div>
           <h2>{basename(path)}</h2>
           <p className="page-path">{path}</p>
-          <p className="hint">{[size, meta?.caption || meta?.alt || meta?.title].filter(Boolean).join(' · ')}</p>
+          <p className="hint">{[size, !local && (meta?.caption || meta?.alt || meta?.title)].filter(Boolean).join(' · ')}</p>
         </div>
+        {local && (
+          <form
+            className="stack"
+            onSubmit={(e) => {
+              e.preventDefault();
+              setBusy(true);
+              setError('');
+              setSaid('');
+              setMediaMeta(site, path, details).then(onReload).then(() => setSaid('Saved.'), (x: Error) => setError(x.message)).finally(() => setBusy(false));
+            }}
+          >
+            <div className="pair">
+              {DETAILS.map(([k, label, hint]) => <label key={k} className="field">{label}<input value={details[k]} onChange={(e) => (setSaid(''), setDetails({ ...details, [k]: e.target.value }))} />{hint && <span className="hint">{hint}</span>}</label>)}
+            </div>
+            <div className="row">
+              <button className="button" disabled={!edited || busy}>Save details</button>
+              <span role="status" className="saved">{said}</span>
+              <span className="hint">Used when you add this image to a page. Pages that have it already stay as they are.</span>
+            </div>
+          </form>
+        )}
+        {error && <p className="notice bad" role="alert">{error}</p>}
+        {uses && (
+          <section className="stack tight" aria-label="Used in">
+            <h3>Used in</h3>
+            {uses.length === 0 ? <p className="hint">No page or data file shows this. The design of your site was not checked.</p> : (
+              <ul className="changed">
+                {uses.map((p) => <li key={p}>{page(p) ? <button className="link" onClick={() => leave() && (ref.current?.close(), onOpenPage(p))}>{summarise(page(p)!, site).title}</button> : <code>{p}</code>}</li>)}
+              </ul>
+            )}
+          </section>
+        )}
         <div className="row wrap">
           <button className="button" onClick={() => void navigator.clipboard.writeText(value).then(() => setCopied(true))}><Copy size={14} /> {copied ? 'Copied' : 'Copy path'}</button>
           {snippets.length > 0 && <button className="button" onClick={() => setAsSnippet(true)}><Puzzle size={14} /> Copy as snippet</button>}
+          {site.canPush && canCrop(path) && <button className="button" onClick={() => setCropping(true)}><Crop size={14} /> Crop</button>}
+          {local && <button className="button" disabled={!uses} onClick={() => (setName(basename(path).replace(/\.[^.]+$/, '')), setRenaming(true))}><Pencil size={14} /> Rename</button>}
           {scripts.map((s) => (
-            <button key={s.title} className="button" onClick={() => (ref.current?.close(), onRun({ script: s, targets: [{ path }] }))}><Play size={14} /> {s.title}</button>
+            <button key={s.title} className="button" onClick={() => leave() && (ref.current?.close(), onRun({ script: s, targets: [{ path }] }))}><Play size={14} /> {s.title}</button>
           ))}
           <span className="grow" />
           {site.canPush && <button className="button" onClick={() => setDeleting(true)}><Trash2 size={14} /> Delete</button>}
-          <button className="button" onClick={() => ref.current?.close()}>Close</button>
+          <button className="button" onClick={close}>Close</button>
         </div>
       </dialog>
       {asSnippet && (
         <MediaInsert picked={{ path, value, url: assetUrl(site, path, sha), meta }} snippets={snippets} config={site.config} action="Copy" onUse={(text) => void navigator.clipboard.writeText(text)} onClose={() => setAsSnippet(false)} />
+      )}
+      {cropping && (
+        <CropDialog site={site} path={path} onSaved={onSaved} onClose={(to) => {
+          setCropping(false);
+          if (to) {
+            onRenamed(to, to === path ? 'Saved the new version.' : `Added ${basename(to)}.`);
+          }
+        }} />
+      )}
+      {renaming && (
+        <Confirm
+          title={`Rename ${basename(path)}`}
+          action="Rename"
+          onClose={() => setRenaming(false)}
+          onConfirm={async () => {
+            if (edited) {
+              throw new Error('Save the details of this image first.');
+            }
+            if (busyPages.length > 0) {
+              throw new Error(`Save your changes first in: ${busyPages.map((p) => (page(p) ? summarise(page(p)!, site).title : p)).join(', ')}.`);
+            }
+            const done = await renameMedia(site, path, name);
+            await onReload();
+            onRenamed(done.path, `It is now ${basename(done.path)}.${done.changed.length > 0 ? ` Updated in ${done.changed.length} ${done.changed.length === 1 ? 'file' : 'files'}.` : ''}`);
+          }}
+        >
+          <label className="field">Name<input value={name} onChange={(e) => setName(e.target.value)} autoFocus spellCheck={false} /></label>
+          <p className="hint">{uses?.length ? `The ${uses.length === 1 ? 'file that shows' : `${uses.length} files that show`} it will point at the new name.` : 'No page or data file shows it.'} Other sites that link to it, and the design of your site, keep the old name.</p>
+        </Confirm>
       )}
       {deleting && (
         <Confirm
@@ -263,7 +372,7 @@ function ImageDialog({ site, path, onSaved, onClose, canRun, onRun }: Props & { 
             onSaved(files);
           }}
         >
-          <p>Pages that show this image will have an empty spot. {site.local ? 'The file is removed from the folder. One you never published can’t be brought back.' : 'The file stays in the history of the repository.'}</p>
+          <p>{uses?.length ? `${uses.length === 1 ? '1 file still shows' : `${uses.length} files still show`} this image, and will have an empty spot.` : uses ? 'No page or data file shows this image. The design of your site was not checked.' : 'Pages that show this image will have an empty spot.'} {site.local ? 'The file is removed from the folder. One you never published can’t be brought back.' : 'The file stays in the history of the repository.'}</p>
         </Confirm>
       )}
     </>

@@ -78,7 +78,8 @@ export function Suggest({ site, input, onPick, disabled }: { site: Site; input: 
 }
 
 type Turn =
-  | { kind: 'me' | 'tool-text' | 'thought' | 'note' | 'bad'; text: string }
+  | { kind: 'tool-text' | 'thought' | 'note' | 'bad'; text: string }
+  | { kind: 'me'; text: string; quotes: string[] }
   | { kind: 'tool'; callId: string; title: string; status: string }
   | { kind: 'permission'; requestId: string; title: string; options: Array<{ id: string; name: string; kind: string }>; diffs?: AiDiff[]; answered?: string }
   | ({ kind: 'write'; applied: boolean; taken?: boolean } & AiDiff);
@@ -88,6 +89,9 @@ interface ChatProps {
   path: string;
   /** The page as it is in the editor now. */
   text: () => string | null;
+  /** Pieces of the page that the next message is about. */
+  quotes: string[];
+  onQuotes: (quotes: string[]) => void;
   /** Put a new version of the page in the editor, as an edit that is not saved yet. */
   /** `asked`: the page as the tool got it. Tells whether it was taken over. */
   onApply: (text: string, asked: string | null) => boolean;
@@ -97,7 +101,7 @@ interface ChatProps {
 
 /** A conversation with the AI tool about the page that is open. What it wants to change
  *  comes back as a proposal: nothing is in the page until the person takes it. */
-export function ChatPanel({ site, path, text, onApply, onChanged }: ChatProps) {
+export function ChatPanel({ site, path, text, quotes, onQuotes, onApply, onChanged }: ChatProps) {
   const [id, setId] = useState('');
   const [tool, setTool] = useState('');
   const [models, setModels] = useState<AiChoices | undefined>();
@@ -107,6 +111,16 @@ export function ChatPanel({ site, path, text, onApply, onChanged }: ChatProps) {
   const [problem, setProblem] = useState('');
   const session = useRef('');
   const log = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const had = useRef(0);
+  useEffect(() => {
+    if (quotes.length > had.current) {
+      // On a small screen the chat is below the text.
+      input.current?.scrollIntoView({ block: 'nearest' });
+      input.current?.focus();
+    }
+    had.current = quotes.length;
+  }, [quotes]);
 
   useEffect(() => () => {
     if (session.current) {
@@ -199,7 +213,10 @@ export function ChatPanel({ site, path, text, onApply, onChanged }: ChatProps) {
     setBusy(true);
     setProblem('');
     setTyped('');
-    setTurns((all) => [...all, { kind: 'me', text: prompt }]);
+    const about = quotes;
+    onQuotes([]);
+    const message = about.length > 0 ? `My message is about ${about.length === 1 ? 'this part' : 'these parts'} of the page:\n\n${about.map((q) => `<part>\n${q}\n</part>`).join('\n\n')}\n\n${prompt}` : prompt;
+    setTurns((all) => [...all, { kind: 'me', text: prompt, quotes: about }]);
     const ask = async () => {
       let chatId = session.current;
       if (!chatId) {
@@ -213,7 +230,7 @@ export function ChatPanel({ site, path, text, onApply, onChanged }: ChatProps) {
       }
       // The first message says which page this is about; the tool reads it through the app.
       const first = cursor.current++ === 0;
-      await chat.send(chatId, first ? `I am editing the page “${path}” of my website. Read that file when you need its text. When I ask for a change to it, write the whole changed file; I review every change before it is kept.\n\n${prompt}` : prompt, path, text() ?? '');
+      await chat.send(chatId, first ? `I am editing the page “${path}” of my website. Read that file when you need its text. When I ask for a change to it, write the whole changed file; I review every change before it is kept.\n\n${message}` : message, path, text() ?? '');
       void follow(chatId);
     };
     try {
@@ -232,6 +249,7 @@ export function ChatPanel({ site, path, text, onApply, onChanged }: ChatProps) {
       setProblem((e as ApiError).message);
       setTurns((all) => all.slice(0, -1));
       setTyped(prompt);
+      onQuotes(about);
       setBusy(false);
     }
   };
@@ -275,15 +293,23 @@ export function ChatPanel({ site, path, text, onApply, onChanged }: ChatProps) {
               </div>
             );
           }
+          if (t.kind === 'me') {
+            return <div key={i} className="chat-me">{t.quotes.map((q) => <blockquote key={q}>{q}</blockquote>)}<p>{t.text}</p></div>;
+          }
           return <p key={i} className={`chat-${t.kind}`}>{t.text}</p>;
         })}
         {busy && <p className="hint" role="status">Working…</p>}
         {problem && <p className="notice bad" role="alert">{problem}</p>}
       </div>
       <form className="chat-ask" onSubmit={(e) => (e.preventDefault(), void send())}>
-        <textarea aria-label="Message" rows={2} value={typed} placeholder="Ask for a change…" onChange={(e) => setTyped(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), void send())} />
+        {quotes.length > 0 && (
+          <ul className="chat-quotes" aria-label="About">
+            {quotes.map((q) => <li key={q}><span title={q}>{q}</span><button type="button" className="ghost" aria-label="Leave this out" onClick={() => onQuotes(quotes.filter((x) => x !== q))}><X size={14} /></button></li>)}
+          </ul>
+        )}
+        <textarea ref={input} aria-label="Message" rows={2} value={typed} placeholder={quotes.length > 0 ? 'What should happen with this?' : 'Ask for a change…'} onChange={(e) => setTyped(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), void send())} />
         <div className="row">
-          <span className="hint grow">{tool}{models?.options.length ? '' : ''}</span>
+          <span className="hint grow" title={tool}>{tool}</span>
           {id && models && models.options.length > 1 && (
             <select aria-label="Model" value={models.current ?? ''} disabled={busy} onChange={(e) => void chat.model(id, e.target.value).then(() => setModels({ ...models, current: e.target.value }), () => {})}>
               {models.options.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { readSuggestions, suggestPrompt } from '../../src/core/ai';
+import { changePrompt, readChange, readSuggestions, suggestPrompt } from '../../src/core/ai';
 
 describe('readSuggestions', () => {
   it('reads a JSON array, also with words around it', () => {
@@ -27,5 +27,17 @@ describe('suggestPrompt', () => {
   });
   it('cuts a very long page', () => {
     expect(suggestPrompt({ kind: 'description', title: '', body: 'x'.repeat(50_000) }).length).toBeLessThan(14_000);
+  });
+});
+
+describe('a change in the text', () => {
+  it('sends the part in its place, and reads only the new text back', () => {
+    const prompt = changePrompt({ title: 'Bread', before: `${'x'.repeat(5000)}Before `, part: 'the part', after: ' after.', instruction: 'Shorter' });
+    expect(prompt).toContain('Before <change>the part</change> after.');
+    expect(prompt).toContain('The wish: Shorter');
+    expect(prompt.length).toBeLessThan(5200);
+    expect(readChange('Sure!\n<new>\nA *b*\n\nc\n</new>\nDone.')).toBe('A *b*\n\nc');
+    expect(readChange('<new></new>')).toBe('');
+    expect(readChange('I can not do that.')).toBeNull();
   });
 });

@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { ExternalLink, MonitorPlay, Play, Trash2 } from 'lucide-react';
+import { EditorView } from '@codemirror/view';
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { ExternalLink, History, MonitorPlay, Play, Trash2 } from 'lucide-react';
 import { folderFor } from '../core/config';
 import { createSlug, previewPath } from '../core/create';
 import { contentTypeFor, draftState, missingRequired } from '../core/fields';
@@ -15,13 +16,17 @@ import { FieldSiteContext } from './MoreFields';
 import type { DraftFile, FileChange, FrontMatterData, PageFile, Site, Snippet } from '../core/types';
 import { ApiError, assetUrl, removeDraft, saveDraft, saveFiles } from './api';
 import type { PendingRun } from './App';
+import { checkPage } from './check';
+import { CheckPanel } from './CheckPanel';
 import { Confirm } from './Confirm';
 import { Fields } from './Fields';
+import { HistoryDialog } from './HistoryDialog';
 import { checkUpload, type Images, ImagesContext, type Picked, toBase64 } from './images';
+import { show } from './found';
 import { MarkdownEditor } from './MarkdownEditor';
 import { MediaDialog } from './MediaDialog';
-import { afterSave, combine, dropDraft, filesFor, NAME_TAKEN } from './publish';
-import { type Draft, freshDraft as fresh, isDirty, isUnsaved, openPage, type SetDraft, type Saved, stored, draftText, withText } from './site';
+import { afterSave, combine, dataOf, dropDraft, filesFor, NAME_TAKEN } from './publish';
+import { type Draft, freshDraft as fresh, imageUrl, isDirty, isUnsaved, openPage, type SetDraft, type Saved, stored, draftText, withText } from './site';
 import { foldersKey } from './remember';
 import { SiteFrame } from './SiteFrame';
 import { MediaInsert, SnippetDialog } from './SnippetsView';
@@ -76,9 +81,12 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
   // Several images dropped at once are asked about one after the other.
   const [adding, setAdding] = useState<Array<{ picked: Picked; insert: (text: string) => void; preferred?: Snippet; selection?: string }>>([]);
   const [snippet, setSnippet] = useState<{ selection: string; insert: (text: string) => void } | null>(null);
+  const [looking, setLooking] = useState(false);
   const [deleting, setDeleting] = useState<'page' | 'draft' | null>(null);
-  const [side, setSide] = useState<'fields' | 'site' | 'chat'>('fields');
+  const [side, setSide] = useState<'fields' | 'check' | 'site' | 'chat'>('fields');
   const ai = useAi();
+  /** Pieces of the text that the next message in the chat is about. */
+  const [quotes, setQuotes] = useState<string[]>([]);
   const sidePanel = useRef<HTMLElement>(null);
   const panes = useRef<HTMLDivElement>(null);
   const [layout, setLayout] = useLayout();
@@ -95,9 +103,10 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
     if (view !== 'focus') {
       return;
     }
-    const exit = (e: KeyboardEvent) => e.key === 'Escape' && !document.querySelector('dialog[open]') && leaveFocus.current();
-    document.addEventListener('keydown', exit);
-    return () => document.removeEventListener('keydown', exit);
+    // Before the text gets the key: there, Escape first closes the "/" menu when it is open.
+    const exit = (e: KeyboardEvent) => e.key === 'Escape' && !(e.target as Element | null)?.closest?.('.ai-inline') && !document.querySelector('dialog[open], .cm-tooltip-autocomplete') && leaveFocus.current();
+    document.addEventListener('keydown', exit, true);
+    return () => document.removeEventListener('keydown', exit, true);
   }, [view]);
   const messageDialog = useRef<HTMLDialogElement>(null);
   const reserved = useRef(new Set<string>());
@@ -156,6 +165,16 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
     Object.keys(next).forEach((k) => next[k] === undefined && delete next[k]);
     return next;
   }, [parsed, draft?.changes]);
+
+  // A little behind the typing, which goes first.
+  const looked = useDeferredValue(draft);
+  const check = useMemo(() => {
+    try {
+      return looked && config.health.enabled ? checkPage(site, path, dataOf(looked), looked.body, looked.uploads.map((u) => u.path)) : null;
+    } catch {
+      return null;
+    }
+  }, [site, path, config, looked]);
 
   if (!draft || !parsed) {
     return (
@@ -373,6 +392,14 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
     return true;
   };
 
+  const askAbout = (text: string) => {
+    if (view !== 'standard') {
+      setView('standard');
+    }
+    setSide('chat');
+    setQuotes((all) => (all.includes(text) ? all : [...all, text]));
+  };
+
   const startSite = () => {
     setSide('site');
     void workspace.open();
@@ -380,6 +407,30 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
     if (matchMedia('(max-width: 900px)').matches) {
       requestAnimationFrame(() => sidePanel.current?.scrollIntoView());
     }
+  };
+
+  /** Show a place in the text, with the cursor in it. */
+  const jump = ({ from, to }: { from: number; to: number }) => {
+    setPreview(false);
+    requestAnimationFrame(() => {
+      const dom = panes.current?.querySelector<HTMLElement>('.cm-editor');
+      const text = dom && EditorView.findFromDOM(dom);
+      if (text) {
+        const end = text.state.doc.length;
+        text.dispatch({ selection: { anchor: Math.min(from, end), head: Math.min(to, end) }, effects: [EditorView.scrollIntoView(Math.min(from, end), { y: 'center' }), show.of({ from: Math.min(from, end), to: Math.min(to, end) })] });
+        text.focus();
+      }
+    });
+  };
+  const problems = check?.findings.filter((f) => f.level !== 'info').length ?? 0;
+  const pictures = type.fields.filter((f) => f.type === 'image');
+  const picture = pictures.find((f) => f.isPreviewImage) ?? pictures.find((f) => f.name === 'preview') ?? pictures[0];
+  const pictureValue = picture && data[picture.name];
+  const share = {
+    title,
+    description: String(data[config.seo.descriptionField] ?? ''),
+    path: livePath,
+    image: typeof pictureValue === 'string' ? images.urlFor(pictureValue) : imageUrl(site, pictureValue, path),
   };
 
   // The two views with a preview have that in the panel, whatever its tab was.
@@ -417,6 +468,7 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
               <div>{scripts.map((s) => <button key={s.title} disabled={locked} onClick={() => onRun({ script: s, targets: [{ path, data }] })}>{s.title}</button>)}</div>
             </details>
           )}
+          {draft.sha !== null && site.local && view !== 'focus' && <button className="button" aria-label="Page history" title="Page history" disabled={!!saving} onClick={() => setLooking(true)}><History size={16} /></button>}
           {draft.sha !== null && site.canPush && view !== 'focus' && <button className="button" aria-label="Delete page" title="Delete page" disabled={!!saving} onClick={() => setDeleting('page')}><Trash2 size={16} /></button>}
           {site.canPush && !site.local && <button className="button" title="Keep it on GitHub without publishing it" disabled={!unsaved || locked || !!clash || !!newer} onClick={() => void save()}>Save draft</button>}
           {site.local ? (
@@ -476,21 +528,23 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
                 const alt = picked.meta?.alt || picked.meta?.caption;
                 insert(isVideo(picked.path) ? `[${alt || basename(picked.path)}](${picked.value.replace(/ /g, '%20')})` : imageMarkdown(picked.value, alt));
               }
-            }} onSnippet={config.snippets.length > 0 ? (selection, insert) => setSnippet({ selection, insert }) : undefined} onError={(m) => setError({ message: m, status: 0 } as ApiError)} />
+            }} onSnippet={config.snippets.length > 0 ? (selection, insert) => setSnippet({ selection, insert }) : undefined} onAsk={ai.ready ? askAbout : undefined} title={share.title} onError={(m) => setError({ message: m, status: 0 } as ApiError)} />
             {preview && view !== 'preview' && <WritingPreview text={draft.body} mdx={/\.mdx$/i.test(path)} images={images} />}
           </section>
 
           <Divider key={sideOf(view)} panes={panes} side={layout[sideOf(view)]} onChange={(side) => setLayout({ [sideOf(view)]: side })} />
           <aside ref={sidePanel} className="fields" aria-label={panel === 'site' ? 'Site' : panel === 'preview' ? 'Preview' : 'Fields'}>
-            {panel === side && view !== 'site' && (workspace.available || ai.ready) && (
+            {panel === side && view !== 'site' && (workspace.available || ai.ready || config.health.enabled) && (
               <div className="tabs" role="group" aria-label="Side">
                 <button aria-pressed={side === 'fields'} onClick={() => setSide('fields')}>Fields</button>
+                {config.health.enabled && <button aria-pressed={side === 'check'} onClick={() => setSide('check')} title={problems > 0 ? `${problems} ${problems === 1 ? 'thing' : 'things'} to look at` : undefined}>Check {problems > 0 && <span className="muted">{problems}</span>}</button>}
                 {workspace.available && <button aria-pressed={side === 'site'} onClick={() => setSide('site')}>Site</button>}
                 {ai.ready && <button aria-pressed={side === 'chat'} onClick={() => setSide('chat')}>Chat</button>}
               </div>
             )}
             {/* Kept while looking at the fields, so that the conversation is not lost. */}
-            {ai.ready && <div className="side-body" hidden={panel !== 'chat'}><ChatPanel key={path} site={site} path={path} text={() => draftText(draft, site)} onApply={takeProposal} onChanged={() => onReload?.()} /></div>}
+            {ai.ready && <div className="side-body" hidden={panel !== 'chat'}><ChatPanel key={path} site={site} path={path} text={() => draftText(draft, site)} quotes={quotes} onQuotes={setQuotes} onApply={takeProposal} onChanged={() => onReload?.()} /></div>}
+            {panel === 'check' && <div className="side-body"><CheckPanel site={site} check={check} share={share} onJump={jump} /></div>}
             {panel === 'site' && <SiteFrame workspace={workspace} path={livePath} local={!!site.local} unsaved={unsaved} />}
             {panel === 'preview' && <WritingPreview text={draft.body} mdx={/\.mdx$/i.test(path)} images={images} beside={panes} />}
             {/* Kept as well, so that it is still where it was scrolled to. */}
@@ -533,6 +587,9 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
         )}
         {adding.length > 0 && (
           <MediaInsert key={adding[0].picked.path} {...adding[0]} snippets={mediaSnippets} config={config} action="Insert" onUse={adding[0].insert} onClose={() => setAdding((list) => list.slice(1))} />
+        )}
+        {looking && (
+          <HistoryDialog site={site} path={path} now={draftText(draft, site) ?? draft.original} unsaved={unsaved} onUse={(text) => setDraft(path, (d) => d && withText(d, text))} onClose={() => setLooking(false)} />
         )}
         {deleting === 'draft' && (
           <Confirm

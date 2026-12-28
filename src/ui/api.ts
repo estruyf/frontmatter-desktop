@@ -1,5 +1,5 @@
 import { basename, isInside } from '../core/paths';
-import type { FileChange, GitState, PageFile, SettingsInfo, Site, SiteAnswer } from '../core/types';
+import type { FileChange, FileComparison, FileVersion, GitState, MediaMeta, PageFile, SettingsInfo, Site, SiteAnswer } from '../core/types';
 import { forgetAll } from './remember';
 
 export interface Repo {
@@ -82,6 +82,15 @@ export const choosePath = (ref: Ref, kind: 'file' | 'folder', from: string, exte
 export const movePage = (ref: Ref, from: string, to: string) => post<{ ok: true }>('/api/local/move', { ...place(ref), from, to });
 /** Take the title, alt text and caption of an image over to another one. */
 export const copyMediaMeta = (ref: Ref, from: string, to: string) => post<{ ok: true }>('/api/local/media-meta', { ...place(ref), from, to });
+export const setMediaMeta = (ref: Ref, path: string, meta: MediaMeta) => post<{ ok: true }>('/api/local/media-meta', { ...place(ref), path, meta });
+/** The pages and data files that show each image. */
+export const getUses = (ref: Ref, paths: string[]) => post<Record<string, string[]>>('/api/local/media-uses', { ...place(ref), paths });
+export const renameMedia = (ref: Ref, path: string, name: string) => post<{ path: string; changed: string[] }>('/api/local/media-rename', { ...place(ref), path, name });
+/** Pages with these words in their text, with a piece of it. */
+export const searchText = (ref: Ref, q: string) => call<Record<string, string>>(`/api/local/search?${query(ref, { q })}`);
+/** Change the site's own list of tags, categories or other terms. Without `from`, `to` is added. */
+export const saveTerms = (ref: Ref, kind: string, from: string[], to: string | null) => post('/api/local/terms', { ...place(ref), kind, from, to });
+export const checkLinks = (urls: string[]) => post<Record<string, 'ok' | 'gone' | 'unsure'>>('/api/local/links', { urls });
 export const pinPage = (ref: Ref, path: string, pinned: boolean) => post<{ pins: string[] }>('/api/local/pin', { ...place(ref), path, pinned });
 export const createSite = (site: { kind: 'blog' | 'empty'; title: string; parent: string }) => post<{ id: string }>('/api/local/create', site);
 export const cloneSite = (address: string, parent: string, signal?: AbortSignal) => post<{ id: string }>('/api/local/clone', { address, parent }, signal);
@@ -98,7 +107,13 @@ export interface SyncStep {
 }
 /** Bring in what others published. Changes made here stay as they are, and are not sent. */
 export const pullGit = (ref: Ref) => post<{ files: number; state: GitState }>('/api/git/pull', place(ref));
-export const syncGit = (ref: Ref, message: string) => post<{ steps: SyncStep[]; state: GitState }>('/api/git/sync', { ...place(ref), message });
+/** `only`: the files to publish. The others stay as they are in the folder. */
+export const syncGit = (ref: Ref, message: string, only?: string[]) => post<{ steps: SyncStep[]; state: GitState }>('/api/git/sync', { ...place(ref), message, only });
+export const getHistory = (ref: Ref, path: string) => call<{ git: boolean; versions: FileVersion[] }>(`/api/git/history?${query(ref, { path })}`);
+export const getVersion = ({ path, commit }: FileVersion, ref: Ref) => call<{ text: string }>(`/api/git/version?${query(ref, { path, commit })}`).then((v) => v.text);
+export const getChange = (ref: Ref, path: string) => call<FileComparison>(`/api/git/change?${query(ref, { path })}`);
+/** Put a changed or deleted file back as it was last kept. */
+export const undoChange = (ref: Ref, path: string) => post<GitState>('/api/git/undo', { ...place(ref), path });
 /** Read a site from GitHub. Pages that are the same as in `kept` are taken from there, as the
  *  same objects, so that nothing is read or drawn again for them. */
 export async function getSite(ref: Ref, kept: Site | null = null): Promise<Site> {

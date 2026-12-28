@@ -62,6 +62,11 @@ async function turn(id, sessionId, prompt) {
   say(sessionId, 'Hello');
   say(sessionId, ', ');
   say(sessionId, 'world.');
+  // Asked to change a part of a page: water becomes cold water, and an empty part a sentence.
+  const part = /<change>([\s\S]*?)<\/change>/.exec(prompt);
+  if (part && !words.includes('nonsense')) {
+    say(sessionId, `<new>\n${words.includes('marked') ? '- ' : ''}${part[1] ? part[1].replace('water', 'cold water').replace(', and', ' and') : 'Something new.'}\n</new>`);
+  }
 
   const read = arg('read');
   if (read) {
@@ -135,7 +140,7 @@ function onRequest({ id, method, params }) {
         sessionId,
         ...(flags.has('--models')
           ? {
-              models: { currentModelId: 'small', availableModels: [{ modelId: 'small', name: 'Small' }, { modelId: 'large', name: 'Large' }] },
+              models: { currentModelId: 'small', availableModels: [{ modelId: 'small', name: 'Small' }, { modelId: 'large', name: 'Large' }, ...(flags.has('--long-names') ? [{ modelId: 'long', name: 'A model with a very long name (preview, high effort)' }] : [])] },
               modes: { currentModeId: 'ask', availableModes: [{ id: 'ask', name: 'Ask first' }, { id: 'auto', name: 'Do it' }] },
             }
           : {}),

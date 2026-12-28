@@ -1,15 +1,20 @@
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
-import { markdown, markdownKeymap, markdownLanguage } from '@codemirror/lang-markdown';
+import { insertNewlineContinueMarkupCommand, markdown, markdownKeymap, markdownLanguage } from '@codemirror/lang-markdown';
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
-import { Compartment, EditorSelection, EditorState } from '@codemirror/state';
+import { Compartment, EditorState } from '@codemirror/state';
 import { EditorView, keymap, placeholder } from '@codemirror/view';
 import { tags as t } from '@lezer/highlight';
-import { Bold, Code, Heading1, Heading2, Heading3, Heading4, Image, Italic, Link, List, Maximize2, Minimize2, Puzzle, Quote, Type } from 'lucide-react';
+import { Bold, Code, Heading1, Heading2, Heading3, Heading4, Image, Italic, Link, List, ListChecks, ListOrdered, Maximize2, Minimize2, Minus, Puzzle, Quote, Sparkles, SquareCode, Strikethrough, Table, Type } from 'lucide-react';
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import type { Site } from '../core/types';
+import { codeBlock, endTasks, insert, insertRule, insertTable, prefixLines, toList, wrap } from './formatting';
 import { type Picked, useImages } from './images';
 import { LinkDialog } from './LinkDialog';
+import { type SlashItem, slashMenu } from './slash';
 import { centre, typewriter } from './typewriter';
+import { found, show } from './found';
+import { changeWithAi, InlineAi, inlineAi } from './InlineAi';
+import { offerInMenu } from './menu';
 import { writingStats } from './writing';
 
 const highlight = HighlightStyle.define([
@@ -21,58 +26,35 @@ const highlight = HighlightStyle.define([
   { tag: [t.processingInstruction, t.meta, t.quote, t.comment], color: 'var(--muted)' },
 ]);
 
-/** Put marks around the selection, or take them away when they are already there. */
-function wrap(view: EditorView, before: string, after = before) {
-  view.dispatch(
-    view.state.changeByRange((r) => {
-      const { doc } = view.state;
-      if (doc.sliceString(r.from - before.length, r.from) === before && doc.sliceString(r.to, r.to + after.length) === after) {
-        return {
-          changes: [{ from: r.from - before.length, to: r.from }, { from: r.to, to: r.to + after.length }],
-          range: EditorSelection.range(r.from - before.length, r.to - before.length),
-        };
-      }
-      return { changes: [{ from: r.from, insert: before }, { from: r.to, insert: after }], range: EditorSelection.range(r.from + before.length, r.to + before.length) };
-    }),
-  );
-  view.focus();
+interface Tool {
+  label: string;
+  Icon: typeof Bold;
+  key?: string;
+  run: (v: EditorView) => void;
 }
 
-function prefixLines(view: EditorView, prefix: string) {
-  const { from, to } = view.state.selection.main;
-  const { doc } = view.state;
-  const lines = [];
-  const last = doc.lineAt(to > from ? to - 1 : to);
-  for (let n = doc.lineAt(from).number; n <= last.number; n++) {
-    const { from, text } = doc.line(n);
-    const marker = prefix.startsWith('#') ? text.match(/^#{1,6}(?:[ \t]+|$)/)?.[0] : undefined;
-    lines.push({ from, marker, matches: marker ? marker.trimEnd() === prefix.trimEnd() : text.startsWith(prefix) });
-  }
-  const remove = lines.every((l) => l.matches);
-  const changes = view.state.changes(lines.map(({ from, marker }) => ({
-    from, to: from + (marker?.length ?? (remove ? prefix.length : 0)), insert: remove ? '' : prefix,
-  })));
-  view.dispatch({ changes, selection: view.state.selection.map(changes, 1) });
-  view.focus();
-}
-
-const formatting = (link: (v: EditorView) => void) => [
+const formatting = (link: (v: EditorView) => void): Tool[] => [
   ...[Heading1, Heading2, Heading3, Heading4].map((Icon, index) => ({
     label: `Heading ${index + 1}`, Icon, key: `Mod-Alt-${index + 1}`,
     run: (v: EditorView) => prefixLines(v, '#'.repeat(index + 1) + ' '),
   })),
   { label: 'Bold', Icon: Bold, key: 'Mod-b', run: (v: EditorView) => wrap(v, '**') },
   { label: 'Italic', Icon: Italic, key: 'Mod-i', run: (v: EditorView) => wrap(v, '_') },
+  { label: 'Strikethrough', Icon: Strikethrough, key: 'Mod-Shift-x', run: (v) => wrap(v, '~~') },
   { label: 'Link', Icon: Link, key: 'Mod-k', run: link },
-  { label: 'List', Icon: List, key: 'Mod-Shift-8', run: (v: EditorView) => prefixLines(v, '- ') },
+  { label: 'List', Icon: List, key: 'Mod-Shift-8', run: (v) => toList(v, 'bullet') },
+  { label: 'Numbered list', Icon: ListOrdered, key: 'Mod-Shift-7', run: (v) => toList(v, 'number') },
+  { label: 'Task list', Icon: ListChecks, key: 'Mod-Shift-9', run: (v) => toList(v, 'task') },
   { label: 'Quote', Icon: Quote, key: 'Mod-Shift-.', run: (v: EditorView) => prefixLines(v, '> ') },
   { label: 'Code', Icon: Code, key: 'Mod-e', run: (v: EditorView) => wrap(v, '`') },
+  { label: 'Code block', Icon: SquareCode, run: codeBlock },
+  { label: 'Table', Icon: Table, run: insertTable },
+  { label: 'Divider', Icon: Minus, run: insertRule },
 ];
 
-function insert(view: EditorView, text: string) {
-  view.dispatch(view.state.replaceSelection(text), { scrollIntoView: true });
-  view.focus();
-}
+const readWork = (view: EditorView) => view.state.field(inlineAi);
+/** What is selected, or else the line with the cursor. */
+const passage = ({ state }: EditorView) => (state.selection.main.empty ? state.doc.lineAt(state.selection.main.head) : state.selection.main);
 
 interface Props {
   site: Site;
@@ -94,14 +76,20 @@ interface Props {
   onMedia: (picked: Picked, insert: (text: string) => void) => void;
   /** Absent when the site has no snippets. */
   onSnippet?: (selection: string, insert: (text: string) => void) => void;
+  /** Ask the AI tool about a piece of the text. Absent when there is no tool. */
+  onAsk?: (text: string) => void;
+  /** The title of the page, for the AI tool. */
+  title: string;
 }
 
 /** Give the component a new key to replace the text from outside. */
-export function MarkdownEditor({ site, path, preview, onPreview, focus, onFocus, typing, onTyping, value, readOnly, nonce, onChange, onError, onMedia, onSnippet }: Props) {
+export function MarkdownEditor({ site, path, preview, onPreview, focus, onFocus, typing, onTyping, value, readOnly, nonce, onChange, onError, onMedia, onSnippet, onAsk, title }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const images = useImages();
   const [link, setLink] = useState<string | null>(null);
+  /** The passage the AI tool works on, and the editor it is in. */
+  const [work, setWork] = useState<{ view: EditorView; at: NonNullable<ReturnType<typeof readWork>> } | null>(null);
   const tools = useMemo(() => formatting((v) => {
     const { from, to } = v.state.selection.main;
     setLink(v.state.sliceDoc(from, to));
@@ -109,9 +97,9 @@ export function MarkdownEditor({ site, path, preview, onPreview, focus, onFocus,
   const text = useDeferredValue(value);
   const { headings, words, minutes } = useMemo(() => writingStats(text), [text]);
   // The view outlives renders, so its handlers read the latest props from here.
-  const latest = useRef({ onChange, onError, onMedia, images });
+  const latest = useRef({ onChange, onError, onMedia, images, onSnippet, onAsk });
   useEffect(() => {
-    latest.current = { onChange, onError, onMedia, images };
+    latest.current = { onChange, onError, onMedia, images, onSnippet, onAsk };
   });
   const initial = useRef({ value, nonce, readOnly });
   const typingMode = useRef(new Compartment());
@@ -133,6 +121,17 @@ export function MarkdownEditor({ site, path, preview, onPreview, focus, onFocus,
       })();
       return true;
     };
+    /** Blocks first: what is inside a line has a button and a shortcut. */
+    const blocks = (): SlashItem[] => {
+      const { images: pictures, onMedia: place, onSnippet: ask } = latest.current;
+      return [
+        ...tools.filter((t) => !/^(Heading 1|Bold|Italic|Strikethrough|Code)$/.test(t.label)),
+        { label: 'Image', hint: 'or a video', run: (v) => pictures.choose((picked) => place(picked, (text) => insert(v, text)), true) },
+        ...(ask ? [{ label: 'Snippet', hint: 'one of your own blocks', run: (v: EditorView) => ask('', (text) => insert(v, text)) }] : []),
+      ];
+    };
+    /** On a Mac a right-click selects the word under it, so what was selected is read before. */
+    let before: { from: number; to: number } | null = null;
     const editor = new EditorView({
       parent: host.current!,
       state: EditorState.create({
@@ -140,8 +139,11 @@ export function MarkdownEditor({ site, path, preview, onPreview, focus, onFocus,
         extensions: [
           EditorView.cspNonce.of(initial.current.nonce),
           history(),
+          slashMenu(blocks),
+          found,
+          inlineAi,
           keymap.of([
-            ...tools.map(({ key, run }) => ({
+            ...tools.filter((t) => t.key).map(({ key, run }) => ({
               key,
               run(v: EditorView) {
                 if (v.state.readOnly) return false;
@@ -149,18 +151,56 @@ export function MarkdownEditor({ site, path, preview, onPreview, focus, onFocus,
                 return true;
               },
             })),
+            { key: 'Mod-j', run: (v) => !!latest.current.onAsk && !v.state.readOnly && (changeWithAi(v, passage(v)), true) },
+            // Enter on an empty item ends the list, also when it is the second one.
+            { key: 'Enter', run: (v) => !v.state.readOnly && (endTasks(v) || insertNewlineContinueMarkupCommand({ nonTightLists: false })(v)) },
             ...markdownKeymap,
             ...defaultKeymap,
             ...historyKeymap,
           ]),
-          markdown({ base: markdownLanguage }),
+          markdown({ base: markdownLanguage, addKeymap: false }),
           syntaxHighlighting(highlight),
           EditorView.lineWrapping,
           typingMode.current.of([]),
           EditorState.readOnly.of(initial.current.readOnly),
           EditorView.contentAttributes.of({ 'aria-label': 'Text', spellcheck: 'true', autocapitalize: 'on' }),
-          placeholder('Write in Markdown. Paste or drop images straight into the text.'),
-          EditorView.updateListener.of((u) => u.docChanged && latest.current.onChange(u.state.doc.toString())),
+          placeholder('Write in Markdown, or type / for a menu. Paste or drop images straight into the text.'),
+          EditorView.updateListener.of((u) => {
+            if (u.docChanged) {
+              latest.current.onChange(u.state.doc.toString());
+            }
+            const at = readWork(u.view);
+            if (at !== u.startState.field(inlineAi)) {
+              setWork(at && { view: u.view, at });
+            }
+          }),
+          EditorView.domEventObservers({
+            mousedown: (e, v) => {
+              const { from, to } = v.state.selection.main;
+              before = e.button === 2 || e.ctrlKey ? { from, to } : null;
+            },
+            contextmenu: (e, v) => {
+              if (!latest.current.onAsk) {
+                return;
+              }
+              const chosen = before ?? v.state.selection.main;
+              // Without a mouse, the menu is about where the cursor is.
+              const at = before ? (v.posAtCoords({ x: e.clientX, y: e.clientY }) ?? chosen.from) : chosen.from;
+              before = null;
+              const selected = chosen.from < chosen.to && at >= chosen.from && at <= chosen.to;
+              const { from, to } = selected ? chosen : v.state.doc.lineAt(at);
+              const text = v.state.sliceDoc(from, to).trim();
+              if (!v.state.readOnly) {
+                offerInMenu(selected ? 'Change the selection with AI…' : text ? 'Change this line with AI…' : 'Write here with AI…', () => changeWithAi(v, { from, to }));
+              }
+              if (text) {
+                offerInMenu(selected ? 'Ask AI about the selection' : 'Ask AI about this line', () => {
+                  v.dispatch({ effects: show.of({ from, to }) });
+                  latest.current.onAsk?.(text);
+                });
+              }
+            },
+          }),
           EditorView.domEventHandlers({
             paste: (e, v) => addImages(v, e.clipboardData?.files),
             drop: (e, v) => {
@@ -179,7 +219,10 @@ export function MarkdownEditor({ site, path, preview, onPreview, focus, onFocus,
       }),
     });
     view.current = editor;
-    return () => editor.destroy();
+    return () => {
+      setWork(null);
+      editor.destroy();
+    };
   }, [tools]);
 
   const middle = focus && typing;
@@ -247,11 +290,13 @@ export function MarkdownEditor({ site, path, preview, onPreview, focus, onFocus,
         </div>
         <div hidden={preview} className="toolbar" role="toolbar" aria-label="Formatting">
           {tools.map(({ label, Icon, run, key }) => tool(label, Icon, run, key))}
+          {onAsk && tool('Change with AI', Sparkles, (v) => changeWithAi(v, passage(v)), 'Mod-j')}
           {tool('Insert image', Image, (v) => images.choose((picked) => onMedia(picked, (text) => insert(v, text)), true))}
           {onSnippet && tool('Insert snippet', Puzzle, (v) => onSnippet(v.state.sliceDoc(v.state.selection.main.from, v.state.selection.main.to), (text) => insert(v, text)))}
         </div>
       </div>
       <div hidden={preview} ref={host} className="markdown" />
+      {work && <InlineAi key={work.at.id} view={work.view} work={work.at} site={site} title={title} />}
       {link !== null && <LinkDialog site={site} path={path} selection={link} headings={headings} onClose={(markdown) => {
         setLink(null);
         requestAnimationFrame(() => {

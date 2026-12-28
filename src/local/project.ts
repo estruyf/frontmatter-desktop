@@ -4,12 +4,16 @@
 import { allDataFiles, buildConfig, configFiles, dynamicConfigPath, extensibilityScripts, findConfigFile, localExtends, NoConfigError, rawConfig, remoteExtends, stripWorkspace } from '../core/config';
 import { isChangeList } from '../core/changes';
 import { frontMatterHead } from '../core/frontmatter';
-import { copyMediaMeta, mediaMeta } from '../core/media';
+import { setAt } from '../core/jsonc';
+import { clean, copyMediaMeta, mediaMeta, setMediaMeta } from '../core/media';
 import { afterMove, holdsPages } from '../core/move';
-import { basename, extname, isInside, isMedia, isSafePath, isScriptPath, isWritablePath } from '../core/paths';
+import { basename, dirname, extname, isInside, isMedia, isSafePath, isScriptPath, isWritablePath, join } from '../core/paths';
+import { mentions, repoint } from '../core/references';
+import { readSettings } from '../core/settings';
 import { gatherSettings } from '../core/settingsInfo';
 import { isSiteMedia, mediaDatabase, pagesOf } from '../core/site';
-import type { FileChange, SettingsInfo, SiteAnswer, SiteConfig } from '../core/types';
+import { swapTerms } from '../core/terms';
+import type { FileChange, MediaMeta, SettingsInfo, SiteAnswer, SiteConfig } from '../core/types';
 import { existsSync } from 'node:fs';
 import { lstat, mkdir, rename } from 'node:fs/promises';
 import { dirname as folderOf, join as at } from 'node:path';
@@ -34,6 +38,9 @@ interface Known {
 export class Project {
   /** What was read before, by path, so that an unchanged file is not read again. */
   private known = new Map<string, Known>();
+
+  /** The whole text of pages, for searching in them. */
+  private texts = new Map<string, { size: number; mtime: number; text: string }>();
 
   /** Why the site wants to be trusted: the code of its own that the app would run unasked. */
   asksTrust: string[] = [];
@@ -240,6 +247,174 @@ export class Project {
     const next = text && copyMediaMeta(text, config.root, from, to);
     if (next) {
       await writeBytes(this.root, file, Buffer.from(next, 'utf8'));
+    }
+  }
+
+  /** Set the title, alt text and caption of an image, where the extension keeps them too. */
+  async setMeta(path: string, meta: MediaMeta): Promise<void> {
+    if (!isSafePath(path) || !isMedia(path)) {
+      throw new BadRequest('Only an image or a video has a caption.');
+    }
+    const config = await this.config(await this.open());
+    const file = mediaDatabase(config);
+    const next = setMediaMeta(await this.text(file), config.root, path, meta);
+    if (next === null) {
+      throw new BadRequest(`“${file}” can not be read, so it is left as it is.`);
+    }
+    await writeBytes(this.root, file, Buffer.from(next, 'utf8'));
+  }
+
+  /** The pages and data files with their whole text. A file that did not change is not read again. */
+  private async written(opened: Awaited<ReturnType<Project['open']>>, config: SiteConfig): Promise<Array<{ path: string; text: string }>> {
+    const data = new Set(config.dataFiles.map((d) => d.file));
+    const wanted = [...pagesOf(opened.entries, config, Infinity), ...opened.entries.filter((e) => data.has(e.path))];
+    const out: Array<{ path: string; text: string }> = [];
+    for (let i = 0; i < wanted.length; i += 128) {
+      const group = await Promise.all(wanted.slice(i, i + 128).map(async ({ path, size, mtime }) => {
+        const before = this.texts.get(path);
+        if (before && before.size === size && before.mtime === mtime) {
+          return { path, text: before.text };
+        }
+        const text = await this.text(path);
+        if (text !== undefined) {
+          this.texts.set(path, { size, mtime, text });
+        }
+        return text === undefined ? null : { path, text };
+      }));
+      out.push(...group.filter((f) => f !== null));
+    }
+    return out;
+  }
+
+  /** Pages with all of these words in their text, with a piece of it around the first one. */
+  async search(query: string): Promise<Record<string, string>> {
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean).slice(0, 20);
+    if (words.length === 0) {
+      return {};
+    }
+    const opened = await this.open();
+    const config = await this.config(opened);
+    const found: Record<string, string> = {};
+    for (const { path, text } of await this.written(opened, config)) {
+      const low = text.toLowerCase();
+      if (!words.every((w) => low.includes(w) || path.toLowerCase().includes(w))) {
+        continue;
+      }
+      const start = frontMatterHead(text).length;
+      const at = words.map((w) => low.indexOf(w, start)).find((n) => n >= 0) ?? -1;
+      // Lower case can have another length in a few languages; then the piece is a bit off.
+      const from = at < 0 ? -1 : Math.max(start, text.lastIndexOf(' ', Math.max(start, at - 50)) + 1);
+      found[path] = at < 0 ? '' : `${from > start ? '…' : ''}${text.slice(from, at + 110).replace(/\s+/g, ' ').trim()}${text.slice(at + 110).trim() ? '…' : ''}`;
+    }
+    return found;
+  }
+
+  /** The pages and data files that point at each of these images. */
+  async uses(images: string[]): Promise<Record<string, string[]>> {
+    const opened = await this.open();
+    const config = await this.config(opened);
+    const files = await this.written(opened, config);
+    return Object.fromEntries(images.filter((p) => isSafePath(p) && isMedia(p)).slice(0, 200).map((image) => {
+      // The name first: that is quick, and rules out nearly every page.
+      const names = [basename(image), encodeURIComponent(basename(image)), basename(image).replace(/ /g, '%20').replace(/\(/g, '%28').replace(/\)/g, '%29')];
+      return [image, files.filter((f) => names.some((n) => f.text.includes(n)) && mentions(f.text, f.path, image, config) > 0).map((f) => f.path)];
+    }));
+  }
+
+  /** Give an image another name. Its details move along, and the pages that show it point at the new name. */
+  async renameMedia(from: string, name: string): Promise<{ path: string; changed: string[] }> {
+    const opened = await this.open();
+    const config = await this.config(opened);
+    const dot = basename(from).lastIndexOf('.');
+    const wanted = clean(name.trim());
+    if (!opened.paths.includes(from) || !isSiteMedia(from, config) || dot < 1) {
+      throw new BadRequest('This image is no longer in the folder.');
+    }
+    const to = wanted && join(dirname(from), wanted + basename(from).slice(dot));
+    if (!to || !isSafePath(to)) {
+      throw new BadRequest('Use letters and numbers for the name.');
+    }
+    if (to === from) {
+      return { path: from, changed: [] };
+    }
+    const [source, target] = await Promise.all([locate(this.root, from), locate(this.root, to)]);
+    const [is, there] = await Promise.all([lstat(source), lstat(target).catch(() => null)]);
+    if (there && !(there.ino === is.ino && there.dev === is.dev && from.toLowerCase() === to.toLowerCase())) {
+      throw new BadRequest(`There already is a file named “${basename(to)}” in that folder.`);
+    }
+    // All of it is worked out before anything is written.
+    const files = (await this.written(opened, config)).map((f) => ({ path: f.path, ...repoint(f.text, f.path, from, to, config) })).filter((f) => f.count > 0);
+    const database = mediaDatabase(config);
+    const text = await this.text(database);
+    const details = text && copyMediaMeta(text, config.root, from, to, true);
+    await rename(source, target);
+    for (const f of files) {
+      await writeBytes(this.root, f.path, Buffer.from(f.text, 'utf8'));
+    }
+    if (details) {
+      await writeBytes(this.root, database, Buffer.from(details, 'utf8'));
+    }
+    return { path: to, changed: files.map((f) => f.path) };
+  }
+
+  /** Change the site's own list of tags, categories or other terms, in whichever file it is.
+   *  Without `from`, `to` is added. The pages are changed by the window, as any other edit. */
+  async saveTerms(kind: string, from: string[], to: string | null): Promise<void> {
+    const opened = await this.open();
+    const config = await this.config(opened);
+    const change = (list: unknown[]) => {
+      const names = list.filter((t): t is string => typeof t === 'string');
+      return from.length > 0 ? swapTerms(names, from, to) : to === null || names.includes(to) ? names : [...names, to].sort((a, b) => a.localeCompare(b));
+    };
+    const same = (a: unknown[], b: unknown[]) => a.length === b.length && a.every((v, i) => v === b[i]);
+    const edits: Array<{ path: string; text: string }> = [];
+    let known = false;
+    const own = kind === 'tags' || kind === 'categories';
+    const database = mediaDatabase(config).replace(/[^/]+$/, 'taxonomyDb.json');
+    const dbText = own ? await this.text(database) : undefined;
+    if (dbText !== undefined) {
+      const db = readSettings(dbText);
+      if (!db) {
+        throw new BadRequest(`“${database}” can not be read, so it is left as it is.`);
+      }
+      const list = (db.taxonomy as Record<string, unknown> | undefined)?.[kind];
+      const before = Array.isArray(list) ? list : [];
+      const after = change(before);
+      known = true;
+      if (!same(before, after)) {
+        edits.push({ path: database, text: JSON.stringify({ ...db, taxonomy: { ...(db.taxonomy as object), [kind]: after } }, null, /\n([ \t]+)/.exec(dbText)?.[1]) });
+      }
+    }
+    for (const { path } of await this.settingsFiles(opened)) {
+      const text = await this.text(path);
+      const raw = text === undefined ? null : readSettings(text);
+      if (!raw) {
+        continue;
+      }
+      const lists: Array<{ at: Array<string | number>; list: unknown }> = own
+        ? [{ at: [`frontMatter.taxonomy.${kind}`], list: raw[`frontMatter.taxonomy.${kind}`] }]
+        : [
+            // Split settings have one taxonomy in a file.
+            ...(raw.id === kind ? [{ at: ['options'], list: raw.options }] : []),
+            ...(Array.isArray(raw['frontMatter.taxonomy.customTaxonomy']) ? (raw['frontMatter.taxonomy.customTaxonomy'] as Array<Record<string, unknown>>).flatMap((t, i) => (t?.id === kind ? [{ at: ['frontMatter.taxonomy.customTaxonomy', i, 'options'], list: t.options }] : [])) : []),
+          ];
+      let next = text!;
+      for (const { at: place, list } of lists) {
+        if (Array.isArray(list) && !(known && from.length === 0)) {
+          known = true;
+          const after = change(list);
+          next = same(list, after) ? next : setAt(next, place, after);
+        }
+      }
+      if (next !== text) {
+        edits.push({ path, text: next });
+      }
+    }
+    if (!known && own && from.length === 0 && to !== null) {
+      edits.push({ path: database, text: JSON.stringify({ taxonomy: { [kind]: [to] } }, null, 2) });
+    }
+    for (const { path, text } of edits) {
+      await writeBytes(this.root, path, Buffer.from(text, 'utf8'));
     }
   }
 

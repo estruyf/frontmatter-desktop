@@ -9,7 +9,7 @@
 // treated as unsupported.
 
 import { parse as parseToml } from 'smol-toml';
-import { Document, isMap, isScalar, parseDocument, visit, type Pair, type Scalar } from 'yaml';
+import { Document, isMap, isScalar, isSeq, parseDocument, visit, type Pair, type Scalar } from 'yaml';
 import type { FrontMatterData, SiteConfig } from './types';
 
 export type Kind = 'yaml' | 'toml' | 'json' | 'none' | 'unsupported';
@@ -188,6 +188,15 @@ const AMBIGUOUS = /^(y|yes|n|no|on|off)$|^[-+]?\d[\d_]*(:[0-5]?\d)+$/i;
 function render(key: string, value: unknown, near: string, options: WriteOptions, previous?: unknown): string {
   const doc = new Document({ [key]: value });
   const quote = isScalar(previous) && typeof previous.value === 'string' ? previous.type : undefined;
+  // In a list, what was there already stays written as it was; only what is new follows the settings.
+  const written = new Map<string, Scalar.Type>();
+  if (isSeq(previous)) {
+    for (const item of previous.items) {
+      if (isScalar(item) && typeof item.value === 'string' && (item.type === 'PLAIN' || item.type === 'QUOTE_DOUBLE' || item.type === 'QUOTE_SINGLE')) {
+        written.set(item.value, item.type);
+      }
+    }
+  }
   visit(doc, {
     Scalar(position, node) {
       if (position === 'key' || typeof node.value !== 'string') {
@@ -195,6 +204,8 @@ function render(key: string, value: unknown, near: string, options: WriteOptions
       }
       if (typeof value === 'string' && (quote === 'QUOTE_DOUBLE' || quote === 'QUOTE_SINGLE')) {
         node.type = quote;
+      } else if (typeof position === 'number' && written.has(node.value)) {
+        node.type = written.get(node.value);
       } else if (options.quoteStrings || AMBIGUOUS.test(node.value)) {
         node.type = 'QUOTE_DOUBLE';
       }

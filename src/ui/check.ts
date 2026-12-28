@@ -1,0 +1,242 @@
+// What could be better about a page, before it goes online. Nothing here blocks a save.
+
+import { markdownLanguage } from '@codemirror/lang-markdown';
+import { folderFor } from '../core/config';
+import { previewPath } from '../core/create';
+import { parseDate } from '../core/dates';
+import { asList, contentTypeFor, isEmpty, missingRequired } from '../core/fields';
+import { resolveImage } from '../core/media';
+import { dirname, extname, isMedia, join } from '../core/paths';
+import { readability, type Readability, sentencesIn, wordsIn } from '../core/readability';
+import type { FrontMatterData, PageFile, Site } from '../core/types';
+import { summarise } from './ContentList';
+import { mediaIndex } from './site';
+import { writingStats } from './writing';
+
+export interface Finding {
+  /** `bad`: visitors run into it. `warn`: worth a look. `info`: could not be decided here. */
+  level: 'bad' | 'warn' | 'info';
+  text: string;
+  /** Where in the text it is. */
+  at?: { from: number; to: number };
+}
+export interface PageCheck {
+  findings: Finding[];
+  reading: Readability | null;
+  keywords: Array<{ word: string; missing: string[] }>;
+  /** Links to other sites, each with its place. Whether they work has to be asked. */
+  external: Array<{ url: string; at: { from: number; to: number } }>;
+}
+
+interface Pointer {
+  url: string;
+  text: string;
+  image: boolean;
+  at: { from: number; to: number };
+}
+
+/** The links and images of a text, not those in code. */
+export function pointersIn(body: string): Pointer[] {
+  const out: Pointer[] = [];
+  const references = new Map<string, string>();
+  markdownLanguage.parser.parse(body).iterate({
+    enter(node) {
+      const { name, from, to } = node;
+      if (name === 'LinkReference') {
+        const [label, url] = [node.node.getChild('LinkLabel'), node.node.getChild('URL')];
+        if (label && url) {
+          references.set(body.slice(label.from + 1, label.to - 1).toLowerCase(), body.slice(url.from, url.to));
+        }
+        return false;
+      }
+      if (name === 'URL' && !/^(Link|Image)$/.test(node.node.parent?.name ?? '')) {
+        out.push({ url: body.slice(from, to), text: '', image: false, at: { from, to } });
+        return;
+      }
+      if (name !== 'Link' && name !== 'Image') {
+        return;
+      }
+      const url = node.node.getChild('URL');
+      const marks = node.node.getChildren('LinkMark');
+      const text = marks.length > 1 ? body.slice(marks[0].to, marks[1].from) : '';
+      const label = node.node.getChild('LinkLabel');
+      const value = url ? body.slice(url.from, url.to).replace(/^<|>$/g, '') : `\u0000${(label ? body.slice(label.from + 1, label.to - 1) : text).toLowerCase()}`;
+      out.push({ url: value, text, image: name === 'Image', at: { from, to } });
+    },
+  });
+  // `[text]` without a definition is only text in brackets.
+  return out.flatMap((p) => {
+    const url = p.url.startsWith('\u0000') ? references.get(p.url.slice(1)) : p.url;
+    return url === undefined ? [] : [{ ...p, url: url.replace(/^<|>$/g, '') }];
+  });
+}
+
+const decoded = (url: string) => {
+  try {
+    return decodeURIComponent(url);
+  } catch {
+    return url;
+  }
+};
+const plain = (address: string) => decoded(address).split(/[?#]/)[0].toLowerCase().replace(/(\/index)?(\.html?)?\/*$/, '') || '/';
+
+const known = new WeakMap<PageFile[], { site: Site; addresses: Set<string>; folders: Set<string>; paths: Set<string> }>();
+/** The addresses of all pages, and the parts of the site they are in. */
+function addressesOf(site: Site) {
+  let found = known.get(site.pages);
+  if (!found || found.site.config !== site.config) {
+    const addresses = new Set<string>(['/']);
+    const folders = new Set<string>();
+    for (const page of site.pages) {
+      const { data } = summarise(page, site);
+      try {
+        const address = plain(previewPath(page.path, data, contentTypeFor(data, page.path, site.config), folderFor(page.path, site.config), site.config));
+        addresses.add(address);
+        folders.add(address.slice(0, address.lastIndexOf('/')));
+      } catch {
+        // A page with fields that make no address.
+      }
+    }
+    folders.delete('');
+    found = { site, addresses, folders, paths: new Set(site.pages.map((p) => p.path)) };
+    known.set(site.pages, found);
+  }
+  return found;
+}
+
+const short = (s: string, n = 60) => (s.length > n ? `${s.slice(0, n).trimEnd()}…` : s);
+
+export function checkPage(site: Site, path: string, data: FrontMatterData, body: string, uploads: string[] = [], now = Date.now()): PageCheck {
+  const { config } = site;
+  const type = contentTypeFor(data, path, config);
+  const findings: Finding[] = [];
+  const nameOf = (field: string) => type.fields.find((f) => f.name === field)?.title || field;
+  const say = (level: Finding['level'], text: string, at?: Finding['at']) => findings.push({ level, text, at });
+
+  const missing = missingRequired(type.fields, data);
+  if (missing.length > 0) {
+    say('bad', `Still empty, but required: ${missing.join(', ')}.`);
+  }
+  const { titleField, descriptionField } = config.seo;
+  for (const [field, limit] of [[titleField, config.seo.title], [descriptionField, config.seo.description]] as const) {
+    const value = data[field];
+    if (isEmpty(value)) {
+      if (!missing.includes(nameOf(field)) && type.fields.some((f) => f.name === field)) {
+        say('warn', `“${nameOf(field)}” is empty. Search engines show it.`);
+      }
+    } else if (limit > 0 && String(value).length > limit) {
+      say('warn', `“${nameOf(field)}” has ${String(value).length} characters. Search engines show about ${limit}.`);
+    }
+  }
+
+  const { headings, prose, locate, words } = writingStats(body);
+  headings.forEach((h, i) => {
+    const at = { from: h.from, to: h.from };
+    if (h.level === 1 && !isEmpty(data[titleField])) {
+      say('warn', `“${short(h.title)}” is a heading of level 1. The title of the page is that already.`, at);
+    } else if (i > 0 && h.level > headings[i - 1].level + 1) {
+      say('warn', `“${short(h.title)}” skips a level: from ${headings[i - 1].level} to ${h.level}.`, at);
+    }
+  });
+
+  const media = mediaIndex(site);
+  const exists = (p: string) => media.has(p) || uploads.includes(p);
+  const site_ = config.websiteHost?.replace(/\/$/, '').toLowerCase();
+  const external = new Map<string, { url: string; at: Pointer['at'] }>();
+  let index: ReturnType<typeof addressesOf> | undefined;
+  for (const { url: given, text, image, at } of pointersIn(body)) {
+    let url = given.trim();
+    if (image && !text.trim()) {
+      say('warn', `This image has no description for people who can’t see it: ${short(decoded(url))}`, at);
+    }
+    if (site_ && (url.toLowerCase() === site_ || url.toLowerCase().startsWith(`${site_}/`))) {
+      url = url.slice(site_.length) || '/';
+    }
+    if (/^(https?:)?\/\//i.test(url)) {
+      const full = url.startsWith('//') ? `https:${url}` : url;
+      if (!image && URL.canParse(full) && !external.has(full)) {
+        external.set(full, { url: full, at });
+      }
+      continue;
+    }
+    // Other schemes, and values a template fills in.
+    if (!url || /^[a-z][a-z\d+.-]*:/i.test(url) || /[{}<>$]|%7b/i.test(url)) {
+      continue;
+    }
+    if (url.startsWith('#')) {
+      const anchor = decoded(url.slice(1)).toLowerCase();
+      if (anchor && !headings.some((h) => h.anchor === anchor) && !new RegExp(`(?:id|name)=["']?${anchor.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b|\\{#${anchor.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\}`, 'i').test(body)) {
+        say('warn', `There is no heading for the link to ${short(url)} on this page.`, at);
+      }
+      continue;
+    }
+    const file = decoded(url.split(/[?#]/)[0]);
+    if (image || isMedia(file)) {
+      if (isMedia(file) && !resolveImage(url, path, config, exists)) {
+        // An alias such as `@images/` is something only the site itself can follow.
+        say(/^[@~]/.test(file) ? 'info' : 'bad', /^[@~]/.test(file) ? `This image can’t be checked here: ${short(file)}` : `This image is not in the site: ${short(file)}`, at);
+      }
+      continue;
+    }
+    index ??= addressesOf(site);
+    const extension = extname(file);
+    if (/^(md|mdx|markdown)$/.test(extension)) {
+      const target = file.startsWith('/') ? join(config.root, file) : join(dirname(path), file);
+      if (!target || !index.paths.has(target)) {
+        say('bad', `The page this links to is not there: ${short(file)}`, at);
+      }
+      continue;
+    }
+    if (extension && !/^html?$/.test(extension)) {
+      // Another kind of file, such as a PDF: the list of files here has only images.
+      continue;
+    }
+    let address = file;
+    if (!file.startsWith('/')) {
+      const own = previewPath(path, data, type, folderFor(path, config), config);
+      address = `/${join(own.endsWith('/') ? own.slice(1, -1) : dirname(own.slice(1)), file) ?? ''}`;
+    }
+    address = plain(address);
+    if (!index.addresses.has(address)) {
+      const near = index.folders.has(address.slice(0, address.lastIndexOf('/')));
+      say(near ? 'bad' : 'info', near ? `You have no page at this address: ${short(file)}` : `Not one of your pages, so check it yourself: ${short(file)}`, at);
+    }
+  }
+
+  const { health } = config;
+  const reading = readability(prose);
+  if (reading && health.minReadability > 0 && reading.score < health.minReadability) {
+    say('warn', `The reading score is ${reading.score}. Your site asks for ${health.minReadability}.`);
+  }
+  const long = sentencesIn(prose).filter((s) => wordsIn(s.text).length > 35);
+  for (const { text, from, to } of long.slice(0, 5)) {
+    say('warn', `A sentence of ${wordsIn(text).length} words: “${short(text, 50)}”`, locate(from, to));
+  }
+  if (long.length > 5) {
+    say('warn', `And ${long.length - 5} more sentences of over 35 words.`);
+  }
+  const dates = [type.fields.find((f) => f.isModifiedDate), type.fields.find((f) => f.isPublishDate) ?? type.fields.find((f) => f.type === 'datetime')]
+    .flatMap((f) => (f ? [parseDate(data[f.name], { format: f.dateFormat ?? config.dateFormat, timezone: config.timezone })?.getTime() ?? 0] : []));
+  const days = Math.floor((now - Math.max(0, ...dates)) / 86_400_000);
+  if (health.freshDays > 0 && Math.max(0, ...dates) > 0 && days > health.freshDays) {
+    say('info', `Last changed ${days} days ago. Is it still right?`);
+  }
+
+  const has = (where: unknown, word: string) => typeof where === 'string' && where.toLowerCase().includes(word);
+  const first = body.split(/\n\s*\n/).map((p) => p.trim()).find((p) => p && !/^[#!<>|\-*+`:]|^\d+\./.test(p)) ?? '';
+  const keywords = asList(data.keywords).map((word) => {
+    const w = word.toLowerCase();
+    const slug = String(data.slug ?? '') || previewPath(path, data, type, folderFor(path, config), config);
+    const places: Array<[string, boolean]> = [
+      ['title', has(data[titleField], w)], ['description', has(data[descriptionField], w)],
+      ['address', has(slug, w) || has(slug, w.replace(/\s+/g, '-'))],
+      ['headings', headings.some((h) => has(h.title, w))], ['first paragraph', has(first, w)], ['text', has(prose, w)],
+    ];
+    return { word, missing: places.filter(([, is]) => !is).map(([name]) => name) };
+  });
+  if (words === 0) {
+    say('info', 'There is no text yet.');
+  }
+  const order = { bad: 0, warn: 1, info: 2 };
+  return { findings: findings.sort((a, b) => order[a.level] - order[b.level]), reading, keywords, external: [...external.values()] };
+}

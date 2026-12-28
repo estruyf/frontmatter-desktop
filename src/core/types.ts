@@ -158,6 +158,8 @@ export interface SiteConfig {
   customTaxonomy: Array<{ id: string; options: string[] }>;
   freeform: boolean;
   seo: { titleField: string; title: number; descriptionField: string; description: number };
+  /** What the page check looks at: the extension's `frontMatter.contentHealth.*` settings. */
+  health: { enabled: boolean; external: boolean; freshDays: number; minReadability: number };
   commaSeparatedFields: string[];
   indentArrays: boolean;
   quoteStrings: boolean;
@@ -207,6 +209,24 @@ export interface GitRepoState {
   behind: number;
   busy: 'merge' | 'rebase' | null;
   changes: GitChange[];
+}
+/** One version of a file, as it was kept in Git. */
+export interface FileVersion {
+  commit: string;
+  /** When, as an ISO date. */
+  at: string;
+  author: string;
+  message: string;
+  /** Where the file was then: it can have been renamed since. */
+  path: string;
+}
+/** A file as it was last kept, and as it is now. Null: it was not there, or is gone. */
+export interface FileComparison {
+  state: GitChange['state'];
+  before: string | null;
+  after: string | null;
+  /** Why there is no text to compare. */
+  unreadable?: 'binary' | 'large';
 }
 export interface GitState {
   git: boolean;

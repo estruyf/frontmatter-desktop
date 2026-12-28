@@ -1,6 +1,6 @@
 // Choosing several pages or images, and what can be done with them.
 
-import { Play, Trash2 } from 'lucide-react';
+import { Pencil, Play, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import type { Script } from '../core/types';
 
@@ -48,10 +48,11 @@ interface Props {
   /** Why a script can't run for this selection; empty when it can. */
   refuse?: (script: Script) => string;
   onRun: (script: Script) => void;
+  onEdit?: () => void;
   onDelete?: () => void;
 }
 
-export function SelectionBar({ selection, all, what, scripts, refuse, onRun, onDelete }: Props) {
+export function SelectionBar({ selection, all, what, scripts, refuse, onRun, onEdit, onDelete }: Props) {
   if (!selection.on) {
     return null;
   }
@@ -73,6 +74,7 @@ export function SelectionBar({ selection, all, what, scripts, refuse, onRun, onD
           </div>
         </details>
       )}
+      {onEdit && <button className="button" disabled={count === 0} onClick={onEdit}><Pencil size={15} /> Edit…</button>}
       {onDelete && <button className="button" disabled={count === 0} onClick={onDelete}><Trash2 size={15} /> Delete…</button>}
       <button className="button" onClick={selection.stop}>Done</button>
     </div>

@@ -44,7 +44,7 @@ interface Props {
 }
 
 /** `key`: the setting the screen is about, which decides the file that it changes. */
-const PANELS = [
+export const PANELS = [
   { id: 'general', group: 'Your site', label: 'General', icon: Cog, hint: 'The address of your site, where images go, and how dates and new pages work.', key: '', local: false },
   { id: 'folders', group: 'Your pages', label: 'Folders', icon: FolderTree, hint: 'The folders your pages are in. A folder that is not here, is not shown under Content.', key: FOLDERS, local: false },
   { id: 'types', group: 'Your pages', label: 'Content types', icon: FileText, hint: 'The form next to a page. Each kind of page, such as a post or a recipe, can have its own fields.', key: TYPES, local: false },

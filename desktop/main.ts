@@ -6,6 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { startLocal } from '../src/local/server';
 import { useShellEnv } from '../src/local/shell';
+import { contextItems } from './context-menu';
 
 /** The computer's own dialog. Hidden files are shown when the one that is set now is hidden too. */
 async function ask(title: string, from: string | undefined, { properties = [], ...more }: OpenDialogOptions): Promise<string | null> {
@@ -50,6 +51,20 @@ function show() {
         void shell.openExternal(target);
       }
     }
+  });
+  window.webContents.on('context-menu', (_event, at) => {
+    const page = window!.webContents;
+    // The page knows what the click was about; see `src/ui/menu.ts`.
+    void page.executeJavaScript('window.frontMatterMenu?.labels() ?? []').catch(() => []).then((labels: unknown) => {
+      if (!window || page.isDestroyed()) {
+        return;
+      }
+      const more = (Array.isArray(labels) ? labels.slice(0, 5) : []).map((label, i) => ({ label: String(label).slice(0, 80), click: () => void page.executeJavaScript(`window.frontMatterMenu?.run(${i})`, true).catch(() => {}) }));
+      const items = contextItems(at, page, own, more);
+      if (items.length > 0) {
+        Menu.buildFromTemplate(items).popup({ window });
+      }
+    });
   });
   // Without this, a page with unsaved changes would keep the window open without a word.
   window.webContents.on('will-prevent-unload', (event) => {

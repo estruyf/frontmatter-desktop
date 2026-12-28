@@ -1,25 +1,29 @@
-import { ArrowLeft, ChartColumn, CloudDownload, CloudUpload, Send, Database, FileText, Image, LogOut, MonitorPlay, Puzzle, Save, Settings, Tags } from 'lucide-react';
+import { ArrowLeft, CalendarDays, ChartColumn, CloudDownload, CloudUpload, Send, Database, FileText, Image, LogOut, MonitorPlay, Puzzle, Save, Search, Settings, Tags } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { frontMatterHead, parseFile, sameValue } from '../core/frontmatter';
 import { afterMove } from '../core/move';
+import { contentTypeFor } from '../core/fields';
+import { scriptsFor } from '../core/scripts';
 import type { DraftFile, FrontMatterData, GitState, PageFile, Script, Site } from '../core/types';
 import { AiProvider } from './ai';
 import { ApiError, getGit, getSite, pullGit, type Ref, signOut, trustFolder } from './api';
 import { Boundary } from './Boundary';
-import { ContentList, type ListQuery, type OnQuery } from './ContentList';
+import { CalendarView } from './CalendarView';
+import { ContentList, type ListQuery, type OnQuery, summarise } from './ContentList';
 import { type DataEdit, DataView } from './DataView';
 import { Editor } from './Editor';
 import { Extensions, ExtensionsNotice } from './extensibility';
 import { Guide } from './Guide';
 import { MediaView } from './MediaView';
-import type { Published } from './publish';
+import { type Command, Palette, PALETTE_KEY, isMac } from './Palette';
+import { dataOf, type Published } from './publish';
 import { PublishDialog } from './PublishDialog';
 import { forget, recall, recentKey, remember } from './remember';
 import { restoreDraft, useRecovery } from './recovery';
 import { RepoPicker } from './RepoPicker';
 import { ScriptRun } from './ScriptRun';
 import { afterSave, type Draft, freshDraft, isDirty, isUnsaved, openPage, type Saved, store, stored, withText } from './site';
-import { type OpenSettings, SettingsView } from './SettingsView';
+import { type OpenSettings, PANELS, SettingsView } from './SettingsView';
 import { SetupView } from './SetupView';
 import { SiteView } from './SiteView';
 import { SnippetsView } from './SnippetsView';
@@ -37,6 +41,8 @@ interface Route extends ListQuery {
   panel?: string;
   /** The year that is open under Insights. */
   year?: string;
+  /** The month that is open in the calendar. */
+  month?: string;
   file?: string;
 }
 const readRoute = (): Route => Object.fromEntries(new URLSearchParams(location.search));
@@ -46,11 +52,13 @@ const address = (route: Route) => {
 };
 const refOf = (repo: string, branch?: string): Ref => ({ owner: repo.split('/')[0], repo: repo.split('/')[1], branch });
 const RECENT = 8;
+const LOOK_EVERY = 15 * 60_000;
 /** In a narrow window the tabs scroll sideways, and the one you are on can be out of sight. */
 const inView = (tab: HTMLElement | null) => tab?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 
 const VIEWS = [
   ['content', 'Content', FileText],
+  ['calendar', 'Calendar', CalendarDays],
   ['media', 'Media', Image],
   ['snippets', 'Snippets', Puzzle],
   ['data', 'Data', Database],
@@ -77,6 +85,10 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
   /** In the desktop app: what Git knows about the folder. */
   const [git, setGit] = useState<GitState | null>(null);
   const [syncing, setSyncing] = useState(false);
+  /** Whether to ask now and then if others published something. */
+  const [looks, setLooks] = useState(() => stored('look-for-changes', true));
+  const [creating, setCreating] = useState(false);
+  const [finding, setFinding] = useState(false);
   const [pulling, setPulling] = useState(false);
   /** What getting the latest did. Also shown next to unsaved edits, so it goes away by itself. */
   const [pulled, setPulled] = useState('');
@@ -179,6 +191,50 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
       removeEventListener('focus', look);
     };
   }, [localSite]);
+  // Asking where the site publishes to can need a password or a key. When that does not work it
+  // stops, so that nobody is asked again and again.
+  const linked = !!localSite && !!git?.repos.some((r) => r.remote && r.upstream);
+  const latestSite = useRef(localSite);
+  latestSite.current = localSite;
+  useEffect(() => {
+    if (!linked || !looks) {
+      return;
+    }
+    let current = true;
+    let last = 0;
+    const ask = () => {
+      const from = latestSite.current;
+      if (!from || document.hidden || Date.now() - last < LOOK_EVERY - 1000) {
+        return;
+      }
+      last = Date.now();
+      getGit(from, true).then((g) => {
+        if (current) {
+          setGit(g);
+          last = g.offline ? Infinity : last;
+        }
+      }, () => (last = Infinity));
+    };
+    ask();
+    const timer = setInterval(ask, LOOK_EVERY);
+    addEventListener('focus', ask);
+    return () => {
+      current = false;
+      clearInterval(timer);
+      removeEventListener('focus', ask);
+    };
+  }, [linked, looks, place]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((isMac() ? e.metaKey && !e.ctrlKey : e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'p') {
+        // Also when it can't open now: nobody means to print this window.
+        e.preventDefault();
+        setFinding((on) => on || !document.querySelector('dialog[open]'));
+      }
+    };
+    addEventListener('keydown', onKey);
+    return () => removeEventListener('keydown', onKey);
+  }, []);
   /** Raised by every change to the site from here, and by every other site that is opened. */
   const changes = useRef(0);
   const visit = useRef(0);
@@ -391,6 +447,24 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
       setPulling(false);
     }
   };
+  const commands = (from: Site): Command[] => {
+    const recent = stored<string[]>(recentKey(user, repo), []);
+    const summaries = pages.map((p) => summarise(p, from)).sort((a, b) => (recent.indexOf(a.path) + 1 || 99) - (recent.indexOf(b.path) + 1 || 99));
+    const current = file ? drafts[file] : undefined;
+    const data = current && dataOf(current);
+    const page = (path: string, label: string): Command => ({ id: `page ${path}`, label, kind: 'Page', hint: path, first: recent.includes(path), run: () => openFile(path) });
+    return [
+      ...summaries.filter((p) => recent.includes(p.path) && p.path !== file).map((p) => page(p.path, p.title)),
+      ...(from.canPush ? [{ id: 'new', label: 'New page', kind: 'Action', first: true, run: () => (go({ repo, branch }), setCreating(true)) }] : []),
+      ...(from.local && git?.git ? [{ id: 'publish', label: 'Publish', kind: 'Action', hint: 'Look at your changes and send them', first: true, run: () => (setPublished(''), setSyncing(true)) }] : []),
+      ...(from.local && git?.repos.some((r) => r.remote) ? [{ id: 'latest', label: 'Get latest', kind: 'Action', hint: 'Bring in what others published', first: true, run: () => void getLatest(from) }] : []),
+      ...(data && workspace.available ? scriptsFor(from.config.scripts, contentTypeFor(data, file!, from.config)).map((s, i): Command => ({ id: `script ${i}`, label: s.title, kind: 'Script', hint: 'For this page', run: () => setRun({ script: s, targets: [{ path: file!, data }] }) })) : []),
+      ...VIEWS.filter(([id]) => id !== 'site' || workspace.available).map(([id, label]): Command => ({ id: `view ${id}`, label, kind: 'Screen', first: true, run: () => go({ repo, branch, view: id === 'content' ? undefined : id }) })),
+      ...PANELS.filter((p) => !p.local || from.local).map((p): Command => ({ id: `panel ${p.id}`, label: p.label, kind: 'Settings', hint: p.hint, run: () => go({ repo, branch, view: 'settings', panel: p.id }) })),
+      ...summaries.filter((p) => !recent.includes(p.path)).map((p) => page(p.path, p.title)),
+      { id: 'leave', label: local ? 'Open another site' : 'Open another repository', kind: 'Action', run: leaveSite },
+    ];
+  };
   const behind = git?.repos.reduce((n, r) => n + r.behind, 0) ?? 0;
   const toPublish = git?.git ? git.repos.reduce((n, r) => n + r.changes.filter((c) => c.state !== 'folder').length, 0) : 0;
   const waiting = git?.git ? git.repos.some((r) => r.ahead > 0 || r.behind > 0) : false;
@@ -408,6 +482,7 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
         {site && !(site.local && site.branch === 'local') && <span className="pill" title={site.local ? 'The branch this folder is on' : 'Saves go to this branch'}>{site.branch}</span>}
         {site && checked !== place && !stale && <span className="muted text checking" role="status">Checking for changes…</span>}
         <span className="grow" />
+        {site && <button className="ghost" aria-label="Go to…" title={`Go to a page, a setting or an action (${PALETTE_KEY()})`} onClick={() => setFinding(true)}><Search size={17} /></button>}
         {site && workspace.available && workspace.state !== 'off' && (
           <button className="ghost running" onClick={() => go({ repo, branch, view: 'site' })} title="Show the running site">
             <span className={`dot ${workspace.state}`} /> <span className="text">{{ busy: 'Starting…', running: 'Site running', failed: 'Site stopped' }[workspace.state]}</span>
@@ -517,13 +592,15 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
       ) : open ? (
         <Editor key={open.path} site={site} checked={checked === place} page={open} draft={drafts[open.path]} localSaved={!!drafts[open.path] && recovery.saved[open.path] === drafts[open.path]} setDraft={setDraft} setStored={setStored} onSaved={onSaved} nonce={nonce} workspace={workspace} onRun={setRun} onGone={() => go({ repo, branch })} onReload={() => void check(place, refOf(repo, branch), site)} />
       ) : view === 'media' ? (
-        <MediaView site={site} query={route} onQuery={onQuery} onSaved={onSaved} canRun={workspace.available} onRun={setRun} />
+        <MediaView site={site} query={route} onQuery={onQuery} onSaved={onSaved} canRun={workspace.available} onRun={setRun} unsaved={unsavedPages} onOpenPage={openFile} onReload={() => received(site)} />
+      ) : view === 'calendar' ? (
+        <CalendarView site={site} pages={pages} month={route.month} onMonth={(month) => go({ repo, branch, view: 'calendar', month })} onOpen={openFile} />
       ) : view === 'snippets' ? (
         <SnippetsView site={site} />
       ) : view === 'data' ? (
         <DataView site={site} onSaved={onSaved} kept={dataEdit} onEdit={setDataEdit} />
       ) : view === 'taxonomy' ? (
-        <TaxonomyView site={site} pages={pages} onTag={(tag) => go({ repo, branch, tag })} />
+        <TaxonomyView site={site} pages={pages} onTag={(tag) => go({ repo, branch, tag })} unsaved={unsavedPages} onSaved={onSaved} onReload={() => received(site)} />
       ) : view === 'insights' ? (
         <InsightsView site={site} pages={pages} year={route.year} onYear={(year) => go({ repo, branch, view: 'insights', year })} onOpen={openFile} />
       ) : view === 'settings' ? (
@@ -540,6 +617,7 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
           recent={stored(recentKey(user, repo), [])}
           onOpen={openFile}
           onCreate={(path, text) => {
+            setCreating(false);
             setDraft(path, () => freshDraft(null, text));
             openFile(path);
           }}
@@ -557,6 +635,10 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
             await received(site);
             setPublished(`It is now ${to}.`);
           }}
+          onSaved={onSaved}
+          onChanged={setPublished}
+          creating={creating}
+          onCreating={setCreating}
           onDeleted={(files) => {
             onSaved(files);
             files.forEach(({ path }) => setDraft(path, () => undefined));
@@ -582,6 +664,8 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
         <SyncDialog
           site={site}
           unsaved={changed.length}
+          looks={looks}
+          onLooks={(on) => (setLooks(on), store('look-for-changes', on))}
           onClose={() => setSyncing(false)}
           onDone={(state, steps) => {
             setGit(state);
@@ -591,8 +675,13 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
               void received(site);
             }
           }}
+          onUndone={(state) => {
+            setGit(state);
+            void received(site);
+          }}
         />
       )}
+      {finding && site && <Palette commands={commands(site)} onClose={() => setFinding(false)} />}
       {publishing && site && <PublishDialog site={site} changed={changed} onOpen={openFile} onPublished={onPublished} onClose={() => setPublishing(false)} />}
       {run && site && (
         <ScriptRun

@@ -184,6 +184,12 @@ export function buildConfig(configPath: string, files: Record<string, string>, d
       descriptionField: get<string>('taxonomy.seoDescriptionField') || 'description',
       description: seoDescription,
     },
+    health: {
+      enabled: get<boolean>('contentHealth.enabled') ?? true,
+      external: get<boolean>('contentHealth.checkExternalLinks') ?? false,
+      freshDays: Number(get('contentHealth.freshnessThreshold') ?? 180) || 0,
+      minReadability: Number(get('contentHealth.minReadability') ?? 0) || 0,
+    },
     commaSeparatedFields: array(get('taxonomy.commaSeparatedFields')),
     indentArrays: get<boolean>('taxonomy.indentArrays') ?? true,
     quoteStrings: get<boolean>('taxonomy.quoteStringValues') ?? false,
