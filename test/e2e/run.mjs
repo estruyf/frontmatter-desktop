@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { createGitHub, serve } from './fake-github.mjs';
 import { startApp } from '../../scripts/app.mjs';
+import { onlySeen } from './seen.mjs';
 import { bigSite, files, newSite } from './site.mjs';
 
 const OUT = new URL('./output/', import.meta.url).pathname;
@@ -45,7 +46,7 @@ const paste = ({ page }, names) =>
   page.evaluate(([b64, all]) => {
     const data = new DataTransfer();
     all.forEach((n) => data.items.add(new File([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], n, { type: 'image/png' })));
-    document.querySelector('.cm-content').dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    document.querySelector('.tab-page:not([hidden]) .cm-content').dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
   }, [PNG.toString('base64'), names]);
 const append = async ({ page }, text) => {
   await page.locator('.cm-content').click();
@@ -396,7 +397,7 @@ const scenarios = {
   },
 
   async 'two tabs with an expired token share one renewal'(t) {
-    const other = await t.context.newPage();
+    const other = onlySeen(await t.context.newPage());
     await other.goto(t.page.url());
     t.github.expireTokens();
     await Promise.all([t.page, other].map(async (p) => {
@@ -1526,7 +1527,7 @@ const scenarios = {
   async 'draft: someone saved a newer one, you choose'(t) {
     const { page, github, context } = t;
     await openLoaf(t);
-    const other = await context.newPage();
+    const other = onlySeen(await context.newPage());
     await other.goto(page.url());
     await other.getByLabel('Title *').fill('From the other tab');
     await saveDraft({ page: other });
@@ -1943,7 +1944,7 @@ let failed = 0;
 async function runOne([name, run], index) {
   const own = accounts[index];
   const context = await browser.newContext({ viewport: { width: 1360, height: 860 }, extraHTTPHeaders: { 'x-account': own.id } });
-  const page = await context.newPage();
+  const page = onlySeen(await context.newPage());
   page.setDefaultTimeout(8000);
   const problems = [];
   page.on('pageerror', (e) => problems.push(e.message));

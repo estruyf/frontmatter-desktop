@@ -37,7 +37,7 @@ import { SnippetsView } from './SnippetsView';
 import { type Choice, EVERYTHING, told } from './sync';
 import { SyncDialog } from './SyncDialog';
 import { InsightsView } from './InsightsView';
-import { add, nextTo, NO_TABS, only, rename, step, type Tabs, visit as withPage } from './tabs';
+import { add, nextTo, NO_TABS, only, rename, step, type Tabs } from './tabs';
 import { TaxonomyView } from './TaxonomyView';
 import type { Upload } from './images';
 import { type Target, useWorkspace } from './workspace';
@@ -116,7 +116,7 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
   const [kept, setKept] = useState<Tabs>(NO_TABS);
   /** The page to read next to the one that is shown. */
   const [beside, setBeside] = useState<string | null>(null);
-  const [choosingBeside, setChoosingBeside] = useState(false);
+  const [choosing, setChoosing] = useState<'beside' | 'tab' | null>(null);
   const [pulling, setPulling] = useState(false);
   /** What getting the latest did. Also shown next to unsaved edits, so it goes away by itself. */
   const [pulled, setPulled] = useState('');
@@ -396,18 +396,14 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
     return next;
   }), [user, repo, branch]);
   // The page that is shown always has a tab, also after going back or forward to it.
-  const tabs = opened ? withPage(kept, opened) : kept;
+  const tabs = opened ? add(kept, opened) : kept;
   useEffect(() => {
     if (opened) {
-      changeTabs((now) => withPage(now, opened));
-    } else if (!file) {
-      // One page without a tab bar is closed by leaving it.
-      changeTabs((now) => (now.paths.length === 1 && now.loose === now.paths[0] ? NO_TABS : now));
+      changeTabs((now) => add(now, opened));
     }
-  }, [opened, file, changeTabs]);
+  }, [opened, changeTabs]);
   const exists = (path: string) => pages.some((p) => p.path === path);
   const openTabs = only(tabs, exists);
-  const tabBar = openTabs.paths.length > 1 || (!file && openTabs.paths.length === 1 && openTabs.loose === null);
   useEffect(() => {
     // Pages that were deleted. Only when the site is read again: a page that gets another name
     // is not in it for a moment.
@@ -468,7 +464,7 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
     }
   };
 
-  /** Whether the click that is handled now asks for a tab of its own. */
+  /** Whether the click that is handled now asks to stay where it was made. */
   const asksTab = useRef(false);
   const openFile = (path: string) => {
     if (asksTab.current) {
@@ -477,9 +473,9 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
     }
     go({ repo, branch, file: path });
   };
-  /** In a tab of its own. From a list it stays behind, so that one can go on choosing. */
+  /** Next to the tab that is shown. From a list it stays behind, so that one can go on choosing. */
   const openTab = (path: string, show: boolean) => {
-    changeTabs((now) => add(opened ? withPage(now, opened) : now, path, opened));
+    changeTabs((now) => add(opened ? add(now, opened) : now, path, opened));
     if (show) {
       go({ repo, branch, file: path });
     }
@@ -511,14 +507,14 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
   const keys = useRef<{ step: (by: 1 | -1) => boolean; close: () => boolean }>({ step: () => false, close: () => false });
   keys.current = {
     step: (by) => {
-      const next = tabBar && !document.querySelector('dialog[open]') ? step(openTabs, opened, by) : undefined;
+      const next = !document.querySelector('dialog[open]') ? step(openTabs, opened, by) : undefined;
       if (next && next !== file) {
         go({ repo, branch, file: next });
       }
       return !!next;
     },
     close: () => {
-      if (!opened || openTabs.paths.length < 2 || document.querySelector('dialog[open]')) {
+      if (!opened || document.querySelector('dialog[open]')) {
         return false;
       }
       closeTab(opened);
@@ -622,12 +618,12 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
       { id: 'leave', label: local ? 'Open another site' : 'Open another repository', kind: 'Action', run: leaveSite },
     ];
   };
-  /** What can be read next to this page: what is open first, then what was opened before. */
-  const toRead = (from: Site): Command[] => {
+  /** The other pages: what is open first, then what was opened before. */
+  const toChoose = (from: Site, choose: (path: string) => void): Command[] => {
     const known = [...openTabs.paths, ...stored<string[]>(recentKey(user, repo), [])];
     const place = (path: string) => known.indexOf(path) + 1 || Infinity;
     return pages.filter((p) => p.path !== file).map((p) => summarise(p, from)).sort((a, b) => (place(a.path) === place(b.path) ? 0 : place(a.path) - place(b.path)))
-      .map((p) => ({ id: p.path, label: p.title, kind: openTabs.paths.includes(p.path) ? 'Open' : 'Page', hint: p.path, first: true, run: () => setBeside(p.path) }));
+      .map((p) => ({ id: p.path, label: p.title, kind: openTabs.paths.includes(p.path) ? 'Open' : 'Page', hint: p.path, first: true, run: () => choose(p.path) }));
   };
   const titleOf = (from: Site, path: string): string => {
     const data = drafts[path] && dataOf(drafts[path]);
@@ -711,7 +707,7 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
           {!file && view === 'changes' && <button ref={inView} aria-current="page"><FileDiff size={16} /> Changes {toPublish > 0 && <span className="muted">{toPublish}</span>}</button>}
         </nav>
       )}
-      {site && tabBar && (
+      {site && openTabs.paths.length > 0 && (
         <PageTabs
           tabs={openTabs.paths.map((path) => ({ path, title: titleOf(site, path), unsaved: unsavedPages.includes(path) }))}
           shown={opened}
@@ -724,6 +720,7 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
             }
           }}
           onBeside={opened ? setBeside : undefined}
+          onMore={() => setChoosing('tab')}
         />
       )}
       </div>
@@ -764,12 +761,12 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
           <button className="button" onClick={() => void check(place, refOf(repo, branch), site)}>Try again</button>
         </div>
       )}
-      {site && !error && (tabBar ? openTabs.paths : openTabs.paths.filter((p) => p === opened)).map((path) => (
+      {site && !error && openTabs.paths.map((path) => (
         <TabPage key={path} shown={path === opened}>
           {path === opened && open && (
-            <Editor site={site} checked={checked === place} page={open} draft={drafts[path]} localSaved={!!drafts[path] && recovery.saved[path] === drafts[path]} setDraft={setDraft} setStored={setStored} onSaved={onSaved} nonce={nonce} workspace={workspace} onRun={setRun} onGone={() => closeTab(path)} onReload={() => void check(place, refOf(repo, branch), site)}
+            <Editor site={site} checked={checked === place} page={open} draft={drafts[path]} localSaved={!!drafts[path] && recovery.saved[path] === drafts[path]} setDraft={setDraft} setStored={setStored} onSaved={onSaved} nonce={nonce} workspace={workspace} onRun={setRun} onGone={() => (changeTabs((now) => only(now, (p) => p !== path)), backToList())} onReload={() => void check(place, refOf(repo, branch), site)}
               beside={beside && beside !== path && exists(beside) ? <Beside key={beside} site={site} path={beside} draft={drafts[beside]} setDraft={setDraft} onOpen={() => openTab(beside, true)} onClose={() => setBeside(null)} /> : undefined}
-              onChooseBeside={() => setChoosingBeside(true)}
+              onChooseBeside={() => setChoosing('beside')}
               onCloseBeside={() => setBeside(null)}
             />
           )}
@@ -893,7 +890,9 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
           onClose={() => setFinding(null)}
         />
       )}
-      {choosingBeside && site && <Palette name="Open beside" label="Which page do you want to read next to this one?" commands={toRead(site)} onClose={() => setChoosingBeside(false)} />}
+      {choosing && site && (choosing === 'beside'
+        ? <Palette name="Open beside" label="Which page do you want to read next to this one?" commands={toChoose(site, setBeside)} onClose={() => setChoosing(null)} />
+        : <Palette name="Open a page" label="Which page do you want to open?" commands={toChoose(site, (path) => openTab(path, true))} onClose={() => setChoosing(null)} />)}
       {publishing && site && <PublishDialog site={site} changed={changed} onOpen={openFile} onPublished={onPublished} onClose={() => setPublishing(false)} />}
       {run && site && (
         <ScriptRun

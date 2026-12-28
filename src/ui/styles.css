@@ -305,6 +305,7 @@ dialog form { display: grid; gap: 14px; }
 .page-tab-name > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .page-tab-name:focus-visible { outline-offset: -2px; }
 .page-tab .ghost { flex: none; padding: 5px; margin-right: 5px; }
+.page-tab-more { position: sticky; right: -14px; flex: none; align-self: center; margin-left: 5px; padding: 6px; background: var(--paper); }
 .dot.unsaved { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
 .beside-head { flex: none; align-items: start; }
 .beside-head h2 { overflow-wrap: anywhere; }

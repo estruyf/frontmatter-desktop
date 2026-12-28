@@ -1,4 +1,4 @@
-import { X } from 'lucide-react';
+import { Plus, X } from 'lucide-react';
 import { type ReactNode, useLayoutEffect, useRef } from 'react';
 import { Boundary } from './Boundary';
 import { offerInMenu } from './menu';
@@ -16,11 +16,13 @@ interface Props {
   onCloseOthers: (path: string) => void;
   /** Only while a page is shown to put it next to. */
   onBeside?: (path: string) => void;
+  /** Choose another page to open. */
+  onMore: () => void;
 }
 const inView = (tab: HTMLElement | null) => tab?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 
-/** The pages that are open, when there is more than one. */
-export function PageTabs({ tabs, shown, onShow, onClose, onCloseOthers, onBeside }: Props) {
+/** The pages that are open. */
+export function PageTabs({ tabs, shown, onShow, onClose, onCloseOthers, onBeside, onMore }: Props) {
   return (
     <nav className="page-tabs" aria-label="Open pages">
       {tabs.map((t) => (
@@ -47,6 +49,7 @@ export function PageTabs({ tabs, shown, onShow, onClose, onCloseOthers, onBeside
           <button className="ghost" aria-label={`Close ${t.title}`} title="Close. Changes you did not save are kept." onClick={() => onClose(t.path)}><X size={14} /></button>
         </div>
       ))}
+      <button className="ghost page-tab-more" aria-label="Open a page" title="Open another page in a tab" onClick={onMore}><Plus size={16} /></button>
     </nav>
   );
 }

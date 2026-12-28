@@ -12,6 +12,7 @@ import { dirname, join } from 'node:path';
 import { parse as parseJsonc } from 'jsonc-parser';
 import { chromium } from 'playwright-core';
 import { startLocalApp } from '../../scripts/local.mjs';
+import { onlySeen } from './seen.mjs';
 import { files } from './site.mjs';
 
 const OUT = new URL('./output/', import.meta.url).pathname;
@@ -462,14 +463,17 @@ const scenarios = {
     const long = Array.from({ length: 120 }, (_, i) => `Line ${i} of the starter.`).join('\n\n');
     writeFileSync(join(t.folder, 'content/journal/keeping-a-starter.md'), `${read(t, 'content/journal/keeping-a-starter.md')}\n${long}\n`);
     await page.reload();
-    // One page after the other: no tabs, as before.
-    await card(/Our country loaf/).click();
-    await text.waitFor();
-    await back();
-    await card(/Keeping a starter/).click();
-    await text.waitFor();
+    // Nothing is open yet. From the first page on there is a tab, which stays in the list.
+    await card(/Our country loaf/).waitFor();
     assert.equal(await bar.count(), 0);
+    await card(/About the bakery/).click();
+    await text.waitFor();
+    assert.deepEqual(await tabs(), ['About the bakery']);
+    await page.screenshot({ path: `${OUT}local-tabs-one.png` });
     await back();
+    assert.deepEqual(await tabs(), ['About the bakery']);
+    await bar.getByRole('button', { name: 'Close About the bakery' }).click();
+    await bar.waitFor({ state: 'detached' });
     // Several from the list, which stays.
     await card(/Our country loaf/).click({ modifiers: [mod] });
     await bar.waitFor();
@@ -487,7 +491,7 @@ const scenarios = {
     assert.equal(await bar.getByLabel('Unsaved changes').count(), 1);
     await page.keyboard.press('Control+Tab');
     await page.getByRole('heading', { level: 1, name: 'Keeping a starter alive' }).waitFor();
-    assert.equal(await page.locator('.cm-content').count(), 2);
+    assert.ok(await page.evaluate(() => document.querySelectorAll('.cm-content').length) > 1, 'the others stay as they are');
     await page.evaluate(() => scrollTo(0, 1500));
     await page.waitForTimeout(300);
     await page.screenshot({ path: `${OUT}local-tabs.png` });
@@ -509,14 +513,24 @@ const scenarios = {
     await go.getByRole('combobox').fill('About the bakery');
     await page.keyboard.press('Enter');
     await page.getByRole('heading', { level: 1, name: 'About the bakery' }).waitFor();
-    assert.equal((await tabs()).length, 3, 'the last one is used again');
+    assert.equal((await tabs()).length, 4);
+    // With the button after the tabs: the other pages, and one that is open is only shown.
+    const more = page.getByRole('dialog', { name: 'Open a page' });
+    await bar.getByRole('button', { name: 'Open a page' }).click();
+    assert.equal(await more.getByRole('option', { name: /About the bakery/ }).count(), 0, 'not the page itself');
+    await more.getByRole('combobox').fill('We open earlier');
+    await page.keyboard.press('Enter');
+    await page.getByRole('heading', { level: 1, name: /^We open earlier/ }).waitFor();
+    assert.equal((await tabs()).length, 4);
+    await page.evaluate(() => window.frontMatterTabs.close());
+    await page.waitForFunction(() => document.querySelectorAll('.page-tab').length === 3);
     // Another start has the same tabs.
     const before = await tabs();
     await page.reload();
     await bar.waitFor();
     await text.waitFor();
     assert.deepEqual(await tabs(), before);
-    assert.equal(await page.locator('.cm-content').count(), 1, 'only the one that is shown is read');
+    assert.equal(await page.evaluate(() => document.querySelectorAll('.cm-content').length), 1, 'only the one that is shown is read');
     // Closing: what was not saved stays, and the next one is shown.
     await bar.getByRole('button', { name: /^Our country loaf/ }).click();
     await page.getByLabel('Title *').fill('Not saved');
@@ -525,10 +539,13 @@ const scenarios = {
     assert.equal((await tabs()).length, 2);
     await page.getByRole('banner').getByRole('button', { name: 'Save 1 change' }).waitFor();
     await bar.getByRole('button', { name: 'Close Keeping a starter alive' }).click();
+    await page.waitForFunction(() => document.querySelectorAll('.page-tab').length === 1);
+    // The last one closes to the list, and after that it is for the window.
+    assert.equal(await page.evaluate(() => window.frontMatterTabs.close()), true);
     await bar.waitFor({ state: 'detached' });
-    assert.equal(await page.evaluate(() => window.frontMatterTabs.close()), false, 'with one page it is for the window');
+    await page.getByRole('heading', { name: 'Content', exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => window.frontMatterTabs.close()), false);
     // A tab follows its page to another name, and goes when the page is deleted.
-    await back();
     await card(/We open earlier/).click({ modifiers: [mod] });
     await card(/Keeping a starter/).click({ modifiers: [mod] });
     await page.waitForFunction(() => document.querySelectorAll('.page-tab').length === 2);
@@ -575,7 +592,7 @@ const scenarios = {
     await choose('starter');
     await side.getByRole('heading', { name: 'Keeping a starter alive' }).waitFor();
     await side.getByText('A starter is hard to kill').waitFor();
-    assert.equal(await page.getByRole('navigation', { name: 'Open pages' }).count(), 0);
+    assert.equal(await page.locator('.page-tab').count(), 1, 'it has no tab of its own');
     await append(t, ' Written next to it.');
     await page.screenshot({ path: `${OUT}local-beside.png` });
     // The fields come back when it closes, with what was typed.
@@ -1061,7 +1078,7 @@ const scenarios = {
     await page.getByRole('group', { name: 'Side' }).getByRole('button', { name: 'Chat' }).click();
     const ask = await chat.getByLabel('Message').boundingBox();
     const tabs = await page.getByRole('group', { name: 'Side' }).boundingBox();
-    assert.ok(ask.y + ask.height < 860 && tabs.y < 220, JSON.stringify({ ask, tabs }));
+    assert.ok(ask.y + ask.height < 860 && tabs.y < 260, JSON.stringify({ ask, tabs }));
     assert.ok(await chat.getByRole('log').evaluate((e) => e.scrollHeight > e.clientHeight && e.scrollTop > 0), 'the conversation scrolls by itself');
     await page.screenshot({ path: `${OUT}local-chat-long.png` });
     // At the very end of a long page the tabs are still there.
@@ -1379,7 +1396,7 @@ const scenarios = {
     await page.evaluate(([b64]) => {
       const data = new DataTransfer();
       data.items.add(new File([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], 'crumb.png', { type: 'image/png' }));
-      document.querySelector('.cm-content').dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+      document.querySelector('.tab-page:not([hidden]) .cm-content').dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
     }, [PNG.toString('base64')]);
     await page.getByRole('button', { name: 'Plain image' }).click();
     await page.getByRole('button', { name: 'Insert', exact: true }).click();
@@ -2833,7 +2850,7 @@ async function runOne([name, run], index) {
   const launched = [];
   const app = await startLocalApp({ dataDir: join(base, String(index), 'data'), folder, env: machine?.env, launch: async (program, args, cwd) => void launched.push({ program, args, cwd }), host: host || undefined, aiTools: options[name]?.ai ? [{ id: 'test', name: 'Test tool', command: process.execPath, args: [new URL('../ai/fake-agent.mjs', import.meta.url).pathname, '--models', '--long-names'] }, { id: 'claude', name: 'Claude Code', command: process.execPath, args: [new URL('../ai/fake-claude.mjs', import.meta.url).pathname], speaks: 'claude' }, ...['copilot', 'gemini', 'antigravity'].map((id) => ({ id, name: id, command: 'not-installed-here', args: [] }))] : [{ id: 'copilot', name: 'x', command: 'not-installed-here', args: [] }, { id: 'gemini', name: 'x', command: 'not-installed-here', args: [] }, { id: 'antigravity', name: 'x', command: 'not-installed-here', args: [] }, { id: 'claude', name: 'x', command: 'not-installed-here', args: [] }] });
   const context = await browser.newContext({ viewport: { width: 1360, height: 860 } });
-  const page = await context.newPage();
+  const page = onlySeen(await context.newPage());
   page.setDefaultTimeout(8000);
   const problems = [];
   page.on('pageerror', (e) => problems.push(process.env.STACK ? e.stack : e.message));

@@ -131,7 +131,7 @@ try {
   assert.equal(await page.locator('.page-tab').count(), 2);
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.sendInputEvent({ type: 'keyDown', keyCode: 'W', modifiers: [process.platform === 'darwin' ? 'meta' : 'control'] }));
   await page.getByRole('heading', { level: 1, name: /Our country loaf/ }).waitFor({ timeout: 5000 });
-  assert.equal(await page.locator('.page-tab').count(), 0);
+  assert.equal(await page.locator('.page-tab').count(), 1, 'the page that is left keeps its tab');
   assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 1);
   console.log('✓ the shortcut to close closes a tab, not the window');
   await page.getByLabel('Title *').click();
