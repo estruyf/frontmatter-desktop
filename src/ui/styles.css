@@ -719,6 +719,7 @@ details > .result { margin-top: 10px; }
 .settings-files { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 /* What a site's own scripts draw. They are written for VS Code, so its names for colours work. */
 :root {
+  --container-padding: 20px; --input-padding-vertical: 8px; --input-padding-horizontal: 10px;
   --vscode-font-family: inherit; --vscode-font-size: 14px; --vscode-foreground: var(--ink); --vscode-editor-foreground: var(--ink);
   --vscode-editor-background: var(--sheet); --vscode-sideBar-background: var(--paper); --vscode-descriptionForeground: var(--muted);
   --vscode-input-background: var(--sheet); --vscode-input-foreground: var(--ink); --vscode-input-border: var(--line); --vscode-inputValidation-infoBorder: var(--accent);

@@ -1,5 +1,5 @@
 import { Plus, X } from 'lucide-react';
-import { type ReactNode, useLayoutEffect, useRef } from 'react';
+import { createContext, type ReactNode, useLayoutEffect, useRef } from 'react';
 import { Boundary } from './Boundary';
 import { offerInMenu } from './menu';
 
@@ -54,6 +54,9 @@ export function PageTabs({ tabs, shown, onShow, onClose, onCloseOthers, onBeside
   );
 }
 
+/** Whether what is asked from here is in the tab that is shown. */
+export const InSight = createContext(true);
+
 /** A page that stays as it is while another one is shown: where it was scrolled to, what can be
  *  undone, its chat. It is not drawn again until it is shown, so many tabs don't slow the typing. */
 export function TabPage({ shown, children }: { shown: boolean; children: ReactNode }) {
@@ -86,7 +89,7 @@ export function TabPage({ shown, children }: { shown: boolean; children: ReactNo
     <div ref={box} className="tab-page" hidden={!shown} onFocus={({ target }) => {
       focused.current = target.matches('.cm-content, input, textarea') ? target : null;
     }}>
-      <Boundary>{drawn.current}</Boundary>
+      <InSight.Provider value={shown}><Boundary>{drawn.current}</Boundary></InSight.Provider>
     </div>
   );
 }

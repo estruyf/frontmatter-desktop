@@ -988,9 +988,24 @@ const scenarios = {
     await page.locator('.panel-view').getByText('Words in the title: 5').waitFor();
     await page.locator('.ext-field button').click();
     await page.locator('.ext-field', { hasText: 'Rating: 1' }).waitFor();
+    // A script remembers the page it drew last. With more tabs that has to be the one in sight.
+    const bar = page.getByRole('navigation', { name: 'Open pages' });
+    await bar.getByRole('button', { name: 'Open a page' }).click();
+    await page.getByRole('dialog', { name: 'Open a page' }).getByRole('combobox').fill('Keeping a starter');
+    await page.keyboard.press('Enter');
+    await page.locator('.ext-field', { hasText: 'Rating: 0' }).waitFor();
+    await bar.locator('.page-tab-name').first().click();
+    await page.locator('.ext-field', { hasText: 'Rating: 1' }).waitFor();
+    await page.locator('.ext-field button').click();
+    await page.locator('.ext-field', { hasText: 'Rating: 2' }).waitFor();
+    await bar.locator('.page-tab-name').nth(1).click();
+    await page.locator('.ext-field', { hasText: 'Rating: 0' }).waitFor();
+    assert.equal(await bar.getByLabel('Unsaved changes').count(), 1, 'only the page in sight was changed');
+    await bar.getByRole('button', { name: /^Close Keeping/ }).click();
+    await page.locator('.ext-field', { hasText: 'Rating: 2' }).waitFor();
     await page.screenshot({ path: `${OUT}local-extensibility-panel.png` });
     await save(t);
-    assert.match(read(t, LOAF), /^rating: 1$/m);
+    assert.match(read(t, LOAF), /^rating: 2$/m);
     // A script from the folder that the settings don't name is not served.
     const other = await fetch(`${t.app.origin}/api/local/ext?repo=${t.app.id}&path=scripts/count.mjs`, { headers: { cookie: t.cookie } });
     assert.equal(other.status, 404);

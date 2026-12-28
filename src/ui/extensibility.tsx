@@ -2,8 +2,9 @@
 // register cards, a panel and fields through `window.fmExternal`, as in the VS Code extension.
 // They only load for a folder on this computer that the person said to trust.
 
-import { createContext, type ReactNode, useContext, useEffect, useState } from 'react';
+import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from 'react';
 import type { Site } from '../core/types';
+import { InSight } from './PageTabs';
 
 type Html = string | undefined | null;
 export type CardPart = 'Image' | 'Footer' | 'Title' | 'Description' | 'Tags' | 'Date' | 'Status';
@@ -172,6 +173,11 @@ export function PanelView({ data }: { data: Record<string, unknown> }) {
 export function CustomField({ type, value, onChange, fallback }: { type: string | undefined; value: unknown; onChange: (value: unknown) => void; fallback: ReactNode }) {
   const loaded = useContext(Loaded);
   const field = external(loaded)?.getCustomFields?.find((f) => f.name === type);
-  const html = useHtml(field && (() => field.html(value, onChange)), [field, JSON.stringify(value)]);
+  // Scripts often keep one `onChange` for all pages: the last they were given. So the page that
+  // comes in sight asks again, or its changes would go to another tab.
+  const inSight = useContext(InSight);
+  const asked = useRef<string | null>(null);
+  const html = useHtml(field && (inSight ? () => field.html(value, onChange) : () => Promise.resolve(asked.current)), [field, JSON.stringify(value), inSight]);
+  asked.current = html;
   return html ? <Raw html={html} className="external-field" /> : <>{fallback}</>;
 }
