@@ -40,7 +40,7 @@ export function SiteView({ site, pages, workspace, onRun }: Props) {
         {(state === 'running' || state === 'failed' || workspace.ready) && <button className="button" title="Download the site from GitHub again and start it" onClick={() => void workspace.open()}><Play size={15} /> Get the latest</button>}
       </div>
       <div className="site">
-        <SiteFrame workspace={workspace} path="/" />
+        <SiteFrame local={!!site.local} workspace={workspace} path="/" />
         <aside className="fields">
           {site.config.scripts.length > 0 && (
             <section>

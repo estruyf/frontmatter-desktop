@@ -608,6 +608,7 @@ const scenarios = {
     const near = (a, b) => assert.ok(Math.abs(a - b) <= 2, `${a} is not ${b}`);
     near(await width('.editor'), 1320);
     near(await width('.panes > .fields'), 512);
+    await page.locator('.view-menu summary').click();
     await page.getByRole('button', { name: 'Use the full width' }).click();
     assert.ok((await width('.panes')) > 1800);
     near(await width('.panes > .fields'), 560);
@@ -658,6 +659,123 @@ const scenarios = {
       await page.goto('about:blank');
       await again.close();
     }
+  },
+
+  async 'views: focus, writing preview and site preview'(t) {
+    const { page } = t;
+    await openLoaf(t);
+    const menu = page.locator('.view-menu');
+    const choose = async (name) => {
+      await menu.locator('summary').click();
+      await menu.getByRole('button', { name }).click();
+    };
+    const fields = page.getByLabel('Title *');
+    const text = page.locator('.cm-content');
+    const width = (selector) => page.locator(selector).evaluate((e) => Math.round(e.getBoundingClientRect().width));
+    await menu.locator('summary').click();
+    await page.screenshot({ path: `${OUT}local-view-menu.png` });
+    await page.keyboard.press('Escape');
+    assert.equal(await menu.evaluate((e) => e.open), false);
+
+    // The markdown, and how it reads, which follows while typing and scrolling.
+    await append(t, `\n\n${Array.from({ length: 40 }, (_, i) => `## Part ${i + 1}\n\nSome text for part ${i + 1}.`).join('\n\n')}`);
+    await choose(/^Writing preview/);
+    const preview = page.getByRole('article', { name: 'Preview' });
+    await preview.getByRole('heading', { name: 'Part 40' }).waitFor();
+    assert.equal(await fields.isVisible(), false);
+    assert.equal(await page.getByRole('button', { name: 'Preview', exact: true }).count(), 0);
+    assert.ok(Math.abs((await width('.panes > .sheet')) - (await width('.panes > .fields'))) <= 2);
+    await page.evaluate(() => scrollTo(0, 0));
+    await page.waitForFunction(() => document.querySelector('.fields > .preview').scrollTop === 0);
+    await page.screenshot({ path: `${OUT}local-view-preview.png` });
+    // The part at the top of the text is at the top of the preview too.
+    await page.evaluate(() => scrollTo(0, 1500));
+    await page.waitForFunction(() => document.querySelector('.fields > .preview').scrollTop > 100);
+    await page.waitForTimeout(150);
+    const parts = await page.evaluate(() => {
+      const first = (list, top) => Number(/Part (\d+)/.exec(list.find((e) => /Part \d+/.test(e.textContent) && e.getBoundingClientRect().top >= top)?.textContent)?.[1]);
+      const box = document.querySelector('.fields > .preview');
+      return [first([...document.querySelectorAll('.cm-line')], document.querySelector('.markdown-head').getBoundingClientRect().bottom), first([...box.querySelectorAll('h2')], box.getBoundingClientRect().top)];
+    });
+    assert.ok(Math.abs(parts[0] - parts[1]) <= 1, `${parts}`);
+    await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+    await page.waitForFunction(() => { const e = document.querySelector('.fields > .preview'); return e.scrollTop + e.clientHeight >= e.scrollHeight - 2; });
+    await text.click();
+    await page.keyboard.press('ControlOrMeta+End');
+    await page.keyboard.type(' Brand new');
+    await preview.getByText('Brand new').waitFor();
+    // It has a width of its own.
+    await page.getByRole('separator').press('ArrowRight');
+    const own = await width('.panes > .fields');
+
+    // Only the text. Escape goes back to the view of before.
+    await choose(/^Focus/);
+    assert.equal(await page.locator('.header').isVisible(), false);
+    assert.equal(await page.locator('.panes > .fields').isVisible(), false);
+    await page.screenshot({ path: `${OUT}local-view-focus.png` });
+    // As on a typewriter: the line that is written stays in the middle, the rest fades.
+    await page.getByRole('button', { name: 'Typewriter mode' }).click();
+    const place = () => page.evaluate(() => { const e = document.querySelector('.cm-now').getBoundingClientRect(); return (e.top + e.bottom) / 2 / innerHeight; });
+    await page.keyboard.press('ControlOrMeta+End');
+    for (const line of ['\n\nOne more', '\n\nAnd another', '\n\nThe last']) {
+      await page.keyboard.type(line);
+      await page.waitForTimeout(100);
+      const at = await place();
+      assert.ok(at > 0.35 && at < 0.65, `the line is at ${at}`);
+    }
+    assert.deepEqual(await page.locator('.cm-now').allInnerTexts(), ['The last']);
+    await page.waitForTimeout(250);
+    assert.ok(Number(await page.locator('.cm-line').filter({ hasText: 'And another' }).evaluate((e) => getComputedStyle(e).opacity)) < 0.5);
+    await page.screenshot({ path: `${OUT}local-view-typewriter.png` });
+    await page.keyboard.press('ControlOrMeta+Home');
+    await page.waitForTimeout(150);
+    const first = await place();
+    assert.ok(first > 0.3 && first < 0.65, `the first line is at ${first}`);
+    await page.keyboard.press('Escape');
+    await preview.waitFor();
+    assert.equal(await page.locator('.cm-now').count(), 0);
+    assert.equal(await page.locator('.header').isVisible(), true);
+    assert.equal(await width('.panes > .fields'), own);
+
+    // The site next to the text, from the folder: a change shows once it is saved. The view stays for the next page.
+    await choose(/^Site preview/);
+    await page.getByRole('button', { name: 'Start the site' }).click();
+    await page.frameLocator('iframe[title="Your site"]').getByText(/country loaf/i).first().waitFor({ timeout: 20000 });
+    await page.getByText('Save to see your changes').waitFor();
+    assert.ok((await width('.panes > .fields')) > (await width('.panes > .sheet')));
+    await save(t);
+    await page.frameLocator('iframe[title="Your site"]').getByText('Brand new').waitFor({ timeout: 10000 });
+    assert.equal(await page.getByText('Save to see your changes').count(), 0);
+    await page.evaluate(() => scrollTo(0, 0));
+    await page.screenshot({ path: `${OUT}local-view-site.png` });
+    // As wide as a phone. The site is not loaded again, and it stays like that.
+    const frame = page.locator('iframe[title="Your site"]');
+    await page.frameLocator('iframe[title="Your site"]').locator('body').evaluate((e) => (e.dataset.same = 'yes'));
+    await page.getByRole('button', { name: 'Phone width' }).click();
+    assert.equal((await frame.boundingBox()).width, 390);
+    assert.equal(await page.frameLocator('iframe[title="Your site"]').locator('body').evaluate((e) => `${innerWidth} ${e.dataset.same}`), '390 yes');
+    await page.screenshot({ path: `${OUT}local-view-site-phone.png` });
+    await page.reload();
+    await frame.waitFor({ timeout: 20000 });
+    assert.equal((await frame.boundingBox()).width, 390);
+    await page.getByRole('button', { name: 'All content' }).click();
+    await page.getByRole('button', { name: /Keeping a starter alive/ }).first().click();
+    await page.locator('iframe[title="Your site"]').waitFor();
+
+    // With the keyboard, and back to how it was.
+    const mac = await page.evaluate(() => /Mac/.test(navigator.platform));
+    await page.keyboard.press(mac ? 'Control+Meta+Digit2' : 'Alt+Digit2');
+    await page.locator('.view-focus').waitFor();
+    await page.keyboard.press(mac ? 'Control+Meta+Digit1' : 'Alt+Digit1');
+    await fields.waitFor();
+    await page.setViewportSize({ width: 390, height: 800 });
+    await choose(/^Writing preview/);
+    await preview.waitFor();
+    assert.ok((await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)) <= 0);
+    await menu.locator('summary').click();
+    const box = await menu.locator('div').first().boundingBox();
+    assert.ok(box.x >= 0 && box.x + box.width <= 390, JSON.stringify(box));
+    await page.screenshot({ path: `${OUT}local-view-phone.png` });
   },
 
   async 'new page: is a file after Save'(t) {
@@ -722,8 +840,8 @@ const scenarios = {
   async 'script: runs in the folder itself, without starting the site'(t) {
     const { page } = t;
     await openLoaf(t);
-    await page.locator('.menu summary').click();
-    await page.locator('.menu').getByRole('button', { name: 'Write a description' }).click();
+    await page.locator('.menu:not(.view-menu) summary').click();
+    await page.locator('.menu:not(.view-menu)').getByRole('button', { name: 'Write a description' }).click();
     await page.getByRole('dialog').getByText(/description/i).first().waitFor();
     await page.screenshot({ path: `${OUT}local-script.png` });
     // The folder is the person's own: the run leaves nothing behind in it.
@@ -961,19 +1079,28 @@ const scenarios = {
     await page.keyboard.press('Escape');
     await menu.waitFor({ state: 'detached' });
 
-    // Pinned pages come first, and are in the file that VS Code uses.
+    // Pinned pages are above the list, which stays in its own order, and in the file that VS Code uses.
+    const pinned = page.getByRole('region', { name: 'Pinned' });
+    const order = await page.locator('.pages > li .page-title').allInnerTexts();
     const last = await page.locator('.pages > li .page-title').last().innerText();
     await actions(last);
-    await item('Pin to the top').click();
-    await page.locator('.pages > li').first().filter({ hasText: last }).getByText('Pinned').waitFor();
+    await item('Pin').click();
+    await pinned.getByText(last).waitFor();
+    assert.deepEqual(await page.locator('.pages > li .page-title').allInnerTexts(), order);
+    await page.screenshot({ path: `${OUT}local-pinned.png` });
     assert.match(JSON.parse(read(t, PINS)).pinned[0], /^\[\[workspace\]\]\/content\//);
-    await actions(last);
+    // It has the same menu there. Looking for something hides it.
+    await page.getByLabel('Search content').fill(last);
+    await pinned.waitFor({ state: 'detached' });
+    await page.getByLabel('Search content').fill('');
+    await pinned.getByRole('button', { name: 'Actions', exact: true }).click();
+    await menu.waitFor();
     await item('Unpin').click();
-    await page.getByText('Pinned', { exact: true }).waitFor({ state: 'detached' });
+    await pinned.waitFor({ state: 'detached' });
     assert.deepEqual(JSON.parse(read(t, PINS)).pinned, []);
     await actions('Our country loaf');
-    await item('Pin to the top').click();
-    await card('Our country loaf').getByText('Pinned').waitFor();
+    await item('Pin').click();
+    await pinned.getByText('Our country loaf').waitFor();
 
     // Rename: not to a name that is taken, and nothing in the file changes. The pin comes along.
     const before = read(t, LOAF);
@@ -990,7 +1117,7 @@ const scenarios = {
     assert.equal(read(t, 'content/journal/best-loaf.md'), before);
     assert.ok(!existsSync(join(t.folder, LOAF)));
     assert.deepEqual(JSON.parse(read(t, PINS)).pinned, ['[[workspace]]/content/journal/best-loaf.md']);
-    await card('Our country loaf').getByText('Pinned').waitFor();
+    await pinned.getByText('Our country loaf').waitFor();
 
     // The name from the title.
     await actions('Our country loaf');
@@ -1252,8 +1379,8 @@ const scenarios = {
   async 'review: a script in a folder without Git can be undone'(t) {
     const { page } = t;
     await openLoaf(t);
-    await page.locator('.menu summary').click();
-    await page.locator('.menu').getByRole('button', { name: 'Make a social image' }).click();
+    await page.locator('.menu:not(.view-menu) summary').click();
+    await page.locator('.menu:not(.view-menu)').getByRole('button', { name: 'Make a social image' }).click();
     const dialog = page.getByRole('dialog');
     await dialog.getByText('country-loaf-social.png').first().waitFor();
     assert.ok(existsSync(join(t.folder, 'public/social/country-loaf-social.png')));

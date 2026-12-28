@@ -109,7 +109,7 @@ export function PageMenu({ site, page, pages, unsaved, button, scripts, onClose,
       {site.pins && page.published && <button onClick={attempt(async () => {
         const { pins } = await pinPage(site, page.path, !pinned);
         return () => onPins(pins);
-      })}>{pinned ? 'Unpin' : 'Pin to the top'}</button>}
+      })}>{pinned ? 'Unpin' : 'Pin'}</button>}
       {config.websiteHost && page.published && <a href={config.websiteHost.replace(/\/$/, '') + addressOf(page, config)} target="_blank" rel="noreferrer" onClick={then(() => {})}>Open on the website <ExternalLink size={13} aria-hidden /></a>}
       {canMove && (
         <>

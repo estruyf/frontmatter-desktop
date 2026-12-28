@@ -1,14 +1,15 @@
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { markdown, markdownKeymap, markdownLanguage } from '@codemirror/lang-markdown';
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
-import { EditorSelection, EditorState } from '@codemirror/state';
+import { Compartment, EditorSelection, EditorState } from '@codemirror/state';
 import { EditorView, keymap, placeholder } from '@codemirror/view';
 import { tags as t } from '@lezer/highlight';
-import { Bold, Code, Heading1, Heading2, Heading3, Heading4, Image, Italic, Link, List, Maximize2, Minimize2, Puzzle, Quote } from 'lucide-react';
+import { Bold, Code, Heading1, Heading2, Heading3, Heading4, Image, Italic, Link, List, Maximize2, Minimize2, Puzzle, Quote, Type } from 'lucide-react';
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import type { Site } from '../core/types';
 import { type Picked, useImages } from './images';
 import { LinkDialog } from './LinkDialog';
+import { centre, typewriter } from './typewriter';
 import { writingStats } from './writing';
 
 const highlight = HighlightStyle.define([
@@ -77,7 +78,13 @@ interface Props {
   site: Site;
   path: string;
   preview: boolean;
-  onPreview: (preview: boolean) => void;
+  /** Absent when the preview is next to the text already. */
+  onPreview?: (preview: boolean) => void;
+  focus: boolean;
+  onFocus: () => void;
+  /** Keep the line that is written in the middle. Only in the focus view. */
+  typing: boolean;
+  onTyping: (typing: boolean) => void;
   value: string;
   readOnly: boolean;
   nonce: string;
@@ -90,19 +97,10 @@ interface Props {
 }
 
 /** Give the component a new key to replace the text from outside. */
-export function MarkdownEditor({ site, path, preview, onPreview, value, readOnly, nonce, onChange, onError, onMedia, onSnippet }: Props) {
+export function MarkdownEditor({ site, path, preview, onPreview, focus, onFocus, typing, onTyping, value, readOnly, nonce, onChange, onError, onMedia, onSnippet }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const images = useImages();
-  const [focus, setFocus] = useState(false);
-  useEffect(() => {
-    if (!focus) return;
-    const exit = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !document.querySelector('dialog[open]')) setFocus(false);
-    };
-    document.addEventListener('keydown', exit);
-    return () => document.removeEventListener('keydown', exit);
-  }, [focus]);
   const [link, setLink] = useState<string | null>(null);
   const tools = useMemo(() => formatting((v) => {
     const { from, to } = v.state.selection.main;
@@ -116,6 +114,7 @@ export function MarkdownEditor({ site, path, preview, onPreview, value, readOnly
     latest.current = { onChange, onError, onMedia, images };
   });
   const initial = useRef({ value, nonce, readOnly });
+  const typingMode = useRef(new Compartment());
 
   useEffect(() => {
     const addImages = (target: EditorView, list: FileList | undefined | null) => {
@@ -157,6 +156,7 @@ export function MarkdownEditor({ site, path, preview, onPreview, value, readOnly
           markdown({ base: markdownLanguage }),
           syntaxHighlighting(highlight),
           EditorView.lineWrapping,
+          typingMode.current.of([]),
           EditorState.readOnly.of(initial.current.readOnly),
           EditorView.contentAttributes.of({ 'aria-label': 'Text', spellcheck: 'true', autocapitalize: 'on' }),
           placeholder('Write in Markdown. Paste or drop images straight into the text.'),
@@ -182,6 +182,25 @@ export function MarkdownEditor({ site, path, preview, onPreview, value, readOnly
     return () => editor.destroy();
   }, [tools]);
 
+  const middle = focus && typing;
+  useEffect(() => {
+    const editor = view.current;
+    if (!editor || !middle) {
+      return;
+    }
+    const mode = typingMode.current;
+    editor.dispatch({ effects: mode.reconfigure(typewriter) });
+    editor.focus();
+    // Only now there is room above and below the text.
+    const frame = requestAnimationFrame(() => editor.dispatch({ effects: centre(editor) }));
+    return () => {
+      cancelAnimationFrame(frame);
+      if (view.current === editor) {
+        editor.dispatch({ effects: mode.reconfigure([]) });
+      }
+    };
+  }, [middle, tools]);
+
   const jump = (index: number) => {
     const editor = view.current;
     const heading = headings[index];
@@ -195,7 +214,7 @@ export function MarkdownEditor({ site, path, preview, onPreview, value, readOnly
   };
 
   const switchView = (preview: boolean) => {
-    onPreview(preview);
+    onPreview?.(preview);
     // A shorter view can leave the viewport in the fields below the editor.
     requestAnimationFrame(() => {
       const sheet = host.current?.closest('.sheet');
@@ -211,8 +230,8 @@ export function MarkdownEditor({ site, path, preview, onPreview, value, readOnly
     <>
       <div className="markdown-head">
         <div className="tabs" role="group" aria-label="View">
-          <button aria-pressed={!preview} onClick={() => switchView(false)}>Write</button>
-          <button aria-pressed={preview} onClick={() => switchView(true)}>Preview</button>
+          {onPreview && <button aria-pressed={!preview} onClick={() => switchView(false)}>Write</button>}
+          {onPreview && <button aria-pressed={preview} onClick={() => switchView(true)}>Preview</button>}
           <span className="grow" />
           <span className="hint">{words} {words === 1 ? 'word' : 'words'} · {minutes} min read</span>
           {headings.length > 0 && (
@@ -221,7 +240,8 @@ export function MarkdownEditor({ site, path, preview, onPreview, value, readOnly
               {headings.map((h, i) => <option key={h.from} value={i}>{'— '.repeat(h.level - 1)}{h.title}</option>)}
             </select>
           )}
-          <button className="ghost focus-toggle" aria-label="Focus mode" title={focus ? 'Exit focus mode' : 'Focus mode'} aria-pressed={focus} onClick={() => setFocus(!focus)}>
+          {focus && !preview && <button className="ghost focus-toggle" aria-label="Typewriter mode" title="Typewriter mode: the line you write stays in the middle, and the rest fades" aria-pressed={typing} onClick={() => onTyping(!typing)}><Type size={16} /></button>}
+          <button className="ghost focus-toggle" aria-label="Focus mode" title={focus ? 'Exit focus mode' : 'Focus mode'} aria-pressed={focus} onClick={onFocus}>
             {focus ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
           </button>
         </div>

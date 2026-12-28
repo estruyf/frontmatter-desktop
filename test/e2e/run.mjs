@@ -75,8 +75,8 @@ const start = async (t) => {
   await tab(t, 'Content');
 };
 const script = async ({ page }, name) => {
-  await page.locator('.menu summary').click();
-  await page.locator('.menu').getByRole('button', { name }).click();
+  await page.locator('.menu:not(.view-menu) summary').click();
+  await page.locator('.menu:not(.view-menu)').getByRole('button', { name }).click();
 };
 
 const scenarios = {

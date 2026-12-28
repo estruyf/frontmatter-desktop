@@ -127,7 +127,7 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, recen
   const [creating, setCreating] = useState(false);
   /** The pages to delete, once that is confirmed. */
   const [deleting, setDeleting] = useState<Summary[] | null>(null);
-  const [menu, setMenu] = useState<{ path: string; button: HTMLElement } | null>(null);
+  const [menu, setMenu] = useState<{ path: string; pin: boolean; button: HTMLElement } | null>(null);
   /** The menu was open when its button was pressed, which closes it. */
   const closes = useRef(false);
   const closeMenu = useCallback(() => setMenu(null), []);
@@ -172,10 +172,8 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, recen
       };
     }
     const compare = order[sort] ?? order.date;
-    const pinned = new Set(q ? [] : site.pins);
-    const first = (p: Summary) => Number(pinned.has(p.path));
-    return { states, found: [...(states.get(status) ?? states.get('')!).found].sort((a, b) => first(b) - first(a) || compare(a, b) || a.title.localeCompare(b.title)) };
-  }, [pages, q, folder, tag, status, sort, drafts, unsaved, site.config, site.pins]);
+    return { states, found: [...(states.get(status) ?? states.get('')!).found].sort((a, b) => compare(a, b) || a.title.localeCompare(b.title)) };
+  }, [pages, q, folder, tag, status, sort, drafts, unsaved, site.config]);
   const shown = pageOf(found, PER_PAGE[layout], query.page);
 
   const everything = useMemo(() => found.map((p) => p.path), [found]);
@@ -191,6 +189,11 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, recen
     return [...new Set([...unsaved, ...recent, ...drafts])].flatMap((path) => byPath.get(path) ?? []).slice(0, RECENT);
   }, [pages, unsaved, recent, drafts]);
 
+  const pinned = useMemo(() => {
+    const byPath = new Map(pages.map((p) => [p.path, p]));
+    return (site.pins ?? []).flatMap((path) => byPath.get(path) ?? []);
+  }, [pages, site.pins]);
+
   // The first page again, because what was on this one is somewhere else now.
   const change = (next: ListQuery) => onQuery({ page: undefined, ...next });
   /** A part of a card that a script of the site can draw. In rows there is no room for that. */
@@ -198,12 +201,30 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, recen
     layout === 'cards' ? <CardSlot part={part} path={site.local ? `${site.local.folder}/${p.path}` : p.path} page={p} data={() => cardData(p, site)}>{children}</CardSlot> : children;
   const badges = (p: (typeof pages)[number]) => (
     <>
-      {site.pins?.includes(p.path) && <span className="pill"><Pin size={11} aria-hidden /> Pinned</span>}
       {unsaved.includes(p.path) && <span className="pill warn">Unsaved</span>}
       {drafts.has(p.path) && <span className="pill info">Unpublished changes</span>}
       {p.draft && <span className="pill">{p.draft}</span>}
       {statusOf(p, site.config) === 'scheduled' && <span className="pill">Scheduled</span>}
     </>
+  );
+  /** The button for the menu of a page. A pinned page has two: `pin` is the one above the list. */
+  const actions = (p: Summary, pin = false) => (
+    <div className="page-actions">
+      <button
+        aria-label="Actions"
+        aria-description={p.title}
+        title="Actions"
+        aria-haspopup="true"
+        aria-expanded={menu?.path === p.path && menu.pin === pin}
+        onPointerDown={() => (closes.current = menu?.path === p.path && menu.pin === pin)}
+        onClick={(e) => {
+          setMenu(closes.current ? null : { path: p.path, pin, button: e.currentTarget });
+          closes.current = false;
+        }}
+      >
+        <MoreHorizontal size={18} />
+      </button>
+    </div>
   );
 
   return (
@@ -228,6 +249,26 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, recen
             {goOn.map((p) => (
               <li key={p.path}><button onClick={() => onOpen(p.path)}><span className="page-title">{p.title}</span><span className="row wrap">{badges(p)}<time>{p.day}</time></span></button></li>
             ))}
+          </ul>
+        </section>
+      )}
+      {start && pinned.length > 0 && (
+        <section className="go-on pinned" aria-labelledby="pinned">
+          <h2 id="pinned"><Pin size={15} aria-hidden /> Pinned</h2>
+          <ul>
+            {pinned.map((p) => {
+              const url = imageUrl(site, p.image, p.path);
+              return (
+                <li key={p.path}>
+                  <button onClick={() => onOpen(p.path)}>
+                    <span className="pin-image">{url ? <img src={smallUrl(url)} alt="" loading="lazy" decoding="async" /> : <FileText size={20} />}</span>
+                    <span className="page-title">{p.title}</span>
+                    <span className="row wrap">{badges(p)}<time>{p.day}</time></span>
+                  </button>
+                  {!selection.on && actions(p, true)}
+                </li>
+              );
+            })}
           </ul>
         </section>
       )}
@@ -281,24 +322,7 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, recen
                 {slot('Date', p, <time>{p.day}</time>)}
               </button>
               {layout === 'cards' && slot('Footer', p)}
-              {!selection.on && (
-                <div className="page-actions">
-                  <button
-                    aria-label="Actions"
-                    aria-description={p.title}
-                    title="Actions"
-                    aria-haspopup="true"
-                    aria-expanded={menu?.path === p.path}
-                    onPointerDown={() => (closes.current = menu?.path === p.path)}
-                    onClick={(e) => {
-                      setMenu(closes.current ? null : { path: p.path, button: e.currentTarget });
-                      closes.current = false;
-                    }}
-                  >
-                    <MoreHorizontal size={18} />
-                  </button>
-                </div>
-              )}
+              {!selection.on && actions(p)}
             </li>
           );
         })}
@@ -322,7 +346,7 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, recen
       />
       {menu && pages.some((p) => p.path === menu.path) && (
         <PageMenu
-          key={menu.path}
+          key={`${menu.path} ${menu.pin}`}
           site={site}
           page={pages.find((p) => p.path === menu.path)!}
           pages={pages}

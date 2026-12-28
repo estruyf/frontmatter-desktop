@@ -151,7 +151,7 @@ Local mode changes three concepts:
 | Grouping (year, draft, custom) | Missing | |
 | Pagination setting | Partly | Fixed at 24 or 50 |
 | Opening defaults (`dashboard.content.defaults`) | Missing | |
-| Pinned pages, shared through `pinnedItemsDb.json` | Have | On top of the list. In the desktop app |
+| Pinned pages, shared through `pinnedItemsDb.json` | Have | In a section of their own above the list, as in the extension. In the desktop app |
 | Per-page actions: rename, smart rename, move, delete, open on website, scripts, translations | Have | A menu on every card and row. Rename, move and delete only in the desktop app. A translation starts as a copy; translating the text itself is still to do |
 | Multi-select: delete, run a script | Have | In the desktop app |
 | Insights tab | Have | Posts per year and month, top tags, drafts, days since the last post |
@@ -270,7 +270,8 @@ Local mode changes three concepts:
 | AsciiDoc markers for `.adoc` | Missing | |
 | Raw file editing with front matter fold, highlight and hide | Missing | The form replaces it for most people. Needed for parity and for broken front matter |
 | Hugo shortcode highlighting | Missing | A CodeMirror grammar |
-| Outline, focus mode, reading time, link dialog with page search | Have | Not in the extension |
+| Editor views: standard, focus, writing preview and site preview | Have | The writing preview scrolls along with the text, focus has a typewriter mode, and the site can be shown at phone width. Not in the extension |
+| Outline, reading time, link dialog with page search | Have | Not in the extension |
 | Local recovery of unsaved work | Have | Not in the extension |
 
 ## Not worth copying
