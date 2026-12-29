@@ -18,7 +18,7 @@ interface Setting {
 /** Settings with a screen of their own, which is easier than what is here. */
 const OWN: Record<string, string> = {
   'frontMatter.custom.scripts': 'Scripts',
-  'frontMatter.taxonomy.contentTypes': 'Content types',
+  'frontMatter.taxonomy.contentTypes': 'Page types',
   'frontMatter.content.pageFolders': 'Folders',
   'frontMatter.content.snippets': 'Snippets',
 };

@@ -86,7 +86,7 @@ export function Start({ list, onPick, onChange }: { list: RepoList; onPick: (rep
         </>
       ) : (
         <>
-          <h1>Your sites</h1>
+          <h1>Which site do you want to work on?</h1>
           <ul className="repos" aria-label="Opened before">
             {list.repos.map((r) => (
               <li key={r.name} className="row">
@@ -112,7 +112,7 @@ export function Start({ list, onPick, onChange }: { list: RepoList; onPick: (rep
         <li><button onClick={() => setWay('clone')}><CloudDownload size={22} /><span className="grow"><strong>Get a site from GitHub</strong><span className="hint">Your site is online, on GitHub or another place that uses Git.</span></span></button></li>
       </ul>
       <div className="row wrap start-more">
-        <button className="link hint" onClick={() => setWay('settings')}>App settings</button>
+        <button className="link hint" onClick={() => setWay('settings')}>App preferences</button>
         <button className="link hint" onClick={() => setChecking(true)}>Check this computer</button>
       </div>
       {way === 'settings' && <AppSettingsDialog onClose={() => setWay(null)} />}

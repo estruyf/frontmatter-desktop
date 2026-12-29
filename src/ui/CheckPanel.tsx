@@ -116,7 +116,7 @@ function SharePreview({ site, title, description, path, image }: { site: Site } 
         <strong>{title || 'No title yet'}</strong>
         {description && <span className="page-text">{description}</span>}
       </div>
-      <p className="hint">Every service shows this a little differently, and your site decides which picture it passes on.{!host && ' Set the address of your site under Settings → General to see it here.'}</p>
+      <p className="hint">Every service shows this a little differently, and your site decides which picture it passes on.{!host && ' Set the address of your site under Site settings → Basics to see it here.'}</p>
     </section>
   );
 }

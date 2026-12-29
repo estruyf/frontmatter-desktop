@@ -20,11 +20,13 @@ interface GroupProps {
   onChange: (name: string, value: unknown) => void;
   onGenerateSlug?: (name: string) => void;
   depth?: number;
+  /** All fields next to these, when they are not shown together: what one says can depend on another. */
+  among?: Field[];
 }
 
-export function Fields({ fields, data, config, disabled, onChange, onGenerateSlug, depth = 0 }: GroupProps) {
+export function Fields({ fields, data, config, disabled, onChange, onGenerateSlug, depth = 0, among = fields }: GroupProps) {
   return fields
-    .filter((f) => isVisible(f, data, fields))
+    .filter((f) => isVisible(f, data, among))
     .map((field, i) => (
       <FieldRow key={`${field.name}-${i}`} field={field} value={data[field.name]} config={config} disabled={disabled} onChange={(v) => onChange(field.name, v)} onGenerateSlug={onGenerateSlug} depth={depth} page={depth === 0 ? data : undefined} />
     ));

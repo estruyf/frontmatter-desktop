@@ -23,7 +23,8 @@ export function InsightsView({ site, pages, year: wanted, onYear, onOpen }: Prop
     () => insightsOf(pages.map((p) => ({ ...summarise(p, site), translation: !!folderFor(p.path, site.config)?.translation })), site.config),
     [pages, site],
   );
-  const year = all.years.find((y) => String(y.year) === wanted)?.year;
+  // The last year someone wrote in, unless another one is asked for.
+  const year = wanted === 'all' ? undefined : (all.years.find((y) => String(y.year) === wanted) ?? all.years.at(-1))?.year;
   const [first, last] = [all.years[0]?.year, all.years.at(-1)?.year];
   const step = (by: number) => {
     const next = (year ?? 0) + by;
@@ -54,7 +55,7 @@ export function InsightsView({ site, pages, year: wanted, onYear, onOpen }: Prop
         <div className="settings-body">
           <nav className="settings-nav" aria-label="Years">
             <div>
-              <button aria-current={year === undefined ? 'page' : undefined} onClick={() => onYear()}><span className="grow">All years</span> <span className="muted">{all.posts.length}</span></button>
+              <button aria-current={year === undefined ? 'page' : undefined} onClick={() => onYear('all')}><span className="grow">All years</span> <span className="muted">{all.posts.length}</span></button>
               {[...all.years].reverse().map((y) => (
                 <button key={y.year} aria-current={y.year === year ? 'page' : undefined} onClick={() => onYear(String(y.year))}><span className="grow">{y.year}</span> <span className="muted">{y.count}</span></button>
               ))}
@@ -63,6 +64,7 @@ export function InsightsView({ site, pages, year: wanted, onYear, onOpen }: Prop
           <div className="stack">
             {year === undefined ? (
               <>
+                <p className="in-short">You published {posts(all.posts.length)} since {first}{all.years.length > 1 && <>, about {all.perYear} a year</>}. The last one was {all.daysSinceLast === 0 ? 'today' : all.daysSinceLast === 1 ? 'yesterday' : `${all.daysSinceLast} days ago`}.</p>
                 <dl className="figures">
                   <Figure label="Published" value={all.posts.length} hint={`Since ${first}`} />
                   <Figure label="Per year on average" value={all.perYear} />
@@ -96,6 +98,7 @@ function Year({ year, all, first, last, onStep, onOpen }: { year: number; all: I
         <h2>{year}</h2>
         <button className="ghost" aria-label="Next year" disabled={last} onClick={() => onStep(1)}><ChevronRight size={18} /></button>
       </div>
+      <p className="in-short">You published {posts(data.posts.length)} in {year}{more === null ? '' : more === 0 ? `, as many as in ${year - 1}` : `, ${Math.abs(more)} ${more > 0 ? 'more' : 'fewer'} than in ${year - 1}`}.{data.busiest !== null && data.posts.length > 1 && ` ${month(data.busiest, 'long')} was your busiest month.`}</p>
       <dl className="figures">
         <Figure label="Published" value={data.posts.length} hint={more === null ? 'The first year' : more === 0 ? `As many as in ${year - 1}` : `${Math.abs(more)} ${more > 0 ? 'more' : 'fewer'} than in ${year - 1}`} />
         <Figure label="Busiest month" value={data.busiest === null ? '–' : month(data.busiest, 'long')} hint={data.busiest === null ? undefined : posts(data.months[data.busiest])} />

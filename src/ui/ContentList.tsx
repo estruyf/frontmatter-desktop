@@ -1,9 +1,9 @@
-import { CheckSquare, FileText, LayoutGrid, List, MoreHorizontal, Pin, Plus } from 'lucide-react';
+import { CheckSquare, FileText, LayoutGrid, List, ListFilter, MoreHorizontal, Pin, Plus, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { folderFor } from '../core/config';
 import { createSlug } from '../core/create';
 import { isDateOnly, parseDate, toInput } from '../core/dates';
-import { asList, contentTypeFor, draftState } from '../core/fields';
+import { asList, contentTypeFor, dateFieldOf, draftState } from '../core/fields';
 import { parseFile } from '../core/frontmatter';
 import { pageOf, statusName, statusOf } from '../core/list';
 import { basename, dirname } from '../core/paths';
@@ -12,17 +12,14 @@ import { saveAll, searchText, smallUrl } from './api';
 import type { PendingRun } from './App';
 import { BulkEdit } from './BulkEdit';
 import { Confirm } from './Confirm';
-import { CardSlot, type CardPart } from './extensibility';
-import { NewPage } from './NewPage';
+import { type CardPart, CardSlot, useHasCards } from './extensibility';
 import { MovePage, PageMenu } from './PageActions';
 import { Pager } from './Pager';
 import { SelectionBar, useSelection } from './Selection';
 import { imageUrl, type Saved, store, stored } from './site';
-import type { Workspace } from './workspace';
 
 /** Cards are large, and each has a picture to load. */
 const PER_PAGE = { cards: 24, list: 50 };
-const RECENT = 4;
 
 const cache = new WeakMap<PageFile, { config: SiteConfig; summary: ReturnType<typeof read> }>();
 export function summarise(page: PageFile, site: Site) {
@@ -61,7 +58,7 @@ function read(page: PageFile, site: Site) {
   const { data } = parseFile(page.head);
   const { config } = site;
   const type = contentTypeFor(data, page.path, config);
-  const dateField = type.fields.find((f) => f.isPublishDate) ?? type.fields.find((f) => f.type === 'datetime');
+  const dateField = dateFieldOf(type);
   const value = data[dateField?.name ?? 'date'];
   const options = { format: dateField?.dateFormat ?? config.dateFormat, timezone: config.timezone };
   const date = parseDate(value, options);
@@ -123,34 +120,31 @@ interface Props {
   query: ListQuery;
   onQuery: OnQuery;
   unsaved: string[];
-  /** Paths of the pages opened last, newest first. */
-  recent: string[];
+  /** Pages the site does not show yet as they are here. */
+  offline: ReadonlySet<string>;
+  /** Whether there is a place where others can see the site. */
+  online: boolean;
   onOpen: (path: string) => void;
   /** In a tab of its own. */
   onTab: (path: string) => void;
-  /** `made`: files that a script of the site made for it. */
-  onCreate: (path: string, text: string, made?: string[]) => void;
-  workspace: Workspace;
+  onCreate: (path: string, text: string) => void;
+  onNew: () => void;
   canRun: boolean;
   onRun: (run: PendingRun) => void;
   onDeleted: (files: FileChange[]) => void;
   onSaved: Saved;
   /** Several pages were changed: what to say about it. */
   onChanged: (said: string) => void;
-  /** Whether the dialog for a new page is open. */
-  creating: boolean;
-  onCreating: (open: boolean) => void;
   onPins: (pins: string[]) => void;
   onMoved: (from: string, to: string) => Promise<void>;
-  /** Shown under the title: help for who is new here. */
-  children?: React.ReactNode;
 }
 
-export function ContentList({ site, pages: files, query, onQuery, unsaved, recent, onOpen, onTab, onCreate, workspace, canRun, onRun, onDeleted, onSaved, onChanged, creating, onCreating: setCreating, onPins, onMoved, children }: Props) {
+export function ContentList({ site, pages: files, query, onQuery, unsaved, offline, online, onOpen, onTab, onCreate, onNew, canRun, onRun, onDeleted, onSaved, onChanged, onPins, onMoved }: Props) {
   const { q = '', folder = '', tag = '', status = '', sort = 'date', by = '' } = query;
   const { filters } = site.config;
-  const [layout, setLayout] = useState<'cards' | 'list'>(() => stored('layout', 'cards'));
+  const [layout, setLayout] = useState<'cards' | 'list'>(() => stored('layout', 'list'));
   const [editing, setEditing] = useState(false);
+  const [filtering, setFiltering] = useState(false);
   /** In the desktop app, the pages with the words in their text. */
   const [inText, setInText] = useState<{ q: string; found: Record<string, string> }>({ q: '', found: {} });
   /** The pages to delete, once that is confirmed. */
@@ -200,7 +194,7 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, recen
     for (const p of pages) {
       const matches = (!folder || p.folder === folder) && (!tag || p.tags.includes(tag) || p.categories.includes(tag)) && own.every((f) => !f.value || valuesOf(p, f.name).includes(f.value)) && (words.every((w) => p.words.includes(w)) || (!!texts && p.path in texts));
       const status = statusOf(p, site.config);
-      for (const s of ['', ...(status ? [status] : []), ...(drafts.has(p.path) || unsaved.includes(p.path) ? ['changes'] : [])]) {
+      for (const s of ['', ...(status ? [status] : []), ...(drafts.has(p.path) || unsaved.includes(p.path) || offline.has(p.path) ? ['changes'] : [])]) {
         const state = states.get(s)!;
         state.all++;
         if (matches) {
@@ -224,7 +218,7 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, recen
     }
     const compare = order[sort] ?? order.date;
     return { states, found: [...(states.get(status) ?? states.get('')!).found].sort((a, b) => compare(a, b) || a.title.localeCompare(b.title)) };
-  }, [pages, words, texts, folder, tag, own, status, sort, drafts, unsaved, site.config]);
+  }, [pages, words, texts, folder, tag, own, status, sort, drafts, unsaved, offline, site.config]);
   const shown = pageOf(found, PER_PAGE[layout], query.page);
 
   const everything = useMemo(() => found.map((p) => p.path), [found]);
@@ -235,11 +229,6 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, recen
   const canDelete = !!site.local && site.canPush;
 
   const start = !q && !folder && !tag && !by && !status && shown.page === 1;
-  const goOn = useMemo(() => {
-    const byPath = new Map(pages.map((p) => [p.path, p]));
-    return [...new Set([...unsaved, ...recent, ...drafts])].flatMap((path) => byPath.get(path) ?? []).slice(0, RECENT);
-  }, [pages, unsaved, recent, drafts]);
-
   const pinned = useMemo(() => {
     const byPath = new Map(pages.map((p) => [p.path, p]));
     return (site.pins ?? []).flatMap((path) => byPath.get(path) ?? []);
@@ -247,17 +236,36 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, recen
 
   // The first page again, because what was on this one is somewhere else now.
   const change = (next: ListQuery) => onQuery({ page: undefined, ...next });
-  /** A part of a card that a script of the site can draw. In rows there is no room for that. */
+  /** The site's own filters, with another value for one of them. */
+  const withOwn = (name: string, value: string) => {
+    const next = new URLSearchParams(by);
+    if (value) {
+      next.set(name, value);
+    } else {
+      next.delete(name);
+    }
+    return next.toString();
+  };
+  /** What makes the list shorter now, and how to undo it. */
+  const active: Array<{ what: string; off: ListQuery }> = [
+    ...(folder ? [{ what: folder, off: { folder: '' } }] : []),
+    ...(tag ? [{ what: tag, off: { tag: '' } }] : []),
+    ...own.filter((f) => f.value).map((f) => ({ what: `${f.title}: ${f.value}`, off: { by: withOwn(f.name, '') } })),
+  ];
+  const footers = useHasCards('Footer');
+  /** A part of a card that a script of the site can draw. */
   const slot = (part: CardPart, p: (typeof pages)[number], children?: React.ReactNode) =>
-    layout === 'cards' ? <CardSlot part={part} path={site.local ? `${site.local.folder}/${p.path}` : p.path} page={p} data={() => cardData(p, site)}>{children}</CardSlot> : children;
-  const badges = (p: (typeof pages)[number]) => (
-    <>
-      {unsaved.includes(p.path) && <span className="pill warn">Unsaved</span>}
-      {drafts.has(p.path) && <span className="pill info">Unpublished changes</span>}
-      {p.draft && <span className="pill">{p.draft}</span>}
-      {statusOf(p, site.config) === 'scheduled' && <span className="pill">Scheduled</span>}
-    </>
-  );
+    <CardSlot part={part} path={site.local ? `${site.local.folder}/${p.path}` : p.path} page={p} data={() => cardData(p, site)}>{children}</CardSlot>;
+  const badges = (p: (typeof pages)[number]) => {
+    const status = statusOf(p, site.config);
+    const [name, tone] = unsaved.includes(p.path) ? ['Unsaved', 'waiting']
+      : drafts.has(p.path) ? ['Unpublished changes', 'waiting']
+      : offline.has(p.path) ? [status === 'draft' ? 'Draft, not online yet' : online ? 'Changed, not online yet' : 'Changed', 'waiting']
+      : status === 'draft' || p.draft ? [p.draft === 'draft' ? 'Draft' : (p.draft ?? 'Draft'), '']
+      : status === 'scheduled' ? ['Scheduled', 'planned']
+      : [online ? 'Online' : 'Published', 'online'];
+    return <span className={`state ${tone}`}><span className={`dot ${tone}`} aria-hidden />{name}</span>;
+  };
   /** The button for the menu of a page. A pinned page has two: `pin` is the one above the list. */
   const actions = (p: Summary, pin = false) => (
     <div className="page-actions">
@@ -281,11 +289,9 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, recen
   return (
     <main className="list">
       <div className="list-head">
-        <h1>Content</h1>
-        <input type="search" aria-label="Search content" placeholder={site.local ? 'Search in titles, tags and text' : 'Search by title, tag or file name'} value={q} onChange={(e) => change({ q: e.target.value })} />
-        {site.canPush && <button className="button primary" onClick={() => setCreating(true)}><Plus size={16} /> New page</button>}
+        <h1>Pages</h1>
+        <input type="search" aria-label="Search pages" placeholder={site.local ? 'Search in titles, tags and text' : 'Search by title, tag or file name'} value={q} onChange={(e) => change({ q: e.target.value })} />
       </div>
-      {children}
       {!site.canPush && <p className="notice">You can read this repository but not change it.</p>}
       {site.config.notices.length > 0 && (
         <details className="notice">
@@ -293,15 +299,53 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, recen
           <ul>{site.config.notices.map((n) => <li key={n}>{n}</li>)}</ul>
         </details>
       )}
-      {start && shown.pages > 1 && goOn.length > 0 && (
-        <section className="go-on" aria-labelledby="go-on">
-          <h2 id="go-on">Pick up where you left off</h2>
-          <ul>
-            {goOn.map((p) => (
-              <li key={p.path}><button onClick={() => onOpen(p.path)}><span className="page-title">{p.title}</span><span className="row wrap">{badges(p)}<time>{p.day}</time></span></button></li>
-            ))}
-          </ul>
-        </section>
+      <div className="filters">
+        <div className="tabs" role="group" aria-label="Status">
+          {[...states].filter(([s, { all }]) => !s || all > 0 || s === status).map(([s, { found: { length } }]) => (
+            <button key={s} aria-pressed={status === s} onClick={() => change({ status: s })}>{s === 'changes' ? 'Not online yet' : s ? statusName(s) : 'All'} <span className="muted">{length}</span></button>
+          ))}
+        </div>
+        <span className="grow" />
+        {(scripts.length > 0 || canDelete) && found.length > 0 && <button className="button" aria-pressed={selection.on} onClick={() => (selection.on ? selection.stop() : selection.start())}><CheckSquare size={16} /> Select</button>}
+        <button className="button" aria-expanded={filtering} aria-controls="list-filters" onClick={() => setFiltering(!filtering)}><ListFilter size={16} /> Filter and sort{active.length > 0 && <span className="count">{active.length}</span>}</button>
+        <div className="switcher" role="group" aria-label="Layout">
+          {([['list', List, 'List'], ['cards', LayoutGrid, 'Cards']] as const).map(([id, Icon, label]) => (
+            <button key={id} aria-pressed={layout === id} aria-label={label} title={label} onClick={() => (setLayout(id), store('layout', id), change({}))}><Icon size={16} /></button>
+          ))}
+        </div>
+      </div>
+      {filtering && (
+        <div id="list-filters" className="sheet list-filters" role="group" aria-label="Filter and sort">
+          {folders.length > 1 && (filters.folders || folder) && (
+            <label className="field">Folder<select aria-label="Folder" value={folder} onChange={(e) => change({ folder: e.target.value })}>
+              <option value="">All folders</option>
+              {folders.map(([f, count]) => <option key={f} value={f}>{f} ({count})</option>)}
+            </select></label>
+          )}
+          {tags.length > 0 && (
+            <label className="field">Tag<select aria-label="Tag" value={tag} onChange={(e) => change({ tag: e.target.value })}>
+              <option value="">Any tag</option>
+              {tags.map((t) => <option key={t} value={t}>{t}</option>)}
+            </select></label>
+          )}
+          {own.filter((f) => f.options.length > 0).map((f) => (
+            <label key={f.name} className="field">{f.title}<select aria-label={f.title} value={f.value} onChange={(e) => change({ by: withOwn(f.name, e.target.value) })}>
+              <option value="">Any</option>
+              {f.options.map((o) => <option key={o} value={o}>{o}</option>)}
+            </select></label>
+          ))}
+          <label className="field">Order<select aria-label="Sort" value={sort} onChange={(e) => change({ sort: e.target.value === 'date' ? '' : e.target.value })}>
+            <option value="date">Newest first</option>
+            <option value="oldest">Oldest first</option>
+            <option value="title">By title</option>
+            {site.config.sorting.map((o) => <option key={o.id} value={o.id}>{o.title}</option>)}
+          </select></label>
+        </div>
+      )}
+      {active.length > 0 && (
+        <div className="row wrap" role="group" aria-label="What is filtered">
+          {active.map((a) => <button key={a.what} className="tag" aria-label={`Show all again, not only ${a.what}`} onClick={() => change(a.off)}>{a.what} <X size={13} aria-hidden /></button>)}
+        </div>
       )}
       {start && pinned.length > 0 && (
         <section className="go-on pinned" aria-labelledby="pinned">
@@ -314,7 +358,7 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, recen
                   <button onClick={() => onOpen(p.path)}>
                     <span className="pin-image">{url ? <img src={smallUrl(url)} alt="" loading="lazy" decoding="async" /> : <FileText size={20} />}</span>
                     <span className="page-title">{p.title}</span>
-                    <span className="row wrap">{badges(p)}<time>{p.day}</time></span>
+                    <span className="row wrap"><time>{p.day}</time></span>
                   </button>
                   {!selection.on && actions(p, true)}
                 </li>
@@ -323,75 +367,34 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, recen
           </ul>
         </section>
       )}
-      <div className="filters">
-        <div className="tabs" role="group" aria-label="Status">
-          {[...states].filter(([s, { all }]) => !s || all > 0 || s === status).map(([s, { found: { length } }]) => (
-            <button key={s} aria-pressed={status === s} onClick={() => change({ status: s })}>{s ? statusName(s) : 'All'} <span className="muted">{length}</span></button>
-          ))}
-        </div>
-        <span className="grow" />
-        {folders.length > 1 && (filters.folders || folder) && (
-          <select aria-label="Folder" value={folder} onChange={(e) => change({ folder: e.target.value })}>
-            <option value="">All folders</option>
-            {folders.map(([f, count]) => <option key={f} value={f}>{f} ({count})</option>)}
-          </select>
-        )}
-        {tags.length > 0 && (
-          <select aria-label="Tag" value={tag} onChange={(e) => change({ tag: e.target.value })}>
-            <option value="">Any tag</option>
-            {tags.map((t) => <option key={t} value={t}>{t}</option>)}
-          </select>
-        )}
-        {own.filter((f) => f.options.length > 0).map((f) => (
-          <select
-            key={f.name}
-            aria-label={f.title}
-            value={f.value}
-            onChange={(e) => {
-              const next = new URLSearchParams(by);
-              if (e.target.value) {
-                next.set(f.name, e.target.value);
-              } else {
-                next.delete(f.name);
-              }
-              change({ by: next.toString() });
-            }}
-          >
-            <option value="">{f.title}: any</option>
-            {f.options.map((o) => <option key={o} value={o}>{f.title}: {o}</option>)}
-          </select>
-        ))}
-        <select aria-label="Sort" value={sort} onChange={(e) => change({ sort: e.target.value === 'date' ? '' : e.target.value })}>
-          <option value="date">Newest first</option>
-          <option value="oldest">Oldest first</option>
-          <option value="title">By title</option>
-          {site.config.sorting.map((o) => <option key={o.id} value={o.id}>{o.title}</option>)}
-        </select>
-        {(scripts.length > 0 || canDelete) && found.length > 0 && <button className="button" aria-pressed={selection.on} onClick={() => (selection.on ? selection.stop() : selection.start())}><CheckSquare size={16} /> Select</button>}
-        <div className="switcher" role="group" aria-label="Layout">
-          {([['cards', LayoutGrid, 'Cards'], ['list', List, 'List']] as const).map(([id, Icon, label]) => (
-            <button key={id} aria-pressed={layout === id} aria-label={label} title={label} onClick={() => (setLayout(id), store('layout', id), change({}))}><Icon size={16} /></button>
-          ))}
-        </div>
-      </div>
-      {/* A site's own scripts can draw parts of a card, as in VS Code: only on cards. */}
-      <ul className={layout === 'cards' ? 'pages cards' : 'pages rows'}>
+      {/* A site's own scripts can draw parts of a card, as in VS Code. In the list there is only room for the footer. */}
+      <ul className={layout === 'cards' ? 'pages cards' : `pages rows ${footers ? 'with-footer' : ''}`}>
         {shown.items.map((p) => {
-          const url = layout === 'cards' ? imageUrl(site, p.image, p.path) : null;
+          const url = imageUrl(site, p.image, p.path);
+          const press = { 'aria-pressed': selection.on ? selection.picked.has(p.path) : undefined, onClick: (e: React.MouseEvent) => (selection.on ? selection.toggle(p.path, shown.items.map((x) => x.path), e.shiftKey) : onOpen(p.path)) };
+          const text = foundIn(p) ? <span className="page-text"><Marked text={foundIn(p)} words={words} /></span> : null;
           return (
             <li key={p.path} className={selection.picked.has(p.path) ? 'picked' : undefined}>
-              <button aria-pressed={selection.on ? selection.picked.has(p.path) : undefined} onClick={(e) => (selection.on ? selection.toggle(p.path, shown.items.map((x) => x.path), e.shiftKey) : onOpen(p.path))}>
-                {selection.on && <span className="pick" aria-hidden />}
-                {layout === 'cards' && slot('Image', p, <span className="thumb">{url ? <img src={smallUrl(url)} alt="" loading="lazy" decoding="async" /> : <FileText size={26} />}</span>)}
-                <span className="page-name">
-                  {slot('Title', p, <span className="page-title">{p.title}</span>)}
+              {layout === 'cards' ? (
+                <button {...press}>
+                  {selection.on && <span className="pick" aria-hidden />}
+                  {slot('Image', p, <span className="thumb">{url ? <img src={smallUrl(url)} alt="" loading="lazy" decoding="async" /> : <FileText size={26} />}</span>)}
+                  <span className="page-name">{slot('Title', p, <span className="page-title">{p.title}</span>)}</span>
+                  {text ?? slot('Description', p, p.description && <span className="page-text">{p.description}</span>)}
+                  {slot('Tags', p)}
                   {slot('Status', p, badges(p))}
-                </span>
-                {foundIn(p) ? <span className="page-text"><Marked text={foundIn(p)} words={words} /></span> : layout === 'cards' ? slot('Description', p, p.description && <span className="page-text">{p.description}</span>) : <span className="page-path">{p.path}</span>}
-                {layout === 'cards' && slot('Tags', p)}
-                {slot('Date', p, <time>{p.day}</time>)}
-              </button>
-              {layout === 'cards' && slot('Footer', p)}
+                  {slot('Date', p, <time>{p.day}</time>)}
+                </button>
+              ) : (
+                <button {...press}>
+                  {selection.on && <span className="pick" aria-hidden />}
+                  <span className="row-image">{url ? <img src={smallUrl(url)} alt="" loading="lazy" decoding="async" /> : <FileText size={18} />}</span>
+                  <span className="page-name"><span className="page-title">{p.title}</span>{text ?? (p.description ? <span className="row-text">{p.description}</span> : <span className="row-text">{p.path}</span>)}</span>
+                  {badges(p)}
+                  <time>{p.date ? p.date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : 'No date'}</time>
+                </button>
+              )}
+              {(layout === 'cards' || footers) && slot('Footer', p)}
               {!selection.on && actions(p)}
             </li>
           );
@@ -401,8 +404,8 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, recen
       {found.length === 0 && (pages.length > 0 ? <p className="hint">Nothing matches.</p> : (
         <div className="empty-list">
           <h2>There are no pages yet</h2>
-          <p className="hint">Make the first one, or check under Settings → Folders where Front Matter looks for them: {site.config.folders.map((f) => f.path).join(', ') || 'no folder is set'}.</p>
-          {site.canPush && <button className="button primary" onClick={() => setCreating(true)}><Plus size={16} /> Write the first page</button>}
+          <p className="hint">Make the first one, or check under Site settings → Folders where Front Matter looks for them: {site.config.folders.map((f) => f.path).join(', ') || 'no folder is set'}.</p>
+          {site.canPush && <button className="button primary" onClick={onNew}><Plus size={16} /> Write the first page</button>}
         </div>
       ))}
       <SelectionBar
@@ -455,7 +458,6 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, recen
           <p>The files are removed from the folder. Pages you never published can’t be brought back.</p>
         </Confirm>
       )}
-      {creating && <NewPage site={site} paths={files.map((f) => f.path)} folder={folder} workspace={workspace} onClose={() => setCreating(false)} onCreate={onCreate} />}
     </main>
   );
 }

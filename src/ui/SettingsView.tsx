@@ -1,4 +1,4 @@
-import { Braces, FileText, FolderTree, ListChecks, Puzzle, Search, SlidersHorizontal, SunMoon, Settings as Cog, Sparkles, Terminal } from 'lucide-react';
+import { ArrowLeft, Braces, FileText, FolderTree, ListChecks, Puzzle, Search, SlidersHorizontal, SunMoon, Settings as Cog, Sparkles, Terminal } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Collection } from '../core/astro';
 import { dirname, isInside, join } from '../core/paths';
@@ -45,28 +45,33 @@ interface Props {
   /** The settings of the app itself, which are in no file of the site. */
   app: React.ReactNode;
   nonce: string;
+  /** From changing the snippets to using them. */
+  onBack?: () => void;
 }
 
 /** `key`: the setting the screen is about, which decides the file that it changes. */
 export const PANELS = [
-  { id: 'general', group: 'Your site', label: 'General', icon: Cog, hint: 'The address of your site, where images go, and how dates and new pages work.', key: '', local: false },
-  { id: 'folders', group: 'Your pages', label: 'Folders', icon: FolderTree, hint: 'The folders your pages are in. A folder that is not here, is not shown under Content.', key: FOLDERS, local: false },
-  { id: 'types', group: 'Your pages', label: 'Content types', icon: FileText, hint: 'The form next to a page. Each kind of page, such as a post or a recipe, can have its own fields.', key: TYPES, local: false },
-  { id: 'snippets', group: 'Tools', label: 'Snippets', icon: Puzzle, hint: 'Pieces of text you use often. Insert one while writing with the puzzle button.', key: SNIPPETS, local: false },
-  { id: 'scripts', group: 'Tools', label: 'Scripts', icon: Terminal, hint: 'Small programs that do something with your pages or images, at the press of a button.', key: '', local: true },
-  { id: 'ai', group: 'Tools', label: 'AI assistant', icon: Sparkles, hint: 'Which AI tool helps you with titles, descriptions and texts.', key: '', local: true },
+  { id: 'general', group: 'Your site', label: 'Basics', icon: Cog, hint: 'The address of your site, where images go, and how dates and new pages work.', key: '', local: false },
+  { id: 'ai', group: 'Your site', label: 'AI assistant', icon: Sparkles, hint: 'Which AI tool helps you with titles, descriptions and texts.', key: '', local: true },
+  { id: 'types', group: 'Your pages', label: 'Page types', icon: FileText, hint: 'The form next to a page. Each kind of page, such as a post or a recipe, can have its own fields.', key: TYPES, local: false },
+  { id: 'folders', group: 'Your pages', label: 'Folders', icon: FolderTree, hint: 'The folders your pages are in. A folder that is not here, is not shown under Pages.', key: FOLDERS, local: false },
+  { id: 'scripts', group: 'Advanced', label: 'Scripts', icon: Terminal, hint: 'Small programs that do something with your pages or images, at the press of a button.', key: '', local: true },
   { id: 'all', group: 'Advanced', label: 'All settings', icon: SlidersHorizontal, hint: 'Everything Front Matter knows, by its own name. You need this only for something special.', key: '', local: false },
-  { id: 'app', group: 'This app', label: 'App', icon: SunMoon, hint: 'Light or dark, the size of your text, and what happens at the start. Only for you, on this computer.', key: '', local: true },
+  // These two are screens of their own: one belongs to the app, the other to where snippets are used.
+  { id: 'snippets', group: '', label: 'Snippets', icon: Puzzle, hint: 'Pieces of text you use often. Insert one while writing with the button above the text.', key: SNIPPETS, local: false },
+  { id: 'app', group: '', label: 'App preferences', icon: SunMoon, hint: 'Only for you, on this computer.', key: '', local: true },
   // Not one of the forms, but all of them at once: the switch at the top shows it.
   { id: 'json', group: '', label: 'JSON', icon: Braces, hint: 'The settings as they are in the file. Comments and trailing commas are fine. What you change here is in the forms too.', key: '', local: false },
 ] as const;
 const EDITORS = { general: GeneralEditor, folders: FoldersEditor, types: TypesEditor, snippets: SnippetsEditor, scripts: ScriptsEditor };
 
-export function SettingsView({ site, open, setOpen, panel: wanted, onPanel, onSaved, app, nonce }: Props) {
+export function SettingsView({ site, open, setOpen, panel: wanted, onPanel, onSaved, app, nonce, onBack }: Props) {
   const panels = PANELS.filter((p) => !p.local || site.local);
   const shown = panels.find((p) => p.id === wanted) ?? panels[0];
   const panel = shown.id;
   const asJson = panel === 'json';
+  /** A screen of its own, without the list of all settings next to it. */
+  const alone = panel === 'app' || panel === 'snippets';
   /** The form to go back to from the JSON, which begins at the same setting. */
   const [form, setForm] = useState('general');
   const [search, setSearch] = useState('');
@@ -163,12 +168,13 @@ export function SettingsView({ site, open, setOpen, panel: wanted, onPanel, onSa
   };
   const heading = (more?: React.ReactNode) => (
     <div className="list-head">
-      <h1>Settings</h1>
+      <h1>{alone ? shown.label : 'Site settings'}</h1>
+      {panel === 'snippets' && onBack && <button className="button" onClick={onBack}><ArrowLeft size={15} aria-hidden /> Use a snippet</button>}
       {more}
-      <div className="switcher" role="group" aria-label="Show the settings as">
+      {panel !== 'app' && <div className="switcher" role="group" aria-label="Show the settings as">
         <button aria-pressed={!asJson} onClick={() => asJson && onPanel(form)}><ListChecks size={15} aria-hidden /> Form</button>
         <button aria-pressed={asJson} onClick={() => !asJson && toJson()}><Braces size={15} aria-hidden /> JSON</button>
-      </div>
+      </div>}
     </div>
   );
   if (error && !open) {
@@ -232,25 +238,25 @@ export function SettingsView({ site, open, setOpen, panel: wanted, onPanel, onSa
       {heading(
         <>
           <span role="status" className="saved">{status}</span>
-          <label className="settings-search">
+          {!alone && <label className="settings-search">
             <Search size={15} aria-hidden />
             <input type="search" aria-label="Search the settings" placeholder="Search the settings" value={search} onChange={(e) => (setSearch(e.target.value), panel !== 'all' && onPanel('all'))} />
-          </label>
+          </label>}
         </>,
       )}
       {!site.canPush && <p className="notice">You can look, but not change anything: you have no write access to this repository.</p>}
-      <div className="settings-body">
-        <nav className="settings-nav" aria-label="Part of the settings">
+      <div className={alone ? 'settings-body alone' : 'settings-body'}>
+        {!alone && <nav className="settings-nav" aria-label="Part of the settings">
           {[...new Set(panels.filter((p) => p.group).map((p) => p.group))].map((group) => (
             <div key={group} role="group" aria-label={group}>
               <p>{group}</p>
               {panels.filter((p) => p.group === group).map(({ id, label, icon: Icon }) => <button key={id} aria-current={id === panel ? 'page' : undefined} onClick={() => toPanel(id)}><Icon size={16} aria-hidden /> {label}</button>)}
             </div>
           ))}
-        </nav>
+        </nav>}
         <div className="settings-panel stack">
           <div className="settings-title">
-            <h2>{shown.label}</h2>
+            {!alone && <h2>{shown.label}</h2>}
             <p className="hint">{shown.hint}</p>
             {asJson && all.length > 1 && (
               <div className="settings-files">

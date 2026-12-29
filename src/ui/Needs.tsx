@@ -20,7 +20,8 @@ const GROUPS: Array<{ title: string; hint: string; ids: Array<Need['id']>; optio
 ];
 const Out = ({ href, children }: { href: string; children: ReactNode }) => <a className="button" href={href} target="_blank" rel="noreferrer">{children} <ExternalLink size={13} aria-hidden /></a>;
 
-export function Needs({ first, onDone }: { first: boolean; onDone: () => void }) {
+/** What is on this computer, and a way to look again. */
+function useNeeds() {
   const [items, setItems] = useState<Need[] | null>(null);
   const [mac, setMac] = useState(false);
   const [busy, setBusy] = useState(true);
@@ -40,14 +41,13 @@ export function Needs({ first, onDone }: { first: boolean; onDone: () => void })
   }, []);
   useEffect(() => void look(), [look]);
 
-  const open = items?.filter((n) => n.id !== 'node' && n.state !== 'ok' && n.state !== 'key') ?? [];
-  return (
-    <main className="start">
-      <h1>{first ? 'Welcome to Front Matter' : 'Check this computer'}</h1>
-      <p className="lead">{!items ? 'Looking at what is on this computer…' : open.length === 0 ? 'Everything you need to write and publish is here.' : 'You can start writing right away. To publish, a few things are still missing, which you can get now or later.'}</p>
-      {error && <div className="notice bad" role="alert">{error}</div>}
-      {items && (
-        GROUPS.map((g) => (
+  return { items, mac, busy, error, look };
+}
+
+function NeedsList({ items, mac, look }: Pick<ReturnType<typeof useNeeds>, 'items' | 'mac' | 'look'>) {
+  return items && (
+    <>
+      {GROUPS.map((g) => (
           <section key={g.title} className="stack tight needs-group" aria-label={g.title}>
             <h2>{g.title}</h2>
             {g.hint && <p className="hint">{g.hint}</p>}
@@ -76,9 +76,34 @@ export function Needs({ first, onDone }: { first: boolean; onDone: () => void })
               })}
             </ul>
           </section>
-        ))
-      )}
-      {first && <p className="hint">You find this again on the first screen, under “Check this computer”.</p>}
+        ))}
+    </>
+  );
+}
+
+/** The same, as a part of the preferences. */
+export function NeedsPart() {
+  const needs = useNeeds();
+  return (
+    <section className="sheet entry stack" aria-label="This computer">
+      <div className="row"><h2 className="grow">This computer</h2><button className="button" disabled={needs.busy} onClick={() => void needs.look()}>{needs.busy ? 'Checking…' : 'Check again'}</button></div>
+      {needs.error && <div className="notice bad" role="alert">{needs.error}</div>}
+      <NeedsList {...needs} />
+    </section>
+  );
+}
+
+export function Needs({ first, onDone }: { first: boolean; onDone: () => void }) {
+  const needs = useNeeds();
+  const { items, busy, error, look } = needs;
+  const open = items?.filter((n) => n.id !== 'node' && n.state !== 'ok' && n.state !== 'key') ?? [];
+  return (
+    <main className="start">
+      <h1>{first ? 'Welcome to Front Matter' : 'Check this computer'}</h1>
+      <p className="lead">{!items ? 'Looking at what is on this computer…' : open.length === 0 ? 'Everything you need to write and publish is here.' : 'You can start writing right away. To publish, a few things are still missing, which you can get now or later.'}</p>
+      {error && <div className="notice bad" role="alert">{error}</div>}
+      <NeedsList {...needs} />
+      {first && <p className="hint">You find this again under “App preferences”.</p>}
       <div className="row needs-actions">
         <button className="button primary" disabled={!items && !error} onClick={onDone}>{first ? 'Continue' : 'Done'}</button>
         <button className="button" disabled={busy} onClick={() => void look()}>{busy ? 'Checking…' : 'Check again'}</button>

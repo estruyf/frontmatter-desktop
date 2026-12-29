@@ -2,12 +2,14 @@
 
 Front Matter CMS in the browser: sign in with GitHub, pick a repository, and work on your site. It reads the same `frontmatter.json` as the VS Code extension.
 
-- **Content**: search and filter your pages, create, edit and delete them. Save a draft and go on later, or publish. Publishing is one commit, also for several pages: the button at the top lists everything you changed.
-- **Writing**: use the outline to jump to a heading in Write or Preview. Focus mode hides the side panel. The editor estimates reading time at 200 words per minute, excluding code blocks. Press Ctrl/Cmd+K to paste a URL, search published pages by title or path, or link to a heading. Page links use the site's preview path settings and Markdown-style heading anchors; check the result if your site generates custom URLs or heading IDs.
+- **Home**: go on with the page you had open last, and see which drafts are waiting.
+- **Pages**: search and filter your pages, create, edit and delete them. Every page you open gets a tab, and you can read a second one beside it. Save a draft and go on later, or publish. Publishing is one commit, also for several pages: the card at the bottom of the sidebar says what is not online yet.
+- **Writing**: choose a heading below the text to jump to it. **With preview** shows how it reads, or your own site, and **Focus** leaves only the text. In the desktop app pages save themselves; turn that off under App preferences. The editor estimates reading time at 200 words per minute, excluding code blocks. Press Ctrl/Cmd+K to paste a URL, search published pages by title or path, or link to a heading. Page links use the site's preview path settings and Markdown-style heading anchors; check the result if your site generates custom URLs or heading IDs.
 - **Slugs**: click **Generate slug** or **Update slug** above a slug field to use the current title and the content type's slug template, falling back to the site's settings. The slug gets the configured prefix and suffix; other fields with `{{slug}}` as their default get the bare slug. This does not rename the file.
-- **Media, Snippets, Data, Taxonomy**: the other dashboards.
-- **Site**: runs your site's own dev server and shows it next to the text, with changes you have not saved yet.
-- **Settings**: content types, folders, snippets and the general settings in `frontmatter.json`. A repository without that file gets a setup screen that looks at what is there.
+- **Calendar**: what was published when. Drafts without a date are next to it, to plan on a day.
+- **Media, Tags, Snippets, Site data**: what you use again. Snippets are used and changed on the same screen.
+- **Preview**: runs your site's own dev server and shows it next to the text, with changes you have not saved yet.
+- **Site settings**: page types, folders and the general settings in `frontmatter.json`. A repository without that file gets a setup screen, on one page, with what was found filled in.
 - **Scripts**: your custom scripts, with questions, field updates and the files they make.
 
 This is a first version, meant to try out with a few people.
@@ -100,7 +102,7 @@ To add containers later, follow the steps above from the second domain on. The a
 - **If GitHub says “Resource not accessible by integration” when saving a draft**, check that the GitHub App installation includes the repository containing the page (including a submodule if applicable). Saving needs **Contents: Read and write** and a user with write access. After changing app permissions, the installation owner must approve the update on GitHub.
 - **Saving changes only what you changed.** Only the lines of an edited field are rewritten, so comments, order and quotes in the rest of the front matter stay. The text and new images go into the same commit.
 - **Nobody's work is overwritten.** If someone else changed the file, edits to different fields are combined. For the same field, or the text, you choose.
-- **Only content can be written.** The server accepts Markdown files, PNG, JPEG, GIF, WebP and AVIF images up to 8 MB, MP4 and WebM videos up to 15 MB, and the data files named in the site's settings. It refuses everything else, such as workflows and scripts. `frontmatter.json` can only be changed under Settings.
+- **Only content can be written.** The server accepts Markdown files, PNG, JPEG, GIF, WebP and AVIF images up to 8 MB, MP4 and WebM videos up to 15 MB, and the data files named in the site's settings. It refuses everything else, such as workflows and scripts. `frontmatter.json` can only be changed under Site settings and Snippets.
 - **Changing settings leaves the rest of the file alone.** Comments and order stay, and you see the changed lines before you save. The server refuses a change that adds a script or another command, because those run on the computers of everyone who works on the site. Add them in VS Code.
 - **Astro's collections are read, not run.** The app parses `src/content.config.ts` and the local files it imports, and makes fields from the Zod schemas. What has no counterpart in a form is listed.
 - **A draft is a branch.** "Save draft" puts the page and its new images on a branch of their own, `frontmatter-drafts/<page>-<code>`, in the repository the page is in. Everyone who can open the site sees it as "Unpublished changes". Publishing commits the page to the site's branch and removes the draft. Draft commits say `[skip ci]`, so a GitHub workflow that runs on every push doesn't deploy them. Some hosts make a preview of every branch and may ignore that.

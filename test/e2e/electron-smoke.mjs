@@ -1,7 +1,7 @@
 // Opens the real desktop app once and checks that the window shows the first screen.
 //   npm run desktop:build && node test/e2e/electron-smoke.mjs
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { _electron } from 'playwright-core';
@@ -30,18 +30,24 @@ try {
     writeFileSync(join(folder, path), text);
   }
   const { id } = await page.evaluate((f) => fetch('/api/local/open', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ folder: f }) }).then((r) => r.json()), folder);
-  await page.goto(`${new URL(page.url()).origin}/app?repo=local/${id}`);
+  // First as it was: with a button to save. What saves by itself comes at the end.
+  const autosave = (on) => page.evaluate((v) => fetch('/api/local/preferences', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ autosave: v }) }), on ? 'on' : 'off');
+  await autosave(false);
+  await page.goto(`${new URL(page.url()).origin}/app?repo=local/${id}&view=content`);
   await page.getByRole('button', { name: /Our country loaf/ }).first().click();
   await page.getByLabel('Title *').waitFor();
-  // The header is the title bar: it leaves room for the buttons of the window, but not in full screen.
-  const left = async () => (await page.locator('.crumb').boundingBox()).x;
-  const room = await page.evaluate(() => navigator.windowControlsOverlay.getTitlebarAreaRect().x);
-  assert.ok(await left() >= room && await left() > (process.platform === 'darwin' ? 80 : 0), `${await left()} next to ${room}`);
+  // The buttons of the window are over the sidebar on a Mac, and next to the tabs elsewhere: nothing of the page is under them.
+  const area = await page.evaluate(() => { const { x, width, height } = navigator.windowControlsOverlay.getTitlebarAreaRect(); return { x, right: x + width, height }; });
+  const site = await page.getByTitle('Choose another site').boundingBox();
+  const plus = await page.getByRole('button', { name: 'Open a page' }).boundingBox();
+  assert.ok(area.x === 0 || site.y >= area.height || site.x >= area.x, JSON.stringify({ area, site }));
+  assert.ok(plus.x >= area.x && plus.x + plus.width <= area.right, JSON.stringify({ area, plus }));
+  await page.screenshot({ path: new URL('./output/electron-editor.png', import.meta.url).pathname });
   if (process.platform === 'darwin') {
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].emit('enter-full-screen'));
-    await page.waitForFunction(() => document.querySelector('.crumb').getBoundingClientRect().x < 30, null, { timeout: 5000 });
+    await page.waitForFunction(() => document.documentElement.classList.contains('full-screen'), null, { timeout: 5000 });
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].emit('leave-full-screen'));
-    await page.waitForFunction((x) => document.querySelector('.crumb').getBoundingClientRect().x >= x, room, { timeout: 5000 });
+    await page.waitForFunction(() => !document.documentElement.classList.contains('full-screen'), null, { timeout: 5000 });
   }
   console.log('✓ the header is the title bar');
   // Dark is for the whole app: the page, and the menus and dialogs of the system.
@@ -95,12 +101,12 @@ try {
   assert.ok(items.includes('receive') && items.includes('Add to dictionary') && items.includes('Paste'), items.join(', '));
   await app.evaluate(() => globalThis.menu.items.find((m) => m.label === 'receive').click());
   await page.locator('.cm-content').getByText('Every morning I receive the mail.').waitFor({ timeout: 5000 });
-  const heading = await page.getByRole('heading', { level: 1 }).first().boundingBox();
+  const heading = await page.locator('.publish-card strong').boundingBox();
   await page.mouse.dblclick(heading.x + 15, heading.y + heading.height / 2);
   assert.deepEqual((await menu({ x: heading.x + 15, y: heading.y + heading.height / 2 })).length, 1, 'only Copy for text that can not be changed');
   console.log('✓ a right-click offers spelling, and puts the word in the text');
   // Only with an AI tool on this computer. Nothing is sent: it is only put in the chat.
-  if (await page.getByRole('group', { name: 'Side' }).getByRole('button', { name: 'Chat' }).count()) {
+  if (await page.getByRole('group', { name: 'Side' }).getByRole('button', { name: 'Assistant' }).count()) {
     const line = page.locator('.cm-line', { hasText: 'Every morning I receive' });
     const at = await line.boundingBox();
     const offered = await menu({ x: at.x + 30, y: at.y + at.height / 2 });
@@ -117,13 +123,13 @@ try {
     assert.ok(again.includes('Ask AI about this line'), again.join(', '));
     await app.evaluate(() => globalThis.menu.items.find((m) => m.label.startsWith('Ask AI')).click());
     await page.getByRole('list', { name: 'About' }).getByText('Every morning I receive the mail.').waitFor({ timeout: 5000 });
-    await page.getByRole('group', { name: 'Side' }).getByRole('button', { name: 'Fields' }).click();
+    await page.getByRole('group', { name: 'Side' }).getByRole('button', { name: 'Details' }).click();
     console.log('✓ a right-click changes a line with AI, or puts it in the chat');
   } else {
     console.log('– no AI tool here, so asking about a line was not tried');
   }
   // Cmd+W closes a tab first. What a hand presses comes through the window, not through the page.
-  await page.getByRole('button', { name: 'All content' }).click();
+  await page.getByRole('button', { name: 'Pages', exact: true }).click();
   await page.locator('.pages').getByRole('button', { name: /Our country loaf/ }).click({ modifiers: ['ControlOrMeta'] });
   await page.locator('.pages').getByRole('button', { name: /Keeping a starter/ }).click({ modifiers: ['ControlOrMeta'] });
   await page.locator('.page-tab').getByRole('button', { name: /^Keeping/ }).click();
@@ -134,6 +140,19 @@ try {
   assert.equal(await page.locator('.page-tab').count(), 1, 'the page that is left keeps its tab');
   assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 1);
   console.log('✓ the shortcut to close closes a tab, not the window');
+  // A page that saves itself: closing the window takes what was typed just now along, without a question.
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByRole('status').filter({ hasText: /^Saved/ }).waitFor({ timeout: 5000 });
+  await autosave(true);
+  await page.reload();
+  await page.getByLabel('Title *').click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' at once');
+  await page.evaluate(() => window.frontMatterSave());
+  assert.match(readFileSync(join(folder, 'content/journal/country-loaf.md'), 'utf8'), /at once/);
+  await autosave(false);
+  await page.reload();
+  console.log('✓ what is typed is written before the window closes');
   await page.getByLabel('Title *').click();
   await page.keyboard.type('X');
   await page.getByRole('button', { name: 'Save', exact: true }).waitFor();

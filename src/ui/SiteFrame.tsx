@@ -18,7 +18,8 @@ export function SiteFrame({ workspace, path, local, unsaved }: { workspace: Work
           <>
             {(state === 'failed' || error) && <p className="notice bad" role="alert">{error || status?.error || status?.server.error}</p>}
             {state === 'running' && !status?.preview && <p className="notice bad">No address is set up to show running sites on. See PREVIEW_HOST in the README.</p>}
-            <p>{local ? 'Run your site to see it here. It shows a change once you save it.' : 'Run your site to see it here, with your unsaved changes.'}</p>
+            <h2>See your site before anyone else does</h2>
+            <p>{local ? 'It runs on this computer, and shows a change as soon as it is saved. Nothing goes online.' : 'It runs only for you, with your unsaved changes. Nothing goes online.'}</p>
             <button className="button primary" onClick={() => void workspace.open()}><Play size={16} /> Start the site</button>
           </>
         )}

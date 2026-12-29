@@ -7,6 +7,8 @@ interface Tab {
   path: string;
   title: string;
   unsaved: boolean;
+  /** Changes that are not online yet. */
+  waiting: boolean;
 }
 interface Props {
   tabs: Tab[];
@@ -44,7 +46,7 @@ export function PageTabs({ tabs, shown, onShow, onClose, onCloseOthers, onBeside
         >
           <button className="page-tab-name" aria-current={t.path === shown ? 'page' : undefined} title={t.path} onClick={() => onShow(t.path)}>
             <span>{t.title}</span>
-            {t.unsaved && <span className="dot unsaved" role="img" aria-label="Unsaved changes" title="Unsaved changes" />}
+            {t.unsaved ? <span className="dot unsaved" role="img" aria-label="Unsaved changes" title="Unsaved changes" /> : t.waiting && <span className="dot waiting" role="img" aria-label="Not online yet" title="Not online yet" />}
           </button>
           <button className="ghost" aria-label={`Close ${t.title}`} title="Close. Changes you did not save are kept." onClick={() => onClose(t.path)}><X size={14} /></button>
         </div>

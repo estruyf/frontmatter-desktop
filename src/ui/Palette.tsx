@@ -20,6 +20,9 @@ export const isSettingsKey = (e: KeyboardEvent) => e.key === ',' && (isMac() ? e
 /** Typed first, it leaves the pages out. */
 export const ONLY_COMMANDS = '>';
 const SHOWN = 40;
+/** The heading a kind is under. */
+const GROUPS: Record<string, string> = { Page: 'Pages', Open: 'Open now', Action: 'Things you can do', Script: 'Things you can do', Screen: 'Go to', Settings: 'Settings', Search: 'Search' };
+const groupOf = (c: Command) => GROUPS[c.kind] ?? c.kind;
 
 /** What fits what is typed, the best first: a name that starts with it, then a word that does. */
 export function find(commands: Command[], typed: string): Command[] {
@@ -54,6 +57,9 @@ export function Palette({ commands, onClose, name = 'Go to', label = 'Go to a pa
   if (searchFor && typed.trim() && !typed.startsWith(ONLY_COMMANDS)) {
     found = [...found, searchFor(typed.trim())];
   }
+  // By heading, the one with the best match first.
+  const groups = [...new Set(found.map(groupOf))];
+  found = groups.flatMap((g) => found.filter((c) => groupOf(c) === g));
   const chosen = Math.min(at, found.length - 1);
   const run = (c: Command | undefined, by: { metaKey: boolean; ctrlKey: boolean }) => {
     const tab = isMac() ? by.metaKey : by.ctrlKey;
@@ -92,12 +98,12 @@ export function Palette({ commands, onClose, name = 'Go to', label = 'Go to a pa
         />
       </div>
       <ul id="palette-list" role="listbox" aria-label="Results">
-        {found.map((c, i) => (
+        {found.map((c, i) => [
+          groups.length > 1 && (i === 0 || groupOf(found[i - 1]) !== groupOf(c)) && <li key={`group ${groupOf(c)}`} role="presentation" className="palette-group">{!typed && c.kind === 'Page' ? 'Opened before' : groupOf(c)}</li>,
           <li key={c.id} id={`palette-${i}`} role="option" aria-selected={i === chosen} ref={i === chosen ? (li) => li?.scrollIntoView({ block: 'nearest' }) : undefined} onClick={(e) => run(c, e)}>
             <span><strong>{c.label}</strong>{c.hint && <span className={c.kind === 'Page' ? 'page-path' : 'hint'}>{c.hint}</span>}</span>
-            <span className="hint">{c.kind}</span>
-          </li>
-        ))}
+          </li>,
+        ])}
       </ul>
       {found.length === 0 && <p className="hint">Nothing matches.</p>}
       {searchFor && !typed && <p className="hint palette-tip">Type <kbd>{ONLY_COMMANDS}</kbd> for actions and settings only.</p>}

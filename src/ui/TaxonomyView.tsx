@@ -1,4 +1,3 @@
-import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { asList, contentTypeFor } from '../core/fields';
 import { termFields } from '../core/terms';
@@ -22,7 +21,7 @@ interface Props {
 interface Change {
   kind: string;
   name: string;
-  how: 'rename' | 'delete';
+  how: 'rename' | 'merge' | 'delete';
 }
 
 export function TaxonomyView({ site, pages, onTag, unsaved, onSaved, onReload }: Props) {
@@ -59,16 +58,17 @@ export function TaxonomyView({ site, pages, onTag, unsaved, onSaved, onReload }:
   }).map((p) => p.path) : []), [change, site, config]);
   const inEdit = having.filter((p) => unsaved.includes(p));
   const target = to.trim();
-  const merges = change?.how === 'rename' && target !== change.name && group?.items.some((i) => i.name === target);
+  const merges = change && change.how !== 'delete' && target !== change.name && group?.items.some((i) => i.name === target);
   const files = `${having.length} ${having.length === 1 ? 'page' : 'pages'}`;
 
   return (
     <main className="list">
       <div className="list-head">
-        <h1>Taxonomy</h1>
+        <h1>Tags</h1>
         <span role="status" className="saved">{said}</span>
         <input type="search" aria-label="Search tags" placeholder="Search" value={search} onChange={(e) => setSearch(e.target.value)} />
       </div>
+      <p className="hint">Tags bring pages about the same thing together. Choose one to see its pages.{canEdit && ' A new name changes in every page that has it.'}</p>
       {error && <p className="notice bad" role="alert">{error}</p>}
       {!group ? (
         <p className="hint">No tags or categories are used on this site.</p>
@@ -86,12 +86,13 @@ export function TaxonomyView({ site, pages, onTag, unsaved, onSaved, onReload }:
                 </button>
                 {canEdit && (
                   <span className="item-buttons">
-                    {!i.known && <button className="ghost" aria-label={`Add ${i.name} to the list`} title="Add to the site’s own list" onClick={() => {
+                    {!i.known && <button className="ghost" aria-label={`Add ${i.name} to the list`} title="Then it is offered while you write" onClick={() => {
                       setError('');
                       void saveTerms(site, group.kind, [], i.name).then(onReload).then(() => setSaid(`“${i.name}” is in the list now.`), (e: Error) => setError(e.message));
-                    }}><Plus size={16} /></button>}
-                    <button className="ghost" aria-label={`Rename ${i.name}`} title="Rename, or merge with another one" onClick={() => (setTo(i.name), setChange({ kind: group.kind, name: i.name, how: 'rename' }))}><Pencil size={15} /></button>
-                    <button className="ghost" aria-label={`Delete ${i.name}`} title="Delete" onClick={() => setChange({ kind: group.kind, name: i.name, how: 'delete' })}><Trash2 size={15} /></button>
+                    }}>Add it</button>}
+                    <button className="ghost" aria-label={`Rename ${i.name}`} onClick={() => (setTo(i.name), setChange({ kind: group.kind, name: i.name, how: 'rename' }))}>Rename</button>
+                    <button className="ghost" aria-label={`Merge ${i.name}`} title="Make it one with another" disabled={group.items.length < 2} onClick={() => (setTo(''), setChange({ kind: group.kind, name: i.name, how: 'merge' }))}>Merge</button>
+                    <button className="ghost" aria-label={`Delete ${i.name}`} onClick={() => setChange({ kind: group.kind, name: i.name, how: 'delete' })}>Delete</button>
                   </span>
                 )}
               </li>
@@ -101,13 +102,13 @@ export function TaxonomyView({ site, pages, onTag, unsaved, onSaved, onReload }:
       )}
       {change && group && (
         <Confirm
-          title={change.how === 'rename' ? `Rename “${change.name}”` : `Delete “${change.name}”?`}
-          action={change.how === 'delete' ? 'Delete' : merges ? 'Merge' : 'Rename'}
+          title={{ rename: `Rename “${change.name}”`, merge: `Merge “${change.name}” with another one`, delete: `Delete “${change.name}”?` }[change.how]}
+          action={change.how === 'delete' ? 'Delete' : merges || change.how === 'merge' ? 'Merge' : 'Rename'}
           onClose={() => setChange(null)}
           onConfirm={async () => {
-            const next = change.how === 'rename' ? target : null;
+            const next = change.how === 'delete' ? null : target;
             if (next === '' || next === change.name) {
-              throw new Error('Give it another name.');
+              throw new Error(change.how === 'merge' ? 'Choose one first.' : 'Give it another name.');
             }
             if (next?.includes(',')) {
               throw new Error('A name can’t have a comma in it.');
@@ -128,10 +129,12 @@ export function TaxonomyView({ site, pages, onTag, unsaved, onSaved, onReload }:
             }
           }}
         >
-          {change.how === 'rename' ? (
+          {change.how !== 'delete' ? (
             <>
+              {change.how === 'merge' ? <label className="field">Which one stays?<select value={to} onChange={(e) => setTo(e.target.value)} autoFocus><option value="">Choose…</option>{group.items.filter((i) => i.name !== change.name).map((i) => <option key={i.name}>{i.name}</option>)}</select></label> : <>
               <label className="field">New name<input value={to} list="terms" onChange={(e) => setTo(e.target.value)} autoFocus /></label>
               <datalist id="terms">{group.items.filter((i) => i.name !== change.name).map((i) => <option key={i.name} value={i.name} />)}</datalist>
+              </>}
               <p>{merges ? `“${target}” exists already, so the two become one. This can’t be split again. ` : ''}{having.length > 0 ? `This changes ${files}.` : 'No page has it, so only the list changes.'}</p>
             </>
           ) : <p>{having.length > 0 ? `It is taken out of ${files}, and out of the list. The pages themselves stay.` : 'No page has it, so only the list changes.'}</p>}

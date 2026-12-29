@@ -1,6 +1,6 @@
 import { EditorView } from '@codemirror/view';
 import { type ReactNode, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { ExternalLink, History, MonitorPlay, Play, Trash2 } from 'lucide-react';
+import { BookOpen, Check, ExternalLink, FolderOpen, FolderInput, History, MoreHorizontal, MoveHorizontal, Pencil, Play, Sparkles, Trash2, Undo2 } from 'lucide-react';
 import { folderFor } from '../core/config';
 import { createSlug, previewPath } from '../core/create';
 import { contentTypeFor, draftState, missingRequired } from '../core/fields';
@@ -10,23 +10,28 @@ import { basename, isUploadable, isVideo } from '../core/paths';
 import { rebase } from '../core/rebase';
 import { scriptsFor } from '../core/scripts';
 import { ChatPanel, useAi } from './ai';
-import { Divider, paneStyle, sideOf, useLayout, type View, ViewMenu, VIEWS } from './panes';
+import { Divider, paneStyle, PREVIEW, sideOf, useLayout, type View, ViewSwitch, VIEWS } from './panes';
 import { PanelView } from './extensibility';
 import { FieldSiteContext } from './MoreFields';
 import type { DraftFile, FileChange, FrontMatterData, PageFile, Script, Site, Snippet } from '../core/types';
-import { ApiError, assetUrl, removeDraft, saveDraft, saveFiles } from './api';
+import { ApiError, assetUrl, removeDraft, saveDraft, saveFiles, showInFolder, undoChange } from './api';
 import type { PendingRun } from './App';
+import { follow, useAutosave } from './autosave';
 import { checkPage } from './check';
 import { CheckPanel } from './CheckPanel';
 import { Confirm } from './Confirm';
+import { summarise } from './ContentList';
 import { Fields } from './Fields';
+import { filesIn } from './FolderMenu';
 import { HistoryDialog } from './HistoryDialog';
 import { checkUpload, type Images, ImagesContext, type Picked, toBase64 } from './images';
 import { show } from './found';
 import { MarkdownEditor } from './MarkdownEditor';
 import { MediaDialog } from './MediaDialog';
+import { MovePage } from './PageActions';
+import { usePreferences } from './preferences';
 import { afterSave, combine, dataOf, dropDraft, filesFor, NAME_TAKEN } from './publish';
-import { type Draft, freshDraft as fresh, imageUrl, isDirty, isUnsaved, openPage, type SetDraft, type Saved, stored, draftText, withText } from './site';
+import { type Draft, freshDraft as fresh, imageUrl, isDirty, isUnsaved, openPage, type SetDraft, type Saved, store, stored, draftText, withText } from './site';
 import { foldersKey } from './remember';
 import { SiteFrame } from './SiteFrame';
 import { MediaInsert, SnippetDialog } from './SnippetsView';
@@ -72,9 +77,19 @@ interface Props {
   beside?: ReactNode;
   onChooseBeside: () => void;
   onCloseBeside: () => void;
+  /** Every page of the site, to rename this one or to move it. */
+  pages: PageFile[];
+  onMoved: (from: string, to: string) => Promise<void>;
+  onBack: () => void;
+  back: string;
+  /** Whether the site shows this page as it is here. Null when it is not known, or there is no site online. */
+  online: boolean | null;
+  /** There is no version of it online yet to go back to. */
+  neverOnline: boolean;
+  onPublish: () => void;
 }
 
-export function Editor({ site, page, checked, draft, localSaved, setDraft, setStored, onSaved, nonce, workspace, onRun, onGone, onReload, beside, onChooseBeside, onCloseBeside }: Props) {
+export function Editor({ site, page, checked, draft, localSaved, setDraft, setStored, onSaved, nonce, workspace, onRun, onGone, onReload, beside, onChooseBeside, onCloseBeside, pages, onMoved, onBack, back, online, neverOnline, onPublish }: Props) {
   const { config } = site;
   const { path } = page;
   const [error, setError] = useState<ApiError | null>(null);
@@ -83,19 +98,19 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
   const [newer, setNewer] = useState('');
   const [saved, setSaved] = useState('');
   const [clash, setClash] = useState<Clash | null>(null);
-  const [preview, setPreview] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [choosing, setChoosing] = useState<{ done: (picked: Picked) => void; videos: boolean } | null>(null);
   // Several images dropped at once are asked about one after the other.
   const [adding, setAdding] = useState<Array<{ picked: Picked; insert: (text: string) => void; preferred?: Snippet; selection?: string }>>([]);
   const [snippet, setSnippet] = useState<{ selection: string; insert: (text: string) => void } | null>(null);
   const [looking, setLooking] = useState(false);
+  const [moving, setMoving] = useState<'rename' | 'move' | null>(null);
+  const [undoing, setUndoing] = useState(false);
   const [deleting, setDeleting] = useState<'page' | 'draft' | null>(null);
-  const [side, setSide] = useState<'fields' | 'check' | 'site' | 'chat'>('fields');
+  const [side, setSide] = useState<'fields' | 'check' | 'chat'>('fields');
   const ai = useAi();
   /** Pieces of the text that the next message in the chat is about. */
   const [quotes, setQuotes] = useState<string[]>([]);
-  const sidePanel = useRef<HTMLElement>(null);
   const panes = useRef<HTMLDivElement>(null);
   const [layout, setLayout] = useLayout();
   // A site that can't run here has no view for it; the choice is kept for one that can.
@@ -108,7 +123,9 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
     if (next !== 'focus') {
       onCloseBeside();
     }
-    setPreview(false);
+    if (next === 'preview' || next === 'site') {
+      store(PREVIEW, next);
+    }
   };
   const leaveFocus = useRef(() => {});
   leaveFocus.current = () => setLayout({ view: layout.before === 'focus' ? 'standard' : layout.before, before: layout.before });
@@ -156,7 +173,10 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
   const runNow = useRef<(script: Script, field: string) => void>(() => {});
   const canRun = workspace.available;
   const fieldSite = useMemo(() => ({ site, path, body: () => bodyNow.current, onAction: canRun ? (script: Script, field: string) => runNow.current(script, field) : undefined }), [site, path, canRun]);
-  const saveNow = useRef(() => {});
+  const saveNow = useRef<() => Promise<void>>(async () => {});
+  const auto = usePreferences().autosave === 'on' && !!site.local && site.canPush;
+  /** The page is on its way out, so nothing of it is to be saved any more. */
+  const gone = useRef(false);
   useEffect(() => {
     if (!site.local) {
       return;
@@ -165,12 +185,14 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
       // Of the tabs, only the one that is shown.
       if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 's' && panes.current?.checkVisibility()) {
         e.preventDefault();
-        saveNow.current();
+        void saveNow.current();
       }
     };
     addEventListener('keydown', onKey);
     return () => removeEventListener('keydown', onKey);
   }, [site.local]);
+
+  useAutosave(path, draft, auto && !!draft && isDirty(draft) && !saving && !clash && !error && !gone.current, () => (gone.current ? Promise.resolve() : saveNow.current()));
 
   // While it saves nothing can be typed, which also takes the cursor away. It goes back after.
   const cursor = useRef<HTMLElement | null>(null);
@@ -218,6 +240,10 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
   const title = String(data[config.seo.titleField] || data.title || basename(path));
   const update = (change: (d: Draft) => Draft) => {
     setSaved('');
+    if (auto) {
+      // It tries again after the next change.
+      setError(null);
+    }
     setDraft(path, (d) => d && change(d));
   };
   const setField = (name: string, value: unknown) =>
@@ -331,9 +357,9 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
     }
   };
 
-  saveNow.current = () => {
+  saveNow.current = async () => {
     if (site.local && dirty && !locked && !clash) {
-      void save('');
+      await follow(save(''));
     }
   };
   const together = ', together with changes someone else made in the meantime.';
@@ -426,19 +452,8 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
     setQuotes((all) => (all.includes(text) ? all : [...all, text]));
   };
 
-  const startSite = () => {
-    onCloseBeside();
-    setSide('site');
-    void workspace.open();
-    // On a small screen the site is below the text.
-    if (matchMedia('(max-width: 900px)').matches) {
-      requestAnimationFrame(() => sidePanel.current?.scrollIntoView());
-    }
-  };
-
   /** Show a place in the text, with the cursor in it. */
   const jump = ({ from, to }: { from: number; to: number }) => {
-    setPreview(false);
     requestAnimationFrame(() => {
       const dom = panes.current?.querySelector<HTMLElement>('.cm-editor');
       const text = dom && EditorView.findFromDOM(dom);
@@ -463,46 +478,75 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
   // The two views with a preview have that in the panel, whatever its tab was.
   const two = !!beside && view !== 'focus';
   const panel = two ? 'beside' : view === 'preview' || view === 'site' ? view : side;
+  const titleField = type.fields.find((f) => f.name === config.seo.titleField) ?? type.fields.find((f) => f.name === 'title');
+  /** What is filled in once, or by itself, is out of the way until someone asks for it. */
+  const seldom = type.fields.filter((f) => f !== titleField && !f.required && (f.type === 'slug' || (f.type === 'string' && f.name === 'slug') || f.isModifiedDate));
+  const usual = type.fields.filter((f) => f !== titleField && !seldom.includes(f));
+  const fieldsOf = (fields: typeof type.fields) => (
+    <Fields key={draft.revision} fields={fields} among={type.fields} data={data} config={config} disabled={!site.canPush || still || !parsed.editable} onChange={setField} onGenerateSlug={slugTitle ? generateSlug : undefined} />
+  );
+  const summary = pages.find((p) => p.path === path && p.sha);
+  const isNew = draft.sha === null && !draft.stored;
+  const discard = () => {
+    if (!confirm(isNew ? 'Throw away this new page?' : draft.stored ? 'Go back to the draft as you last saved it?' : 'Discard your changes to this file?')) {
+      return;
+    }
+    if (isNew) {
+      gone.current = true;
+      onGone();
+    }
+    // Opened again from GitHub.
+    setDraft(path, (d) => (isNew || d?.stored ? undefined : d && fresh(d.sha, d.original, d.revision + 1)));
+  };
+  const here = site.local?.platform === 'macos' ? 'this Mac' : 'this computer';
+  const status = saving || (auto ? (dirty ? (error || clash ? 'Not saved' : 'Saving…') : `Saved on ${here}`) : saved || (unsaved ? (localSaved ? 'Saved on this device' : 'Unsaved changes') : draft.stored ? 'Draft, not published yet' : ''));
   const width = two ? 'previewSide' : sideOf(view);
   const what = [...Object.keys(draft.changes).map((k) => type.fields.find((f) => f.name === k)?.title || k), ...(draft.body !== parsed.body ? ['text'] : [])];
   return (
     <FieldSiteContext value={fieldSite}>
     <ImagesContext value={images}>
-      <div className={`editor view-${view}${layout.wide || view === 'preview' || view === 'site' || two ? ' wide' : ''}${two ? ' with-beside' : ''}`}>
+      <div className={`editor view-${view}${layout.wide ? ' text-wide' : ''}${two ? ' with-beside' : ''}`}>
         <div className="editor-head" ref={measureEditorHead}>
-          <div className="grow">
-            <h1>{title}</h1>
-            <p className="page-path">{path}</p>
+          <h1 className="visually-hidden">{title}</h1>
+          <div className="grow row where">
+            <button className="link" onClick={onBack}>{back}</button>
+            <span aria-hidden className="muted">/</span>
+            <span role="status" className={saved && !auto ? 'saved' : 'muted'}>{auto && !dirty && !saving && <Check size={15} aria-hidden />}{saved && auto && !/^Saved\.?$/.test(saved) ? saved : status}</span>
           </div>
-          <ViewMenu view={view} views={views} wide={layout.wide} onView={setView} onWide={(wide) => setLayout({ wide })} onBeside={onChooseBeside} />
-          <span role="status" className={saved ? 'saved' : 'muted'}>{saving || saved || (unsaved ? localSaved ? 'Saved on this device' : 'Unsaved changes' : draft.stored ? 'Draft, not published yet' : '')}</span>
-          {unsaved && !saving && <button className="button" onClick={() => {
-            const isNew = draft.sha === null && !draft.stored;
-            if (!confirm(isNew ? 'Throw away this new page?' : draft.stored ? 'Go back to the draft as you last saved it?' : 'Discard your changes to this file?')) {
-              return;
-            }
-            if (isNew) {
-              onGone();
-            }
-            // Opened again from GitHub.
-            setDraft(path, (d) => (isNew || d?.stored ? undefined : d && fresh(d.sha, d.original, d.revision + 1)));
-          }}>Discard</button>}
-          {draft.stored && !unsaved && site.canPush && <button className="button" disabled={!!saving} onClick={() => setDeleting('draft')}>Delete draft</button>}
-          {workspace.available && view === 'standard' && side === 'fields' && (workspace.state === 'off' || workspace.state === 'failed') && (
-            <button className="button" title="Run your site and show this page next to the text" onClick={startSite}><MonitorPlay size={15} /> Start site</button>
-          )}
-          {scripts.length > 0 && workspace.available && view !== 'focus' && (
-            <details className="menu" onClick={(e) => (e.target as HTMLElement).closest('button') && (e.currentTarget.open = false)} onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && (e.currentTarget.open = false)}>
-              <summary className="button"><Play size={15} /> Scripts</summary>
-              <div>{scripts.map((s) => <button key={s.title} disabled={locked} onClick={() => onRun({ script: s, targets: [{ path, data }] })}>{s.title}</button>)}</div>
-            </details>
-          )}
-          {draft.sha !== null && site.local && view !== 'focus' && <button className="button" aria-label="Page history" title="Page history" disabled={!!saving} onClick={() => setLooking(true)}><History size={16} /></button>}
-          {draft.sha !== null && site.canPush && view !== 'focus' && <button className="button" aria-label="Delete page" title="Delete page" disabled={!!saving} onClick={() => setDeleting('page')}><Trash2 size={16} /></button>}
+          <ViewSwitch view={view} views={views} two={two} onView={setView} />
+          <details className="menu page-more" onClick={(e) => (e.target as HTMLElement).closest('button, a') && (e.currentTarget.open = false)} onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && (e.currentTarget.open = false)}>
+            <summary className="ghost" aria-label="More for this page" title="More for this page"><MoreHorizontal size={18} /></summary>
+            <div>
+              <p className="page-path">{path}</p>
+              {draft.sha !== null && site.local && <button disabled={!!saving} onClick={() => setLooking(true)}><History size={16} aria-hidden /> Earlier versions</button>}
+              <button onClick={onChooseBeside}><BookOpen size={16} aria-hidden /> Read another page beside it</button>
+              {(view === 'standard' || view === 'focus') && <button aria-pressed={layout.wide} disabled={view === 'focus'} onClick={() => setLayout({ wide: !layout.wide })}><MoveHorizontal size={16} aria-hidden /> {layout.wide ? 'Use a column in the middle' : 'Use the full width'}</button>}
+              {scripts.length > 0 && workspace.available && <hr />}
+              {workspace.available && scripts.map((s) => <button key={s.title} disabled={locked} onClick={() => onRun({ script: s, targets: [{ path, data }] })}><Play size={16} aria-hidden /> {s.title}</button>)}
+              {site.local && summary && (
+                <>
+                  <hr />
+                  <button disabled={dirty} onClick={() => setMoving('rename')}><Pencil size={16} aria-hidden /> Rename…</button>
+                  <button disabled={dirty} onClick={() => setMoving('move')}><FolderInput size={16} aria-hidden /> Move to another folder…</button>
+                  <button onClick={() => void showInFolder(site, path).catch((e: ApiError) => setError(e))}><FolderOpen size={16} aria-hidden /> Show in {filesIn(site.local.platform)}</button>
+                </>
+              )}
+              {config.websiteHost && draft.sha !== null && <a href={config.websiteHost.replace(/\/$/, '') + livePath} target="_blank" rel="noreferrer"><ExternalLink size={16} aria-hidden /> Open on the website</a>}
+              <hr />
+              {(isNew || (unsaved && !auto)) && !saving && <button onClick={discard}><Undo2 size={16} aria-hidden /> {isNew ? 'Throw away this page…' : 'Discard changes…'}</button>}
+              {site.local && online === false && !neverOnline && draft.sha !== null && !dirty && <button onClick={() => setUndoing(true)}><Undo2 size={16} aria-hidden /> Go back to the published version…</button>}
+              {draft.stored && !unsaved && site.canPush && <button disabled={!!saving} onClick={() => setDeleting('draft')}><Trash2 size={16} aria-hidden /> Delete draft…</button>}
+              {draft.sha !== null && site.canPush && <button className="danger" disabled={!!saving} onClick={() => setDeleting('page')}><Trash2 size={16} aria-hidden /> Delete page…</button>}
+            </div>
+          </details>
           {site.canPush && !site.local && <button className="button" title="Keep it on GitHub without publishing it" disabled={!unsaved || locked || !!clash || !!newer} onClick={() => void save()}>Save draft</button>}
           {site.local ? (
-            // In a folder, saving writes the file. Publishing is a step of its own, for the whole site.
-            <button className="button primary" disabled={!dirty || locked || !!clash} onClick={() => void save('')}>Save</button>
+            <>
+              {/* In a folder, saving writes the file. Publishing is a step of its own. */}
+              {!auto && <button className="button primary" disabled={!dirty || locked || !!clash} onClick={() => void save('')}>Save</button>}
+              {online === false && (auto || !dirty) && <button className={auto ? 'button primary' : 'button'} disabled={!!clash} onClick={onPublish}>Publish this page</button>}
+              {online && !dirty && <span className="state online is-online"><Check size={15} aria-hidden /> Online</span>}
+            </>
           ) : (
             <button
               className="button primary"
@@ -550,7 +594,7 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
         {/* Typing while a save to GitHub runs would be lost when the saved version comes back. */}
         <div ref={panes} className="panes" style={paneStyle(layout[width])} inert={still}>
           <section className="sheet" aria-label="Text">
-            <MarkdownEditor key={draft.revision} site={site} path={path} preview={preview && view !== 'preview'} onPreview={view === 'preview' ? undefined : setPreview} focus={view === 'focus'} onFocus={() => (view === 'focus' ? leaveFocus.current() : setView('focus'))} typing={layout.typewriter} onTyping={(typewriter) => setLayout({ typewriter })} value={draft.body} readOnly={!site.canPush} nonce={nonce} onChange={(body) => update((d) => ({ ...d, body }))} onMedia={(picked, insert) => {
+            <MarkdownEditor key={draft.revision} site={site} path={path} above={titleField && <div className="page-heading">{fieldsOf([titleField])}</div>} focus={view === 'focus'} onFocus={() => (view === 'focus' ? leaveFocus.current() : setView('focus'))} typing={layout.typewriter} onTyping={(typewriter) => setLayout({ typewriter })} value={draft.body} readOnly={!site.canPush} nonce={nonce} onChange={(body) => update((d) => ({ ...d, body }))} onMedia={(picked, insert) => {
               if (mediaSnippets.length > 0) {
                 setAdding((list) => [...list, { picked, insert }]);
               } else {
@@ -558,17 +602,21 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
                 insert(isVideo(picked.path) ? `[${alt || basename(picked.path)}](${picked.value.replace(/ /g, '%20')})` : imageMarkdown(picked.value, alt));
               }
             }} onSnippet={config.snippets.length > 0 ? (selection, insert) => setSnippet({ selection, insert }) : undefined} onAsk={ai.ready ? askAbout : undefined} title={share.title} onError={(m) => setError({ message: m, status: 0 } as ApiError)} />
-            {preview && view !== 'preview' && <WritingPreview text={draft.body} mdx={/\.mdx$/i.test(path)} images={images} />}
           </section>
 
           <Divider key={width} panes={panes} side={layout[width]} onChange={(side) => setLayout({ [width]: side })} />
-          <aside ref={sidePanel} className="fields" aria-label={panel === 'beside' ? 'Second page' : panel === 'site' ? 'Site' : panel === 'preview' ? 'Preview' : 'Fields'}>
-            {panel === side && view !== 'site' && (workspace.available || ai.ready || config.health.enabled) && (
+          <aside className="fields" aria-label={panel === 'beside' ? 'Second page' : panel === 'site' ? 'Site' : panel === 'preview' ? 'Preview' : 'Details'}>
+            {(panel === 'preview' || panel === 'site') && workspace.available && (
+              <div className="tabs" role="group" aria-label="Preview">
+                <button aria-pressed={panel === 'preview'} onClick={() => setView('preview')}>How it reads</button>
+                <button aria-pressed={panel === 'site'} onClick={() => setView('site')}>Your site</button>
+              </div>
+            )}
+            {panel === side && (ai.ready || config.health.enabled) && (
               <div className="tabs" role="group" aria-label="Side">
-                <button aria-pressed={side === 'fields'} onClick={() => setSide('fields')}>Fields</button>
+                <button aria-pressed={side === 'fields'} onClick={() => setSide('fields')}>Details</button>
                 {config.health.enabled && <button aria-pressed={side === 'check'} onClick={() => setSide('check')} title={problems > 0 ? `${problems} ${problems === 1 ? 'thing' : 'things'} to look at` : undefined}>Check {problems > 0 && <span className="muted">{problems}</span>}</button>}
-                {workspace.available && <button aria-pressed={side === 'site'} onClick={() => setSide('site')}>Site</button>}
-                {ai.ready && <button aria-pressed={side === 'chat'} onClick={() => setSide('chat')}>Chat</button>}
+                {ai.ready && <button aria-pressed={side === 'chat'} onClick={() => setSide('chat')}><Sparkles size={15} aria-hidden /> Assistant</button>}
               </div>
             )}
             {panel === 'beside' && beside}
@@ -581,11 +629,18 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
             <div className="side-body" hidden={panel !== 'fields'}>
             {parsed.problem && <p className="notice">{parsed.problem}</p>}
             {(parsed.editable || Object.keys(parsed.data).length > 0) && (
-              <Fields key={draft.revision} fields={type.fields} data={data} config={config} disabled={!site.canPush || still || !parsed.editable} onChange={setField} onGenerateSlug={slugTitle ? generateSlug : undefined} />
+              <>
+                {fieldsOf(usual)}
+                {seldom.length > 0 && (
+                  <details className="seldom" open={stored('more-details', false)} onToggle={(e) => store('more-details', e.currentTarget.open)}>
+                    <summary>Web address and other details</summary>
+                    <div className="stack">{fieldsOf(seldom)}</div>
+                  </details>
+                )}
+              </>
             )}
             <PanelView data={{ ...data, filePath: site.local ? `${site.local.folder}/${path}` : path }} />
             {extra.length > 0 && <p className="hint">Also in this file, and left as is: {extra.join(', ')}.</p>}
-            {config.websiteHost && draft.sha !== null && <p className="hint"><a href={config.websiteHost.replace(/\/$/, '') + livePath} target="_blank" rel="noreferrer">Open the published page <ExternalLink size={13} /></a></p>}
             </div>
           </aside>
         </div>
@@ -649,12 +704,28 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
               if (draft.stored) {
                 await forget(draft.stored.commit);
               }
+              gone.current = true;
               onGone();
               onSaved(files);
               setDraft(path, () => undefined);
             }}
           >
             <p>This removes <code>{path}</code>. {site.local ? 'The file is deleted from the folder on this computer.' : 'If your site deploys from this branch, the page goes offline. The file stays in the history of the repository.'}</p>
+          </Confirm>
+        )}
+        {moving && summary && <MovePage site={site} page={summarise(summary, site)} how={moving} pages={pages.map((p) => summarise(p, site))} onClose={() => setMoving(null)} onMoved={onMoved} />}
+        {undoing && (
+          <Confirm
+            title={`Undo all changes to “${title}”?`}
+            action="Undo changes"
+            onClose={() => setUndoing(false)}
+            onConfirm={async () => {
+              await undoChange(site, path);
+              setDraft(path, () => undefined);
+              onReload?.();
+            }}
+          >
+            <p>The page goes back to how it is on your site. What you changed since is gone.</p>
           </Confirm>
         )}
         {choosing && (

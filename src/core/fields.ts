@@ -74,6 +74,9 @@ export function optionsOf(field: Field, config: SiteConfig): string[] {
   return field.type === 'categories' ? config.categories : (config.customTaxonomy.find((t) => t.id === field.taxonomyId)?.options ?? []);
 }
 
+/** The field that says when a page is published. */
+export const dateFieldOf = (type: ContentType): Field | undefined => type.fields.find((f) => f.isPublishDate) ?? type.fields.find((f) => f.type === 'datetime');
+
 export const isEmpty = (v: unknown) => v === undefined || v === null || v === '' || (Array.isArray(v) && v.length === 0);
 
 export function asList(value: unknown): string[] {

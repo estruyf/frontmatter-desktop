@@ -1,4 +1,4 @@
-import { Copy, Film, Image, X } from 'lucide-react';
+import { Copy, Film, Image, Pencil, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { choicesOf } from '../core/fields';
 import { imageMarkdown } from '../core/media';
@@ -7,17 +7,17 @@ import { FROM_MEDIA, mediaSnippetFor, tryRender, snippetDefaults, snippetFields 
 import type { Site, SiteConfig, Snippet } from '../core/types';
 import { type Picked, useImages } from './images';
 
-export function SnippetsView({ site }: { site: Site }) {
+export function SnippetsView({ site, onChange }: { site: Site; onChange: () => void }) {
   const { snippets } = site.config;
   const [open, setOpen] = useState<Snippet | null>(null);
   return (
     <main className="list">
-      <div className="list-head"><h1>Snippets</h1></div>
+      <div className="list-head"><h1>Snippets</h1>{snippets.length > 0 && <button className="button" onClick={onChange}><Pencil size={15} aria-hidden /> Change or add</button>}</div>
       {snippets.length === 0 ? (
-        <p className="hint">This site has no snippets yet. Add one under Settings.</p>
+        <div className="empty-list"><p>A snippet is a piece of text you use often, such as a quote or a video. You make it once, and fill it in while you write.</p><button className="button primary" onClick={onChange}>Make your first snippet</button></div>
       ) : (
         <>
-          <p className="hint">Insert these while writing, with the puzzle button above the text. Snippets for images and videos are also offered when you add one. Here you can fill one in and copy it.</p>
+          <p className="hint">Pieces of text you use often. Insert them with the button above the text of a page, or choose one here to fill it in and copy it.</p>
           <ul className="tiles">
             {snippets.map((s) => (
               <li key={s.title}>
@@ -103,7 +103,7 @@ export function SnippetDialog({ snippets, config, selection, action, onUse, onCl
   );
 }
 
-const Result = ({ text }: { text: string | null }) => text === null ? <p className="notice bad" role="alert">A placeholder in this snippet is not closed. Correct it under Settings → Snippets.</p> : <pre className="result">{text}</pre>;
+const Result = ({ text }: { text: string | null }) => text === null ? <p className="notice bad" role="alert">A placeholder in this snippet is not closed. Correct it with “Change or add” on the Snippets screen.</p> : <pre className="result">{text}</pre>;
 
 const Name = ({ snippet }: { snippet: Snippet }) => (
   <strong className="row">{snippet.title}{snippet.isMediaSnippet && <span className="pill">For media</span>}</strong>

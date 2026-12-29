@@ -13,7 +13,7 @@ import type { ContentType, Field, FrontMatterData, SettingsInfo, Site } from '..
 import { Confirm } from './Confirm';
 import type { ScriptEdit } from './SettingsView';
 import { Fields } from './Fields';
-import { FieldsEditor } from './FieldsEditor';
+import { FieldForm, FieldsEditor } from './FieldsEditor';
 import { Extras, Select, Switch, Text } from './Form';
 import { ImagesContext } from './images';
 
@@ -60,8 +60,8 @@ export function TypesEditor(props: PanelProps) {
   return (
     <div className="data">
       <div>
-        <ul className="entries" aria-label="Content types">
-          {types.map((t, i) => <li key={i}><button aria-pressed={!adding && 'own' in selected && selected.own === i} onClick={() => (setSelected({ own: i }), setAdding(false))}>{t.name || 'New content type'}</button></li>)}
+        <ul className="entries" aria-label="Page types">
+          {types.map((t, i) => <li key={i}><button aria-pressed={!adding && 'own' in selected && selected.own === i} onClick={() => (setSelected({ own: i }), setAdding(false))}>{t.name || 'New page type'}</button></li>)}
           {others.map((t, i) => (
             <li key={`other-${i}`}>
               <button aria-pressed={!adding && 'other' in selected && selected.other === i} onClick={() => (setSelected({ other: i }), setAdding(false))}><Lock size={12} aria-label="Can’t be changed here:" /> {t.name}</button>
@@ -78,10 +78,10 @@ export function TypesEditor(props: PanelProps) {
         <section className="sheet entry stack" aria-label={other.name}>
           <h2>{other.name}</h2>
           {elsewhere.types.length > 0 ? (
-            <p className="notice">This content type is in another settings file of this site. For now only the ones in {info.path} can be changed here.</p>
+            <p className="notice">This page type is in another settings file of this site. For now only the ones in {info.path} can be changed here.</p>
           ) : (
             <div className="notice">
-              Front Matter uses these fields for every page, because this site has no content types of its own.
+              Front Matter uses these fields for every page, because this site has no page types of its own.
               <div className="row"><button className="button" disabled={disabled} onClick={() => add(DEFAULT_CONTENT_TYPE)}>Make it your own</button></div>
             </div>
           )}
@@ -96,9 +96,9 @@ export function TypesEditor(props: PanelProps) {
 
 function AddType({ names, suggestions, onAdd, onClose }: { names: string[]; suggestions: Suggestion[]; onAdd: (type: ContentType) => void; onClose: () => void }) {
   return (
-    <section className="sheet entry stack" aria-label="Add a content type">
-      <div className="row"><h2 className="grow">Add a content type</h2><button className="button" onClick={onClose}>Cancel</button></div>
-      <p className="hint">A content type is the form for a kind of page: which fields it has, and in what order.</p>
+    <section className="sheet entry stack" aria-label="Add a page type">
+      <div className="row"><h2 className="grow">Add a page type</h2><button className="button" onClick={onClose}>Cancel</button></div>
+      <p className="hint">A page type is the form for a kind of page: which fields it has, and in what order.</p>
       <ul className="tiles">
         <li><button onClick={() => onAdd({ name: '', pageBundle: false, clearEmpty: true, fields: [{ title: 'Title', name: 'title', type: 'string', single: true, required: true }] })}><strong>Start empty</strong><span className="hint">With only a title.</span></button></li>
         <li><button onClick={() => onAdd({ ...DEFAULT_CONTENT_TYPE, name: names.includes('default') ? '' : 'default' })}><strong>The standard fields</strong><span className="hint">{DEFAULT_CONTENT_TYPE.fields.map((f) => f.title).join(', ')}.</span></button></li>
@@ -122,6 +122,8 @@ export function Origin({ suggestion: s }: { suggestion: Suggestion }) {
 
 function TypeForm({ site, info, raw, collections, elsewhere, disabled, onEdit, type, index, onGone }: PanelProps & { type: ContentType; index: number; onGone: () => void }) {
   const [removing, setRemoving] = useState(false);
+  /** The field next to the list. Without one, the form as writers see it is there. */
+  const [at, setAtField] = useState<number | null>(null);
   const [uses] = useState(() => usesOfType(raw, index));
   const path = [TYPES, index];
   const text = (key: string) => (v: string) => onEdit((t) => setAt(t, [...path, key], v || undefined));
@@ -151,7 +153,7 @@ function TypeForm({ site, info, raw, collections, elsewhere, disabled, onEdit, t
   const fromPages = missingFields([...present, ...fromAstro], inPages);
 
   return (
-    <section className="sheet entry" aria-label={type.name || 'New content type'}>
+    <section className="sheet entry" aria-label={type.name || 'New page type'}>
       <div className="with-preview">
         <div className="stack">
           <div className="row top">
@@ -160,20 +162,25 @@ function TypeForm({ site, info, raw, collections, elsewhere, disabled, onEdit, t
           </div>
           {behind > 0 && <p className="notice">{behind === 1 ? 'One page has' : `${behind} pages have`} “{saved}” written in {behind === 1 ? 'it' : 'them'}, as fmContentType. {behind === 1 ? 'It does' : 'They do'} not follow the new name, and get the default form.</p>}
           <h3>Fields</h3>
-          <FieldsEditor fields={fields} path={[...path, 'fields']} taxonomies={site.config.customTaxonomy.map((t) => t.id)} disabled={disabled} onEdit={onEdit} />
+          <FieldsEditor fields={fields} path={[...path, 'fields']} taxonomies={site.config.customTaxonomy.map((t) => t.id)} disabled={disabled} onEdit={onEdit} open={at} onOpen={setAtField} />
           <Missing title={`Also in your Astro collection “${collection?.name}”`} fields={fromAstro} />
           <Missing title="Also used in these pages" fields={fromPages} />
           <h3>New pages</h3>
           <div className="pair">
-            <Select label="File type" value={(type.fileType ?? '').replace(/^\./, '')} disabled={disabled} options={fileTypes(type.fileType, 'As under “General”')} onChange={text('fileType')} />
-            <Text label="Address on the site" code placeholder="As under “General”" value={type.previewPath} disabled={disabled} hint="The part before the name of the page, such as blog. For the preview." onChange={text('previewPath')} />
+            <Select label="File type" value={(type.fileType ?? '').replace(/^\./, '')} disabled={disabled} options={fileTypes(type.fileType, 'As under “Basics”')} onChange={text('fileType')} />
+            <Text label="Address on the site" code placeholder="As under “Basics”" value={type.previewPath} disabled={disabled} hint="The part before the name of the page, such as blog. For the preview." onChange={text('previewPath')} />
             <Prefix value={type.filePrefix} inherit="As the folder" disabled={disabled} onChange={(v) => onEdit((t) => setAt(t, [...path, 'filePrefix'], v))} />
           </div>
           <Switch label="Every page in its own folder" hint="With the text in index.md, so images can be next to it." checked={!!type.pageBundle} disabled={disabled} onChange={(on) => onEdit((t) => setAt(t, [...path, 'pageBundle'], on))} />
           <Switch label="Leave empty fields out of the page" checked={!!type.clearEmpty} disabled={disabled} onChange={(on) => onEdit((t) => setAt(t, [...path, 'clearEmpty'], on || undefined))} />
           <Extras value={type} known={type.slugTemplate ? KNOWN.filter((k) => k !== 'slugTemplate') : KNOWN} />
         </div>
-        <FormPreview site={site} fields={present} />
+        {at !== null && fields[at] ? (
+          <section key={at} className="form-preview" aria-label={fields[at].title || fields[at].name || 'New field'}>
+            <div className="row"><h3 className="grow">{fields[at].title || fields[at].name || 'New field'}</h3><button className="button" onClick={() => setAtField(null)}>Done</button></div>
+            <FieldForm field={fields[at]} path={[...path, 'fields', at]} siblings={fields.filter((_, n) => n !== at)} taxonomies={site.config.customTaxonomy.map((t) => t.id)} disabled={disabled} onEdit={onEdit} />
+          </section>
+        ) : <FormPreview site={site} fields={present} />}
       </div>
       {removing && (
         <Confirm title={`Delete “${type.name}”?`} action="Delete" onClose={() => setRemoving(false)} onConfirm={async () => (onEdit((t) => removeType(t, index)), onGone())}>

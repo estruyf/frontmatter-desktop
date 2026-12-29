@@ -28,7 +28,7 @@ export function FolderMenu({ site }: { site: Site }) {
       if ((e as ToggleEvent).newState === 'open') {
         const at = button.current!.getBoundingClientRect();
         box.style.top = `${at.bottom + 4}px`;
-        box.style.right = `${Math.max(8, innerWidth - at.right)}px`;
+        box.style.left = `${Math.max(8, at.left)}px`;
         setError('');
       }
     };

@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { type Preferences, SIZES } from '../core/preferences';
 import { getRepos, type RepoList, startWith } from './api';
+import { NeedsPart } from './Needs';
 import { prefer, usePreferences } from './preferences';
 
 export const THEME_NAMES: Record<Preferences['theme'], [name: string, hint: string]> = {
@@ -14,7 +15,7 @@ export const THEME_NAMES: Record<Preferences['theme'], [name: string, hint: stri
 const SIZE_NAMES: Record<Preferences['size'], string> = { small: 'Small', normal: 'Normal', large: 'Large', larger: 'Extra large' };
 
 function Looks() {
-  const { theme, size } = usePreferences();
+  const { theme, size, autosave } = usePreferences();
   const [problem, setProblem] = useState('');
   const choose = (change: Partial<Preferences>) => (setProblem(''), void prefer(change).catch((e: Error) => setProblem(e.message)));
   return (
@@ -36,6 +37,7 @@ function Looks() {
           {SIZES.map((s) => <option key={s} value={s}>{SIZE_NAMES[s]}</option>)}
         </select>
       </label>
+      <label className="row top"><input type="checkbox" checked={autosave === 'on'} onChange={(e) => choose({ autosave: e.target.checked ? 'on' : 'off' })} /> <span>Save pages while I write<br /><span className="hint">On this computer only. Visitors see it after you publish.</span></span></label>
       {problem && <p className="notice bad" role="alert">{problem}</p>}
     </>
   );
@@ -80,12 +82,15 @@ export function AppSettings({ looks, onLooks, onStart }: Props) {
     };
   }, []);
   return (
+    <>
     <section className="sheet entry stack" aria-label="App">
       <Looks />
       {list && <StartsWith className="field" repos={list.repos} value={first} onChange={(id) => (setFirst(id), onStart(id))} onError={setProblem} />}
       <label className="row"><input type="checkbox" checked={looks} onChange={(e) => onLooks(e.target.checked)} /> Look for changes from others every 15 minutes</label>
       {problem && <p className="notice bad" role="alert">{problem}</p>}
     </section>
+    <NeedsPart />
+    </>
   );
 }
 
@@ -94,9 +99,9 @@ export function AppSettingsDialog({ onClose }: { onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => ref.current?.showModal(), []);
   return (
-    <dialog ref={ref} aria-label="App settings" onClose={onClose}>
+    <dialog ref={ref} aria-label="App preferences" onClose={onClose}>
       <form method="dialog">
-        <h2>App settings</h2>
+        <h2>App preferences</h2>
         <Looks />
         <div className="row end"><button className="button primary">Done</button></div>
       </form>

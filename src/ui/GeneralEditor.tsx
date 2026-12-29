@@ -32,7 +32,7 @@ export function GeneralEditor({ site, info, sources, file, disabled, onEdit }: P
         <div className="pair">
           <Select label="Made with" value={String(get('framework.id') ?? '')} disabled={disabled} options={[['', 'Not set'], ...frameworks.map((f): [string, string] => [f.id, f.title]), ...(get('framework.id') && !frameworks.some((f) => f.id === get('framework.id')) ? [[String(get('framework.id')), String(get('framework.id'))] as [string, string]] : [])]} onChange={text('framework.id')} />
           <Text label="Address of the site" type="url" placeholder={config.websiteHost ?? 'https://example.com'} value={get('website.host')} disabled={disabled} onChange={text('website.host')} />
-          <Text label="Pages are under" code placeholder={config.preview.path ?? '/'} value={get('preview.pathName')} disabled={disabled} hint="The start of the address of a page, such as blog. A content type can have its own." onChange={text('preview.pathName')} />
+          <Text label="Pages are under" code placeholder={config.preview.path ?? '/'} value={get('preview.pathName')} disabled={disabled} hint="The start of the address of a page, such as blog. A page type can have its own." onChange={text('preview.pathName')} />
           <Text label="Address on your computer" type="url" placeholder="http://localhost:4321" value={get('preview.host')} disabled={disabled} hint="For the preview in VS Code." onChange={text('preview.host')} />
         </div>
         <Switch label="Addresses end with a slash" checked={!!(get('preview.trailingSlash') ?? config.preview.trailingSlash)} disabled={disabled} onChange={(on) => set('preview.trailingSlash', on)} />

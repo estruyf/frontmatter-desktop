@@ -1,15 +1,16 @@
-// Publishing from a folder on this computer: what the dialog and the page with all changes share.
+// Publishing from a folder on this computer: what it does, and the parts of its screen.
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { contentTypeFor, missingRequired } from '../core/fields';
 import { isImage } from '../core/paths';
+import { type Passage, readChanges } from '../core/readable';
 import type { FileComparison, GitChange, GitState, Site } from '../core/types';
 import { type ApiError, assetUrl, getChange, getGit, syncGit, type SyncStep, undoChange } from './api';
 import { Changes } from './Changes';
 import { Confirm } from './Confirm';
 import { summarise } from './ContentList';
 
-/** What someone picked and typed. It goes along from the dialog to the page. */
+/** What someone picked and typed. It is kept while looking at another screen. */
 export interface Choice {
   /** Files that are not published now. */
   left: ReadonlySet<string>;
@@ -33,6 +34,9 @@ const LABEL: Record<GitChange['state'], string> = { new: 'New', changed: 'Change
 const SHOWN = 12;
 /** More than anyone reads through. What is past it is published along, and it says so. */
 export const LISTED = 300;
+
+/** Every file that is not published yet, by its path in the site. */
+export const changesOf = (state: GitState): GitChange[] => state.repos.flatMap((r) => r.changes.filter((c) => c.state !== 'folder').map((c) => ({ ...c, path: r.path ? `${r.path}/${c.path}` : c.path })));
 
 /** What a finished publish did, in a sentence. */
 export function told(steps: SyncStep[], state: GitState): string {
@@ -76,7 +80,7 @@ export function useSync({ site, choice, onChoice, onDone, onUndone, onLost }: Sy
   const { left, message } = choice;
   const repos = state?.repos ?? [];
   const main = repos.find((r) => r.path === '');
-  const changes = repos.flatMap((r) => r.changes.filter((c) => c.state !== 'folder').map((c) => ({ ...c, path: r.path ? `${r.path}/${c.path}` : c.path })));
+  const changes = state ? changesOf(state) : [];
   const chosen = changes.filter((c) => !left.has(c.path));
   const behind = repos.reduce((n, r) => n + r.behind, 0);
   const ahead = repos.reduce((n, r) => n + r.ahead, 0);
@@ -92,6 +96,12 @@ export function useSync({ site, choice, onChoice, onDone, onUndone, onLost }: Sy
     /** Everything is left out, and there is nothing else to send or get. */
     idle: chosen.length === 0 && behind === 0 && ahead === 0 && changes.length > 0,
     isPage: (path: string) => !!page(path),
+    /** How the form calls a detail of this page. */
+    nameOf: (path: string) => {
+      const found = page(path);
+      const fields = found ? contentTypeFor(summarise(found, site).data, path, site.config).fields : [];
+      return (field: string) => fields.find((f) => f.name === field)?.title || field;
+    },
     title: (path: string) => {
       const found = page(path);
       return found && summarise(found, site).title;
@@ -142,10 +152,31 @@ export function useSync({ site, choice, onChoice, onDone, onUndone, onLost }: Sy
 }
 export type Sync = ReturnType<typeof useSync>;
 
-/** What is different in one file, read when it is shown. `moment`: another one reads it again. */
-export function FileChanges({ site, path, moment }: { site: Site; path: string; moment?: string }) {
+/** What changed in a page, in the words of the page itself. */
+function Readable({ passages }: { passages: Passage[] }) {
+  if (passages.length === 0) {
+    return <p className="hint">Nothing changed in the text or the details. Only how the file is written is different.</p>;
+  }
+  const some = (sign: '+' | '-') => passages.some((p) => p.parts.some((x) => x.sign === sign));
+  return (
+    <div className="readable">
+      <p className="row hint" aria-hidden>{some('+') && <ins>Added</ins>}{some('-') && <del>Removed</del>}</p>
+      {passages.map((p, i) => (
+        <div key={i}>
+          {(p.detail || passages[i - 1]?.detail !== false || passages[i - 1].where !== p.where) && <h3>{p.where || 'Start of the text'}</h3>}
+          <p>{p.parts.map((x, n) => (x.sign === '+' ? <ins key={n}>{x.text}</ins> : x.sign === '-' ? <del key={n}>{x.text}</del> : <span key={n}>{x.text}</span>))}</p>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** What is different in one file, read when it is shown. `moment`: another one reads it again.
+ *  `readable`: it is a page, with this to name its details. */
+export function FileChanges({ site, path, moment, readable }: { site: Site; path: string; moment?: string; readable?: (field: string) => string }) {
   const [found, setFound] = useState<FileComparison | null>(null);
   const [error, setError] = useState('');
+  const [lines, setLines] = useState(false);
   // Part of the address of a picture: it can have changed since it was last shown.
   const [opened] = useState(() => String(Date.now()));
   useEffect(() => {
@@ -155,6 +186,7 @@ export function FileChanges({ site, path, moment }: { site: Site; path: string; 
       current = false;
     };
   }, [site, path, moment]);
+  const passages = useMemo(() => (found && readable && !found.unreadable ? readChanges(found.before ?? '', found.after ?? '', readable) : null), [found]); // eslint-disable-line react-hooks/exhaustive-deps
   if (error) {
     return <div className="notice bad" role="alert">{error}</div>;
   }
@@ -167,7 +199,12 @@ export function FileChanges({ site, path, moment }: { site: Site; path: string; 
   if (found.unreadable) {
     return <p className="hint">{found.unreadable === 'large' ? 'This file is too large to compare here.' : 'This file is not text, so there is nothing to compare.'}</p>;
   }
-  return <Changes before={found.before ?? ''} after={found.after ?? ''} />;
+  return (
+    <>
+      {passages && !lines ? <Readable passages={passages} /> : <Changes before={found.before ?? ''} after={found.after ?? ''} />}
+      {passages && <div><button type="button" className="link" onClick={() => setLines(!lines)}>{lines ? 'Show what changed in the text' : 'Show the changed lines in the file'}</button></div>}
+    </>
+  );
 }
 
 export const StatePill = ({ state }: { state: GitChange['state'] }) => <span className={`pill ${state === 'conflict' ? 'bad' : state === 'new' ? '' : 'info'}`}>{LABEL[state]}</span>;
@@ -179,7 +216,7 @@ export function SyncIntro({ sync, unsaved }: { sync: Sync; unsaved: number }) {
     <>
       <p>
         {remote
-          ? `Your changes go to the site's repository${main?.branch ? `, on “${main.branch}”` : ''}. If your site deploys from there, they go live.`
+          ? `These are saved on this computer. Visitors see them after you publish${main?.branch ? `, from “${main.branch}”` : ''}.`
           : 'This folder is not connected to a repository on the internet. A version is kept in Git on this computer, so you can go back to it.'}
       </p>
       {unsaved > 0 && <div className="notice" role="note">{count(unsaved, 'page has', 'pages have')} edits you did not save yet. Those are not included.</div>}
@@ -225,7 +262,7 @@ export function Describe({ sync }: { sync: Sync }) {
       {sync.blocked && <div className="notice bad" role="alert">The settings of this site don’t allow publishing from “{sync.main?.branch}”.</div>}
       {sync.chosen.length > 0 && !sync.blocked && (
         <label className="field">
-          Describe the change{sync.needsMessage ? ' *' : ''}
+          What did you change?{sync.needsMessage ? ' *' : ''}
           <input value={sync.message} placeholder={sync.needsMessage ? '' : sync.usualMessage} required={sync.needsMessage} disabled={sync.busy} onChange={(e) => sync.write(e.target.value)} />
         </label>
       )}

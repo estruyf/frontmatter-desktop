@@ -133,10 +133,8 @@ export function CardSlot({ part, path, page, data, children }: { part: CardPart;
   const html = useHtml(hook && (() => hook(path, data())), [hook, path, page]);
   return html ? <Raw html={html} className={`external-${part.toLowerCase()}`} /> : <>{children}</>;
 }
-export const useHasCards = () => {
-  const ext = external(useContext(Loaded));
-  return !!ext && (['Image', 'Footer', 'Title', 'Description', 'Tags', 'Date', 'Status'] as const).some((p) => ext[`getCard${p}`]);
-};
+/** Whether the site draws this part of a card. */
+export const useHasCards = (part: CardPart) => !!external(useContext(Loaded))?.[`getCard${part}`];
 
 /** The site's own section next to the fields of a page. */
 export function PanelView({ data }: { data: Record<string, unknown> }) {

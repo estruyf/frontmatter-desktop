@@ -76,11 +76,11 @@ describe('problems', () => {
     const f = (name: string, more = {}) => ({ name, type: 'string', ...more });
     const found = find({ [TYPES]: [{ name: 'a', fields: [f('x'), f('x'), f(''), f('y', { when: { fieldRef: 'gone', operator: 'eq', value: 1 } })] }, { name: 'a', fields: [] }], [FOLDERS]: [{ path: 'here', contentTypes: ['b'] }, {}] });
     expect(found.filter((p) => p.serious).map((p) => p.text)).toEqual([
-      'There are two content types named “a”.', '“a” has a field without a name.', '“a” has two fields named “x”.', 'A folder has no path yet.',
+      'There are two page types named “a”.', '“a” has a field without a name.', '“a” has two fields named “x”.', 'A folder has no path yet.',
     ]);
     // What is only not filled in yet is told apart from what is wrong.
     expect(found.filter((p) => p.unfinished).map((p) => p.text)).toEqual(['“a” has a field without a name.', 'A folder has no path yet.']);
-    expect(found.filter((p) => !p.serious).map((p) => p.text)).toEqual(['“y” in “a” depends on “gone”, which isn’t there.', 'The folder “here” uses the content type “b”, which doesn’t exist.']);
+    expect(found.filter((p) => !p.serious).map((p) => p.text)).toEqual(['“y” in “a” depends on “gone”, which isn’t there.', 'The folder “here” uses the page type “b”, which doesn’t exist.']);
   });
   it('finds snippets that would not work', () => {
     expect(find({ [SNIPPETS]: { Tip: { body: ['[[#a]]'] }, Fine: { body: '[[a]]' } } })).toEqual([{ serious: true, text: 'The text of the snippet “Tip” has a placeholder that is not closed.' }]);

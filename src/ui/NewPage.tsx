@@ -100,8 +100,18 @@ export function NewPage({ site, paths, folder: wanted, workspace, onClose, onCre
     }
   };
 
+  /** A few are easier to choose from when they are all in view. */
+  const choice = (label: string, names: string[], at: number, choose: (i: number) => void) => names.length > 1 && (names.length > 6 ? (
+    <label className="field">{label}<select value={at} onChange={(e) => choose(Number(e.target.value))}>{names.map((n, i) => <option key={i} value={i}>{n}</option>)}</select></label>
+  ) : (
+    <fieldset className="picks">
+      <legend>{label}</legend>
+      {names.map((n, i) => <label key={i}><input type="radio" name={label} checked={i === at} disabled={!!running} onChange={() => choose(i)} />{n}</label>)}
+    </fieldset>
+  ));
+
   return (
-    <dialog ref={ref} onClose={onClose} aria-label="New page">
+    <dialog ref={ref} className="new-page" onClose={onClose} aria-label="New page">
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -113,14 +123,10 @@ export function NewPage({ site, paths, folder: wanted, workspace, onClose, onCre
           <p>This site has no folder where new pages may be made. That is set in frontmatter.json.</p>
         ) : (
           <>
-            <label className="field">Title<input value={title} disabled={!!running} onChange={(e) => (setTitle(e.target.value), setFailed(null))} autoFocus /></label>
-            {folders.length > 1 && (
-              <label className="field">Folder<select value={folderIndex} onChange={(e) => setFolderIndex(Number(e.target.value))}>{folders.map((f, i) => <option key={f.path + f.locale} value={i}>{f.title}{f.locale ? ` (${f.locale})` : ''}</option>)}</select></label>
-            )}
-            {types.length > 1 && (
-              <label className="field">Type<select value={type.name} onChange={(e) => setTypeName(e.target.value)}>{types.map((t) => <option key={t.name}>{t.name}</option>)}</select></label>
-            )}
-            {(problem || error) ? <p className="hint bad" role="alert">{problem || error}</p> : path && <p className="page-path">{path}</p>}
+            <label className="field first">What is it called?<input value={title} disabled={!!running} onChange={(e) => (setTitle(e.target.value), setFailed(null))} autoFocus /></label>
+            {choice('Where does it go?', folders.map((f) => `${f.title}${f.locale ? ` (${f.locale})` : ''}`), folderIndex, setFolderIndex)}
+            {choice('What kind of page is it?', types.map((t) => t.name), types.indexOf(type), (i) => setTypeName(types[i].name))}
+            {(problem || error) ? <p className="hint bad" role="alert">{problem || error}</p> : <p className="hint">{path ? <>The file will be <code>{path}</code></> : 'You can change the title later.'}</p>}
             {needed.length > 0 && !mayRun && <p className="hint">{needed.map((p) => `{{${p.id}}}`).join(', ')} {needed.length === 1 ? 'needs a script' : 'need scripts'} of the site, so what {needed.length === 1 ? 'it fills' : 'they fill'} in starts empty. {site.local ? 'Trust this folder to let that run.' : 'That works in the desktop app.'}</p>}
             {running && <p role="status">Running the site’s script for “{running}”…</p>}
             {failed && <div className="notice bad" role="alert"><p>The script for “{failed.id}” did not work, so the page is not made yet.</p><pre className="result">{failed.why}</pre></div>}
@@ -129,7 +135,7 @@ export function NewPage({ site, paths, folder: wanted, workspace, onClose, onCre
         <div className="row end">
           <button type="button" className="button" onClick={() => ref.current?.close()}>Cancel</button>
           {failed && <button type="button" className="button" disabled={!path || !!problem} onClick={() => void create(true)}>Create without it</button>}
-          {folder && <button className="button primary" disabled={!path || !!problem || !!running}>{failed ? 'Try again' : 'Create'}</button>}
+          {folder && <button className="button primary" disabled={!path || !!problem || !!running}>{failed ? 'Try again' : 'Start writing'}</button>}
         </div>
       </form>
     </dialog>

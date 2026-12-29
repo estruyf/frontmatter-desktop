@@ -1,7 +1,6 @@
 // How the text and the panel next to it share the window. The person's own choice, kept on
 // this computer for every site.
 
-import { BookOpen, Columns2, FileText, Focus, MonitorPlay, MoveHorizontal } from 'lucide-react';
 import { type CSSProperties, type RefObject, useEffect, useRef, useState } from 'react';
 import { store, stored } from './site';
 
@@ -9,10 +8,10 @@ import { store, stored } from './site';
 export type View = 'standard' | 'focus' | 'preview' | 'site';
 
 export const VIEWS = [
-  { id: 'standard', name: 'Standard', hint: 'The text, with the fields next to it', Icon: FileText },
-  { id: 'focus', name: 'Focus', hint: 'Only the text. Escape goes back', Icon: Focus },
-  { id: 'preview', name: 'Writing preview', hint: 'Markdown, and how it reads', Icon: Columns2 },
-  { id: 'site', name: 'Site preview', hint: 'The text, and your running site', Icon: MonitorPlay },
+  { id: 'standard', name: 'Write', hint: 'The text, with the details next to it' },
+  { id: 'focus', name: 'Focus', hint: 'Only the text. Escape goes back' },
+  { id: 'preview', name: 'How it reads', hint: 'The text, and how it reads' },
+  { id: 'site', name: 'Your site', hint: 'The text, and your running site' },
 ] as const;
 
 interface Layout {
@@ -126,10 +125,10 @@ export function Divider({ panes, side, onChange }: { panes: RefObject<HTMLDivEle
   );
 }
 
-/** Choose what is on the screen. The number of a view is also its shortcut. */
-export function ViewMenu({ view, views, wide, onView, onWide, onBeside }: { view: View; views: ReadonlyArray<(typeof VIEWS)[number]>; wide: boolean; onView: (view: View) => void; onWide: (wide: boolean) => void; onBeside: () => void }) {
-  const menu = useRef<HTMLDetailsElement>(null);
-  const now = VIEWS.find((v) => v.id === view)!;
+/** Choose what is on the screen. Each view has a number as its shortcut. `onView` gets the view
+ *  with a preview that was used last, as there are two of those. */
+export function ViewSwitch({ view, views, two, onView }: { view: View; views: ReadonlyArray<(typeof VIEWS)[number]>; two: boolean; onView: (view: View) => void }) {
+  const group = useRef<HTMLDivElement>(null);
   const mac = /Mac/.test(navigator.platform);
   const latest = useRef({ views, onView });
   useEffect(() => {
@@ -139,7 +138,7 @@ export function ViewMenu({ view, views, wide, onView, onWide, onBeside }: { view
     const onKey = (e: KeyboardEvent) => {
       // With Cmd or Ctrl and Alt, the digits make headings.
       const pressed = mac ? e.metaKey && e.ctrlKey && !e.altKey : e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey;
-      const chosen = pressed && menu.current?.checkVisibility() && !document.querySelector('dialog[open]') && latest.current.views.find((v) => e.code === `Digit${VIEWS.indexOf(v) + 1}`);
+      const chosen = pressed && group.current?.checkVisibility() && !document.querySelector('dialog[open]') && latest.current.views.find((v) => e.code === `Digit${VIEWS.indexOf(v) + 1}`);
       if (chosen) {
         e.preventDefault();
         latest.current.onView(chosen.id);
@@ -148,29 +147,16 @@ export function ViewMenu({ view, views, wide, onView, onWide, onBeside }: { view
     addEventListener('keydown', onKey);
     return () => removeEventListener('keydown', onKey);
   }, [mac]);
-  const close = () => {
-    menu.current!.open = false;
-  };
+  const last = stored<View>(PREVIEW, 'preview');
+  const preview = views.some((v) => v.id === last) ? last : 'preview';
+  const key = (n: number) => ` (${mac ? '⌃⌘' : 'Alt+'}${n})`;
   return (
-    <details ref={menu} className="menu view-menu" onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && close()} onKeyDown={(e) => {
-      if (e.key === 'Escape' && menu.current?.open) {
-        e.stopPropagation();
-        close();
-        menu.current.querySelector('summary')?.focus();
-      }
-    }}>
-      <summary className="button" title="Choose what is next to the text"><now.Icon size={15} aria-hidden /> View<span className="visually-hidden">: {now.name}</span></summary>
-      <div>
-        {views.map((v) => (
-          <button key={v.id} aria-pressed={v.id === view} onClick={() => (close(), onView(v.id))}>
-            <v.Icon size={16} aria-hidden />
-            <span><strong>{v.name}</strong><small>{v.hint}</small></span>
-            <kbd aria-hidden>{mac ? '⌃⌘' : 'Alt+'}{VIEWS.indexOf(v) + 1}</kbd>
-          </button>
-        ))}
-        <button onClick={() => (close(), onBeside())}><BookOpen size={16} aria-hidden /><span><strong>Another page…</strong><small>Read a second page next to this one</small></span></button>
-        {(view === 'standard' || view === 'focus') && <button className="wide-toggle" aria-pressed={wide} disabled={view === 'focus'} onClick={() => (close(), onWide(!wide))}><MoveHorizontal size={16} aria-hidden /><span><strong>Use the full width</strong><small>Of the window, instead of a column in the middle</small></span></button>}
-      </div>
-    </details>
+    <div ref={group} className="segments" role="group" aria-label="View">
+      <button aria-pressed={!two && view === 'standard'} title={`The text, with the details next to it${key(1)}`} onClick={() => onView('standard')}>Write</button>
+      <button aria-pressed={!two && (view === 'preview' || view === 'site')} title={`The text, and how it looks${key(3)}`} onClick={() => onView(preview)}>With preview</button>
+      <button aria-pressed={view === 'focus'} title={`Only the text${key(2)}`} onClick={() => onView('focus')}>Focus</button>
+    </div>
   );
 }
+/** Which of the two previews was used last. */
+export const PREVIEW = 'editor-preview';

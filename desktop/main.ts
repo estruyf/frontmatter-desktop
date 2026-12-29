@@ -17,11 +17,13 @@ async function ask(title: string, from: string | undefined, { properties = [], .
 
 let local: Awaited<ReturnType<typeof startLocal>> | null = null;
 let window: BrowserWindow | null = null;
+/** The whole app is asked to stop, and not only its window. */
+let quitting = false;
 
 /** As high as the header of the page, which is the title bar. It leaves room for these buttons. */
-const BAR = 52;
+const BAR = 42;
 /** The buttons of Windows and Linux are drawn on the header, so in its colours. Those of a Mac are its own. */
-const buttons = () => ({ height: BAR - 1, ...(process.platform !== 'darwin' && (nativeTheme.shouldUseDarkColors ? { color: '#181d29', symbolColor: '#eceaf0' } : { color: '#ffffff', symbolColor: '#0e131f' })) });
+const buttons = () => ({ height: BAR - 1, ...(process.platform !== 'darwin' && (nativeTheme.shouldUseDarkColors ? { color: '#131925', symbolColor: '#eceaf0' } : { color: '#ece9f0', symbolColor: '#0e131f' })) });
 /** Behind the page, for the moment before it is there. */
 const behind = () => (nativeTheme.shouldUseDarkColors ? '#0e131f' : '#f4f2f6');
 nativeTheme.on('updated', () => {
@@ -93,6 +95,28 @@ function show() {
       }
     }
   });
+  // What was typed a moment ago is written to its file first.
+  let written = false;
+  window.on('close', (event) => {
+    if (written) {
+      [written, quitting] = [false, false];
+      return;
+    }
+    event.preventDefault();
+    const [mine, all] = [window!, quitting];
+    quitting = false;
+    const soon = new Promise((done) => setTimeout(done, 3000));
+    void Promise.race([soon, mine.webContents.executeJavaScript('window.frontMatterSave?.()').catch(() => {})]).then(() => {
+      if (!mine.isDestroyed()) {
+        written = true;
+        if (all) {
+          app.quit();
+        } else {
+          mine.close();
+        }
+      }
+    });
+  });
   // Without this, a page with unsaved changes would keep the window open without a word.
   window.webContents.on('will-prevent-unload', (event) => {
     const answer = dialog.showMessageBoxSync(window!, { type: 'warning', message: 'Leave without saving?', detail: 'There are changes that you did not save yet.', buttons: ['Stay', 'Leave'], defaultId: 0, cancelId: 0 });
@@ -117,6 +141,7 @@ if (!app.isPackaged && !app.commandLine.hasSwitch('user-data-dir')) {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
+  app.on('before-quit', () => (quitting = true));
   app.on('second-instance', show);
   app.on('activate', show);
   app.on('window-all-closed', () => {

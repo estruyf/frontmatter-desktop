@@ -141,9 +141,9 @@ export function findProblems(raw: Raw, known: string[], exists: (folder: string)
     }
   };
   if (names.some((n) => !n?.trim())) {
-    missing('A content type has no name.');
+    missing('A page type has no name.');
   }
-  twice(names).forEach((n) => add(true, `There are two content types named “${n}”.`));
+  twice(names).forEach((n) => add(true, `There are two page types named “${n}”.`));
   types.forEach((t) => checkFields(list(t.fields), `“${t.name}”`));
   for (const name of Object.keys(ownSnippets(raw))) {
     try {
@@ -170,7 +170,7 @@ export function findProblems(raw: Raw, known: string[], exists: (folder: string)
     }
     list<string>(f.contentTypes)
       .filter((n) => ![...names, ...known, 'default'].includes(n))
-      .forEach((n) => add(false, `The folder “${title}” uses the content type “${n}”, which doesn’t exist.`));
+      .forEach((n) => add(false, `The folder “${title}” uses the page type “${n}”, which doesn’t exist.`));
   }
   return out;
 }

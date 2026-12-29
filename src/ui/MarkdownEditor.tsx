@@ -4,8 +4,8 @@ import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { Compartment, EditorState } from '@codemirror/state';
 import { EditorView, keymap, placeholder } from '@codemirror/view';
 import { tags as t } from '@lezer/highlight';
-import { Bold, Code, Heading1, Heading2, Heading3, Heading4, Image, Italic, Link, List, ListChecks, ListOrdered, Maximize2, Minimize2, Minus, Puzzle, Quote, Sparkles, SquareCode, Strikethrough, Table, Type } from 'lucide-react';
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { Bold, Code, Heading1, Heading2, Heading3, Heading4, ChevronDown, Heading, Image, Italic, Link, List, ListChecks, ListOrdered, Minimize2, Minus, Plus, Quote, Sparkles, SquareCode, Strikethrough, Table, TextQuote, Type } from 'lucide-react';
+import { type ReactNode, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import type { Site } from '../core/types';
 import { codeBlock, endTasks, insert, insertRule, insertTable, prefixLines, toList, wrap } from './formatting';
 import { type Picked, useImages } from './images';
@@ -18,11 +18,14 @@ import { offerInMenu } from './menu';
 import { writingStats } from './writing';
 
 const highlight = HighlightStyle.define([
+  { tag: t.heading1, fontWeight: '700', fontSize: '1.5em' },
+  { tag: t.heading2, fontWeight: '700', fontSize: '1.3em' },
+  { tag: t.heading3, fontWeight: '700', fontSize: '1.12em' },
   { tag: t.heading, fontWeight: '700', color: 'var(--ink)' },
   { tag: t.strong, fontWeight: '700' },
   { tag: t.emphasis, fontStyle: 'italic' },
   { tag: [t.link, t.url], color: 'var(--accent)' },
-  { tag: t.monospace, color: 'var(--code)' },
+  { tag: t.monospace, color: 'var(--code)', fontFamily: 'var(--mono)', fontSize: '.92em' },
   { tag: [t.processingInstruction, t.meta, t.quote, t.comment], color: 'var(--muted)' },
 ]);
 
@@ -59,9 +62,8 @@ const passage = ({ state }: EditorView) => (state.selection.main.empty ? state.d
 interface Props {
   site: Site;
   path: string;
-  preview: boolean;
-  /** Absent when the preview is next to the text already. */
-  onPreview?: (preview: boolean) => void;
+  /** Above the text, in the same column: the title of the page. */
+  above?: ReactNode;
   focus: boolean;
   onFocus: () => void;
   /** Keep the line that is written in the middle. Only in the focus view. */
@@ -83,7 +85,7 @@ interface Props {
 }
 
 /** Give the component a new key to replace the text from outside. */
-export function MarkdownEditor({ site, path, preview, onPreview, focus, onFocus, typing, onTyping, value, readOnly, nonce, onChange, onError, onMedia, onSnippet, onAsk, title }: Props) {
+export function MarkdownEditor({ site, path, above, focus, onFocus, typing, onTyping, value, readOnly, nonce, onChange, onError, onMedia, onSnippet, onAsk, title }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const images = useImages();
@@ -270,54 +272,66 @@ export function MarkdownEditor({ site, path, preview, onPreview, focus, onFocus,
     const editor = view.current;
     const heading = headings[index];
     if (!editor || !heading) return;
-    if (preview) {
-      host.current?.nextElementSibling?.querySelectorAll('h1,h2,h3,h4,h5,h6')[index]?.scrollIntoView({ block: 'center' });
-    } else {
-      editor.dispatch({ selection: { anchor: heading.from }, effects: EditorView.scrollIntoView(heading.from, { y: 'center' }) });
-      editor.focus();
-    }
+    editor.dispatch({ selection: { anchor: heading.from }, effects: EditorView.scrollIntoView(heading.from, { y: 'center' }) });
+    editor.focus();
   };
 
-  const switchView = (preview: boolean) => {
-    onPreview?.(preview);
-    // A shorter view can leave the viewport in the fields below the editor.
-    requestAnimationFrame(() => {
-      const sheet = host.current?.closest('.sheet');
-      if (!sheet) return;
-      const { top, bottom } = sheet.getBoundingClientRect();
-      if (top < 0 && bottom < window.innerHeight) sheet.scrollIntoView({ block: 'end' });
-    });
-  };
   const tool = (label: string, Icon: typeof Bold, run: (v: EditorView) => void, key?: string) => (
     <button key={label} className="ghost" aria-label={label} title={key ? `${label} (${key.replace('Mod', 'Ctrl/Cmd').replaceAll('-', '+')})` : label} disabled={readOnly} onClick={() => view.current && run(view.current)}><Icon size={17} /></button>
+  );
+  const named = (label: string) => tools.find((t) => t.label === label)!;
+  const common = (label: string) => {
+    const { Icon, run, key } = named(label);
+    return tool(label, Icon, run, key);
+  };
+  /** Several tools behind one button, by their names. */
+  const more = (name: string, labels: string[], face: ReactNode) => (
+    <details className="menu tool-menu" onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && (e.currentTarget.open = false)}>
+      {/* The text keeps its selection, which is what the tool is for. */}
+      <summary className="ghost" aria-label={name} title={name} onMouseDown={(e) => e.preventDefault()}>{face}</summary>
+      <div>
+        {labels.map((label) => {
+          const { Icon, run } = named(label);
+          return <button key={label} disabled={readOnly} onMouseDown={(e) => e.preventDefault()} onClick={(e) => {
+            e.currentTarget.closest('details')!.open = false;
+            if (view.current) {
+              run(view.current);
+            }
+          }}><Icon size={16} aria-hidden /> {label}</button>;
+        })}
+      </div>
+    </details>
   );
   return (
     <>
       <div className="markdown-head">
-        <div className="tabs" role="group" aria-label="View">
-          {onPreview && <button aria-pressed={!preview} onClick={() => switchView(false)}>Write</button>}
-          {onPreview && <button aria-pressed={preview} onClick={() => switchView(true)}>Preview</button>}
-          <span className="grow" />
-          <span className="hint">{words} {words === 1 ? 'word' : 'words'} · {minutes} min read</span>
-          {headings.length > 0 && (
-            <select aria-label="Outline" value="" onChange={(e) => jump(Number(e.target.value))}>
-              <option value="" disabled>Outline</option>
-              {headings.map((h, i) => <option key={h.from} value={i}>{'— '.repeat(h.level - 1)}{h.title}</option>)}
-            </select>
-          )}
-          {focus && !preview && <button className="ghost focus-toggle" aria-label="Typewriter mode" title="Typewriter mode: the line you write stays in the middle, and the rest fades" aria-pressed={typing} onClick={() => onTyping(!typing)}><Type size={16} /></button>}
-          <button className="ghost focus-toggle" aria-label="Focus mode" title={focus ? 'Exit focus mode' : 'Focus mode'} aria-pressed={focus} onClick={onFocus}>
-            {focus ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
-          </button>
-        </div>
-        <div hidden={preview} className="toolbar" role="toolbar" aria-label="Formatting">
-          {tools.map(({ label, Icon, run, key }) => tool(label, Icon, run, key))}
-          {onAsk && tool('Change with AI', Sparkles, (v) => changeWithAi(v, passage(v)), 'Mod-j')}
+        <div className="toolbar" role="toolbar" aria-label="Formatting">
+          {more('Headings', ['Heading 1', 'Heading 2', 'Heading 3', 'Heading 4'], <><Heading size={17} aria-hidden /> <ChevronDown size={13} aria-hidden /></>)}
+          {['Bold', 'Italic', 'Link', 'List', 'Quote'].map(common)}
+          <span className="tool-gap" aria-hidden />
           {tool('Insert image', Image, (v) => images.choose((picked) => onMedia(picked, (text) => insert(v, text)), true))}
-          {onSnippet && tool('Insert snippet', Puzzle, (v) => onSnippet(v.state.sliceDoc(v.state.selection.main.from, v.state.selection.main.to), (text) => insert(v, text)))}
+          {onSnippet && tool('Insert snippet', TextQuote, (v) => onSnippet(v.state.sliceDoc(v.state.selection.main.from, v.state.selection.main.to), (text) => insert(v, text)))}
+          {onAsk && tool('Change with AI', Sparkles, (v) => changeWithAi(v, passage(v)), 'Mod-j')}
+          {more('More formatting', ['Numbered list', 'Task list', 'Strikethrough', 'Code', 'Code block', 'Table', 'Divider'], <><Plus size={17} aria-hidden /> <ChevronDown size={13} aria-hidden /></>)}
+          <span className="grow" />
+          {focus && <button className="ghost focus-toggle" aria-label="Typewriter mode" title="Typewriter mode: the line you write stays in the middle, and the rest fades" aria-pressed={typing} onClick={() => onTyping(!typing)}><Type size={16} /></button>}
+          {focus && <button className="ghost focus-toggle" aria-label="Leave focus" title="Leave focus (Esc)" onClick={onFocus}><Minimize2 size={16} /></button>}
         </div>
       </div>
-      <div hidden={preview} ref={host} className="markdown" />
+      <div className="writing">
+        {above}
+        <div ref={host} className="markdown" />
+      </div>
+      <div className="writing-foot">
+        <span className="hint">{words} {words === 1 ? 'word' : 'words'} · {minutes} min read</span>
+        <span className="grow" />
+        {headings.length > 0 && (
+          <select aria-label="Jump to a heading" value="" onChange={(e) => jump(Number(e.target.value))}>
+            <option value="" disabled>Jump to a heading</option>
+            {headings.map((h, i) => <option key={h.from} value={i}>{'— '.repeat(h.level - 1)}{h.title}</option>)}
+          </select>
+        )}
+      </div>
       {work && <InlineAi key={work.at.id} view={work.view} work={work.at} site={site} title={title} />}
       {link !== null && <LinkDialog site={site} path={path} selection={link} headings={headings} onClose={(markdown) => {
         setLink(null);

@@ -36,24 +36,30 @@ interface Props {
   label?: string;
   disabled: boolean;
   onEdit: (change: (text: string) => string) => void;
+  /** The field that is open is shown elsewhere, by who has this. */
+  open?: number | null;
+  onOpen?: (at: number | null) => void;
 }
 
 export function FieldsEditor(props: Props) {
   const { fields, path, label = 'Fields', disabled, onEdit } = props;
-  const [open, setOpen] = useState<number | null>(null);
+  const [own, setOwn] = useState<number | null>(null);
+  const beside = !!props.onOpen;
+  const open = beside ? props.open ?? null : own;
+  const setOpen = props.onOpen ?? setOwn;
   const move = (i: number, by: -1 | 1) => {
     onEdit((t) => swapWithNext(t, path, by === 1 ? i : i - 1));
-    setOpen((o) => (o === i ? i + by : o === i + by ? i : o));
+    setOpen(open === i ? i + by : open === i + by ? i : open);
   };
   return (
     <div className="stack" role="group" aria-label={label}>
       {fields.length > 0 && (
         <ul className="field-list">
           {fields.map((f, i) => (
-            <li key={i}>
+            <li key={i} className={beside && open === i ? 'shown' : undefined}>
               <div className="row">
                 <button type="button" className="grow field-name" aria-expanded={open === i} onClick={() => setOpen(open === i ? null : i)}>
-                  {open === i ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+                  {open === i && !beside ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
                   <strong>{f.title || f.name || 'New field'}</strong>
                   <span className="page-path">{f.type === 'divider' || f.type === 'heading' ? '' : f.name}</span>
                   <span className="muted">{typeTitle(f.type)}{f.required && ', required'}{f.hidden && ', hidden'}</span>
@@ -67,7 +73,7 @@ export function FieldsEditor(props: Props) {
                   onDelete={() => (onEdit((t) => setAt(t, [...path, i], undefined)), setOpen(null))}
                 />
               </div>
-              {open === i && <FieldForm {...props} field={f} path={[...path, i]} siblings={fields.filter((_, n) => n !== i)} />}
+              {open === i && !beside && <FieldForm {...props} open={undefined} onOpen={undefined} field={f} path={[...path, i]} siblings={fields.filter((_, n) => n !== i)} />}
             </li>
           ))}
         </ul>
@@ -81,7 +87,7 @@ export function FieldsEditor(props: Props) {
   );
 }
 
-function FieldForm({ field: f, path, siblings, taxonomies, only, disabled, onEdit }: Omit<Props, 'fields'> & { field: Field; siblings: Field[] }) {
+export function FieldForm({ field: f, path, siblings, taxonomies, only, disabled, onEdit }: Omit<Props, 'fields'> & { field: Field; siblings: Field[] }) {
   // The name follows the title until someone chooses it, and never for a field that has pages.
   const [follow, setFollow] = useState(!f.name && !f.title);
   const set = (key: string, value: unknown) => onEdit((t) => setAt(t, [...path, ...key.split('.')], value));

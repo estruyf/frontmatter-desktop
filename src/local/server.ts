@@ -210,7 +210,7 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
       // the internet, as they do in VS Code. Every other site gets the narrow policy.
       const id = /^local\/([\w.-]{1,100})$/.exec(url.searchParams.get('repo') ?? '')?.[1];
       const wide = id ? !!(await (await registry.get(id))?.loadsExtensions().catch(() => false)) : false;
-      const html = (await readFile(join(ui, 'index.html'), 'utf8')).replaceAll('__FM_NONCE__', nonce).replaceAll('__FM_USER__', user.replace(/[^\w.-]/g, '')).replaceAll('__FM_EXTENDED__', wide ? id! : '').replaceAll('__FM_THEME__', preferences.theme).replaceAll('__FM_SIZE__', preferences.size);
+      const html = (await readFile(join(ui, 'index.html'), 'utf8')).replaceAll('__FM_NONCE__', nonce).replaceAll('__FM_USER__', user.replace(/[^\w.-]/g, '')).replaceAll('__FM_EXTENDED__', wide ? id! : '').replaceAll('__FM_THEME__', preferences.theme).replaceAll('__FM_SIZE__', preferences.size).replaceAll('__FM_AUTOSAVE__', preferences.autosave);
       const policy = [
         "default-src 'self'",
         wide ? "script-src 'self' https:" : "script-src 'self'",
@@ -602,7 +602,7 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
           try {
             env = given.variables ? (JSON.parse(Buffer.from(text(given.variables, 400_000), 'base64').toString('utf8')) as Record<string, string>) : {};
           } catch {
-            throw new BadRequest('The saved variables can no longer be read. Enter them again under Settings.');
+            throw new BadRequest('The saved variables can no longer be read. Enter them again under Preview → Details → Start settings.');
           }
           ws.open({ version: 'local', sources: [], root: rootOf(), env, start: text(given.start), prepare: text(given.prepare, 5000) });
           return { skipped: [] };

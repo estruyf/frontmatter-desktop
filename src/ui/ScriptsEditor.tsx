@@ -116,7 +116,7 @@ function ScriptForm({ site, root, raw, path, from, types, files, disabled, many,
                   </label>
                 ))}
               </div>
-              <p className="hint">{chosen.length === 0 ? 'Without a choice, for all of them.' : 'Only offered at pages with this content type.'}</p>
+              <p className="hint">{chosen.length === 0 ? 'Without a choice, for all of them.' : 'Only offered at pages with this page type.'}</p>
             </div>
           )}
           <Switch label="Runs on all pages at once" hint="Then it is not in the menu of a page, but under Site, and for the pages you select." checked={!!raw.bulk} disabled={disabled} onChange={(on) => set('bulk', on || undefined)} />

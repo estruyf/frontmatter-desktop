@@ -99,8 +99,8 @@ export function DataView({ site, onSaved, kept: before, onEdit }: Props) {
   if (dataFiles.length === 0) {
     return (
       <main className="list">
-        <div className="list-head"><h1>Data</h1></div>
-        <p className="hint">This site has no data files. They are set in frontmatter.json, under “frontMatter.data.files”.</p>
+        <div className="list-head"><h1>Site data</h1></div>
+        <p className="hint">This site has no data files. These hold things like a menu or the people of a team. They are added under Site settings, in “All settings”.</p>
       </main>
     );
   }
@@ -120,11 +120,12 @@ export function DataView({ site, onSaved, kept: before, onEdit }: Props) {
   return (
     <main className="list">
       <div className="list-head">
-        <h1>Data</h1>
+        <h1>Site data</h1>
         <span role="status" className={status ? 'saved' : 'muted'}>{saving ? 'Saving…' : status || (dirty ? 'Unsaved changes' : '')}</span>
         {dirty && <button className="button" disabled={saving} onClick={() => update(loaded!.value)}>Discard</button>}
         <button className="button primary" disabled={!dirty || disabled} onClick={() => void save()}>{site.local ? 'Save' : `Commit to ${site.branch}`}</button>
       </div>
+      <p className="hint">Lists and texts your site uses in more than one place, such as a menu or the people of a team.</p>
       {dataFiles.length > 1 && (
         <div className="tabs" role="group" aria-label="File">
           {dataFiles.map((d) => <button key={d.file} aria-pressed={d.file === wanted} onClick={() => d.file !== wanted && leave() && (setStatus(''), setWanted(d.file))}>{d.title}</button>)}
