@@ -123,9 +123,10 @@ describe('drafts', () => {
 describe('media in snippets', () => {
   const [image, video] = [{ title: 'Image snippet', body: '{{< caption "[[&mediaUrl]]" "[[caption]]" >}}' }, { title: 'Video snippet', body: '{{< video "[[&mediaUrl]]" >}}' }] as unknown as Snippet[];
   it('offers the snippet that fits', () => {
-    expect(mediaSnippetFor([video, image], false)).toBe(image);
-    expect(mediaSnippetFor([image, video], true)).toBe(video);
-    expect(mediaSnippetFor([image], true)).toBeUndefined();
+    expect(mediaSnippetFor([video, image], 'a.png')).toBe(image);
+    expect(mediaSnippetFor([image, video], 'a.mp4')).toBe(video);
+    expect(mediaSnippetFor([image], 'a.mp4')).toBeUndefined();
+    expect(mediaSnippetFor([image, video], 'a.pdf')).toBeUndefined();
   });
   it('keeps a quote in a caption inside the argument, and the address as it is', () => {
     expect(renderSnippet(image, { mediaUrl: '/a/b.png', caption: 'The "big" one' })).toBe('{{< caption "/a/b.png" "The &quot;big&quot; one" >}}');

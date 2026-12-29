@@ -1,6 +1,7 @@
 // What is in frontmatter.json, what is wrong with it, and what may be changed from here.
 // Changes are made in its text (see jsonc.ts), so comments and order stay as they are.
 
+import { CARD } from './cards';
 import { align } from './diff';
 import { findNodeAtLocation, parse, type ParseError, parseTree, printParseErrorCode } from 'jsonc-parser';
 import { frameworks } from './frameworks';
@@ -191,7 +192,8 @@ export const workspacePath = (path: string) => `[[workspace]]/${plainPath(path)}
 const CHANGEABLE = new Set([
   '$schema', TYPES, FOLDERS, SNIPPETS, MEDIA_TYPES,
   ...['content.i18n', 'content.publicFolder', 'content.autoUpdateDate', 'content.defaultFileType', 'content.draftField', 'framework.id', 'framework.startCommand', 'preview.host', 'preview.pathName',
-    'preview.trailingSlash', 'website.host', 'global.timezone', 'taxonomy.dateFormat', 'taxonomy.seoTitleLength', 'taxonomy.seoDescriptionLength', 'templates.prefix'].map((k) => `frontMatter.${k}`),
+    'preview.trailingSlash', 'website.host', 'global.timezone', 'taxonomy.dateFormat', 'taxonomy.seoTitleLength', 'taxonomy.seoDescriptionLength', 'templates.prefix',
+    CARD.title, CARD.description, CARD.date, CARD.state, CARD.tags].map((k) => `frontMatter.${k}`),
 ]);
 /** Parts of a content type that run something. */
 const RUNS = new Set(['postScript', 'actions', 'script', 'command', 'nodeBin']);

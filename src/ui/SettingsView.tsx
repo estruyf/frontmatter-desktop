@@ -1,4 +1,4 @@
-import { Braces, FileText, FolderTree, Image, Languages, ListChecks, Search, SlidersHorizontal, SunMoon, Settings as Cog, Sparkles, Terminal, WandSparkles as Wand } from 'lucide-react';
+import { Braces, CreditCard, FileText, FolderTree, Image, Languages, ListChecks, Search, SlidersHorizontal, SunMoon, Settings as Cog, Sparkles, Terminal, WandSparkles as Wand } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { type Advice, applyAdvice } from '../core/advise';
 import type { Collection } from '../core/astro';
@@ -10,6 +10,7 @@ import { Advise } from './Advise';
 import { AiSettings, useAi } from './ai';
 import { AllSettings } from './AllSettings';
 import { type ApiError, getSettings, saveSettings } from './api';
+import { CardsEditor } from './CardsEditor';
 import { FoldersEditor } from './FoldersEditor';
 import { Diff } from './Form';
 import { GeneralEditor } from './GeneralEditor';
@@ -61,7 +62,8 @@ export const PANELS = [
   { id: 'types', group: 'Your pages', label: 'Page types', icon: FileText, hint: 'The form next to a page. Each kind of page, such as a post or a recipe, can have its own fields.', key: TYPES, local: false },
   { id: 'folders', group: 'Your pages', label: 'Folders', icon: FolderTree, hint: 'The folders your pages are in. A folder that is not here, is not shown under Pages.', key: FOLDERS, local: false },
   { id: 'languages', group: 'Your pages', label: 'Languages', icon: Languages, hint: 'For a site with more than one language: which ones, and where their pages go.', key: LANGUAGES, local: false },
-  { id: 'media', group: 'Your pages', label: 'Image details', icon: Image, hint: 'What you can fill in for an image or a video under Media, such as who took the picture.', key: MEDIA_TYPES, local: false },
+  { id: 'media', group: 'Your pages', label: 'Image details', icon: Image, hint: 'What you can fill in for an image, a video or another file under Media, such as who took the picture.', key: MEDIA_TYPES, local: false },
+  { id: 'cards', group: 'Your pages', label: 'Cards', icon: CreditCard, hint: 'What a page shows in the list under Pages, and the scripts on it.', key: '', local: false },
   { id: 'scripts', group: 'Advanced', label: 'Scripts', icon: Terminal, hint: 'Small programs that do something with your pages or images, at the press of a button.', key: '', local: true },
   { id: 'all', group: 'Advanced', label: 'All settings', icon: SlidersHorizontal, hint: 'Everything Front Matter knows, by its own name. You need this only for something special.', key: '', local: false },
   // A screen of its own: it belongs to the app and not to the site.
@@ -69,7 +71,7 @@ export const PANELS = [
   // Not one of the forms, but all of them at once: the switch at the top shows it.
   { id: 'json', group: '', label: 'JSON', icon: Braces, hint: 'The settings as they are in the file. Comments and trailing commas are fine. What you change here is in the forms too.', key: '', local: false },
 ] as const;
-const EDITORS = { general: GeneralEditor, folders: FoldersEditor, languages: LanguagesEditor, types: TypesEditor, media: MediaTypesEditor, scripts: ScriptsEditor };
+const EDITORS = { general: GeneralEditor, folders: FoldersEditor, languages: LanguagesEditor, types: TypesEditor, media: MediaTypesEditor, cards: CardsEditor, scripts: ScriptsEditor };
 
 export function SettingsView({ site, open, setOpen, panel: wanted, onPanel, onSaved, app, nonce, onSnippets }: Props) {
   const panels = PANELS.filter((p) => !p.local || site.local);

@@ -1,4 +1,4 @@
-// What can be filled in for an image or a video: `frontMatter.media.contentTypes`.
+// What can be filled in for an image or another media file: `frontMatter.media.contentTypes`.
 
 import { Plus } from 'lucide-react';
 import { useState } from 'react';
@@ -10,24 +10,27 @@ import type { PanelProps } from './TypesEditor';
 
 const IMAGES = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'svg'];
 const VIDEOS = ['mp4', 'webm', 'mov', 'm4v'];
+const AUDIO = ['mp3', 'm4a', 'aac', 'ogg', 'oga', 'opus', 'wav', 'flac'];
+const PDFS = ['pdf'];
+const KINDS: Record<string, string[]> = { images: IMAGES, videos: VIDEOS, both: [...IMAGES, ...VIDEOS], audio: AUDIO, pdfs: PDFS };
 /** As the extension has them for a file without details of its own. */
 const START = [{ title: 'Alt text', name: 'alt', type: 'string', single: true }, { title: 'Caption', name: 'caption', type: 'string', single: true }, { title: 'Title', name: 'title', type: 'string', single: true }];
 
 const listOf = (v: unknown) => (Array.isArray(v) ? v : []);
 const endings = (t: Raw): string[] => listOf(t.fileTypes).map((e) => String(e).replace(/^\./, '').toLowerCase());
 const same = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
-const kindOf = (t: Raw) => (endings(t).length === 0 ? 'all' : same(endings(t), IMAGES) ? 'images' : same(endings(t), VIDEOS) ? 'videos' : same(endings(t), [...IMAGES, ...VIDEOS]) ? 'both' : 'own');
+const kindOf = (t: Raw) => (endings(t).length === 0 ? 'all' : Object.keys(KINDS).find((k) => same(endings(t), KINDS[k])) ?? 'own');
 
 export function MediaTypesEditor({ raw, disabled, onEdit }: PanelProps) {
   const types = listOf(raw[MEDIA_TYPES]).filter((t) => t && typeof t === 'object') as Raw[];
-  const covered = types.flatMap((t) => (endings(t).length > 0 ? endings(t) : [...IMAGES, ...VIDEOS]));
-  const add = (name: string, fileTypes: string[]) => onEdit((t) => addTo(t, [MEDIA_TYPES], { name, fileTypes, fields: [...(name === 'Videos' ? START.slice(1) : START), { title: '', name: '', type: 'string', single: true }] }));
-  const offers = ([['Images', IMAGES], ['Videos', VIDEOS]] as const).filter(([, list]) => !list.some((e) => covered.includes(e)));
+  const covered = types.flatMap((t) => (endings(t).length > 0 ? endings(t) : Object.values(KINDS).flat()));
+  const add = (name: string, fileTypes: string[]) => onEdit((t) => addTo(t, [MEDIA_TYPES], { name, fileTypes, fields: [...(name === 'Images' ? START : START.slice(1)), { title: '', name: '', type: 'string', single: true }] }));
+  const offers = ([['Images', IMAGES], ['Videos', VIDEOS], ['Audio', AUDIO], ['PDFs', PDFS]] as const).filter(([, list]) => !list.some((e) => covered.includes(e)));
   return (
     <div className="stack wide">
       {types.length === 0 && <p>Every image has a description, a caption and a title. Add your own details to that, such as a photographer or a licence. A snippet for images can use them too.</p>}
       {types.map((t, i) => <TypeForm key={i} type={t} index={i} count={types.length} disabled={disabled} onEdit={onEdit} />)}
-      {offers.length > 0 && <div className="row wrap">{offers.map(([name, list]) => <button key={name} type="button" className="button" disabled={disabled} onClick={() => add(name, [...list])}><Plus size={14} /> Own details for {name.toLowerCase()}</button>)}</div>}
+      {offers.length > 0 && <div className="row wrap">{offers.map(([name, list]) => <button key={name} type="button" className="button" disabled={disabled} onClick={() => add(name, [...list])}><Plus size={14} /> Own details for {name === 'PDFs' ? name : name.toLowerCase()}</button>)}</div>}
     </div>
   );
 }
@@ -46,11 +49,11 @@ function TypeForm({ type: t, index, count, disabled, onEdit }: { type: Raw; inde
         <Text label="Name" value={t.name} disabled={disabled} onChange={(v) => set('name', v)} />
         <Select
           label="For which files" value={kind} disabled={disabled}
-          options={[['images', 'Images'], ['videos', 'Videos'], ['both', 'Images and videos'], ['own', 'Some kinds of files'], ...(kindOf(t) === 'all' ? [['all', 'Everything else'] as [string, string]] : [])]}
+          options={[['images', 'Images'], ['videos', 'Videos'], ['both', 'Images and videos'], ['audio', 'Audio'], ['pdfs', 'PDFs'], ['own', 'Some kinds of files'], ...(kindOf(t) === 'all' ? [['all', 'Everything else'] as [string, string]] : [])]}
           onChange={(v) => {
             setOwn(v === 'own');
             if (v !== 'own' && v !== 'all') {
-              set('fileTypes', v === 'images' ? IMAGES : v === 'videos' ? VIDEOS : [...IMAGES, ...VIDEOS]);
+              set('fileTypes', KINDS[v]);
             }
           }}
         />

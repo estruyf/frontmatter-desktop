@@ -10,6 +10,7 @@ describe('own details for images and videos', () => {
   it('has the usual ones without the setting, and no description for a video', () => {
     expect(names('a.PNG')).toEqual(['alt', 'caption', 'title']);
     expect(names('a.mp4')).toEqual(['caption', 'title']);
+    expect(names('a.pdf')).toEqual(['caption', 'title']);
   });
 
   it('goes by the ending, as the extension does, and then by the one for everything', () => {

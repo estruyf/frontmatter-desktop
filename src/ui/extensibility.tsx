@@ -3,11 +3,11 @@
 // They only load for a folder on this computer that the person said to trust.
 
 import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from 'react';
+import type { CardPart } from '../core/cards';
 import type { Site } from '../core/types';
 import { InSight } from './PageTabs';
 
 type Html = string | undefined | null;
-export type CardPart = 'Image' | 'Footer' | 'Title' | 'Description' | 'Tags' | 'Date' | 'Status';
 type CardHook = (filePath: string, data: Record<string, unknown>) => Promise<Html>;
 export interface CustomFieldHook {
   name: string;

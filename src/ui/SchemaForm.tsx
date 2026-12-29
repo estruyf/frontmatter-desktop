@@ -46,7 +46,7 @@ export function DataImages({ site, file, onSaved, children }: { site: Site; file
   return (
     <ImagesContext value={value}>
       {children}
-      {choosing && <MediaDialog images={images.map((path) => ({ path, url: urlOf(path) }))} videos={false} {...mediaFolders(images, file, DEFAULT_CONTENT_TYPE, config)} onPick={(p) => take(picked(p))} onUpload={async (f, folder) => take(await add(f, folder))} onClose={() => setChoosing(null)} />}
+      {choosing && <MediaDialog images={images.map((path) => ({ path, url: urlOf(path) }))} all={false} {...mediaFolders(images, file, DEFAULT_CONTENT_TYPE, config)} onPick={(p) => take(picked(p))} onUpload={async (f, folder) => take(await add(f, folder))} onClose={() => setChoosing(null)} />}
     </ImagesContext>
   );
 }

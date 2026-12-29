@@ -218,7 +218,7 @@ export function SyncIntro({ sync, unsaved }: { sync: Sync; unsaved: number }) {
     <>
       <p>
         {remote
-          ? `These are saved on this computer. Visitors see them after you publish${main?.branch ? `, from “${main.branch}”` : ''}.`
+          ? `These are saved on this computer. ${main?.base && main.branch && main.base !== main.branch ? `Publishing puts them on “${main.branch}”, next to “${main.base}”.` : `Visitors see them after you publish${main?.branch ? `, from “${main.branch}”` : ''}.`}`
           : 'This folder is not connected to a repository on the internet. A version is kept in Git on this computer, so you can go back to it.'}
       </p>
       {unsaved > 0 && <div className="notice" role="note">{count(unsaved, 'page has', 'pages have')} edits you did not save yet. Those are not included.</div>}

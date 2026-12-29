@@ -103,7 +103,7 @@ interface Props {
   nonce: string;
   onChange: (value: string) => void;
   onError: (message: string) => void;
-  /** Put an image or video in the text, in the way the site wants it. */
+  /** Put an image or another file in the text, in the way the site wants it. */
   onMedia: (picked: Picked, insert: InsertText) => void;
   /** Absent when there are none, and none can be made. */
   onSnippet?: (selection: string, insert: InsertText) => void;
@@ -148,7 +148,7 @@ export function MarkdownEditor({ site, path, steps, above, focus, onFocus, typin
 
   useEffect(() => {
     const addImages = (target: EditorView, list: FileList | undefined | null) => {
-      const files = [...(list ?? [])].filter((f) => /^(image|video)\//.test(f.type));
+      const files = [...(list ?? [])].filter((f) => /^(image|video|audio)\/|^application\/pdf$/.test(f.type));
       if (files.length === 0 || initial.current.readOnly) {
         return false;
       }
@@ -168,7 +168,7 @@ export function MarkdownEditor({ site, path, steps, above, focus, onFocus, typin
       const { images: pictures, onMedia: place, onSnippet: ask } = latest.current;
       return [
         ...tools.filter((t) => !/^(Heading 1|Bold|Italic|Strikethrough|Code)$/.test(t.label)),
-        { label: 'Image', hint: 'or a video', run: (v) => pictures.choose((picked) => place(picked, inserter(v)), true) },
+        { label: 'Image', hint: 'or a video, sound or PDF', run: (v) => pictures.choose((picked) => place(picked, inserter(v)), true) },
         ...(ask ? [{ label: 'Snippet', hint: 'one of your own blocks', run: (v: EditorView) => ask('', inserter(v)) }] : []),
       ];
     };

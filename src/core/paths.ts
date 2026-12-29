@@ -42,11 +42,22 @@ export const isInside = (folder: string, path: string) => folder === '' || path.
 const IMAGE = /\.(png|jpe?g|gif|webp|avif|svg)$/i;
 export const isImage = (p: string) => IMAGE.test(p);
 export const isVideo = (p: string) => /\.(mp4|webm|mov|m4v)$/i.test(p);
-export const isMedia = (p: string) => isImage(p) || isVideo(p);
+export const isAudio = (p: string) => /\.(mp3|m4a|aac|ogg|oga|opus|wav|flac)$/i.test(p);
+export const isPdf = (p: string) => /\.pdf$/i.test(p);
+export const isMedia = (p: string) => isImage(p) || isVideo(p) || isAudio(p) || isPdf(p);
+
+const MIME: Record<string, string> = {
+  svg: 'image/svg+xml', jpg: 'image/jpeg', mov: 'video/quicktime', m4v: 'video/mp4', pdf: 'application/pdf',
+  mp3: 'audio/mpeg', m4a: 'audio/mp4', oga: 'audio/ogg', opus: 'audio/ogg',
+};
+/** What a browser has to be told about a media file. */
+export const mediaMime = (p: string) => MIME[extname(p)] ?? `${isVideo(p) ? 'video' : isAudio(p) ? 'audio' : 'image'}/${extname(p)}`;
+/** What to call it. */
+export const mediaNoun = (p: string) => (isVideo(p) ? 'video' : isAudio(p) ? 'audio file' : isPdf(p) ? 'PDF' : 'image');
 
 /** What an upload may be. No SVG: it can carry script, and it would be served from the
  *  customer's own site. Existing SVGs can still be picked. */
-const UPLOAD = /\.(png|jpe?g|gif|webp|avif|mp4|webm)$/i;
+const UPLOAD = /\.(png|jpe?g|gif|webp|avif|mp4|webm|mp3|m4a|aac|ogg|oga|opus|wav|flac|pdf)$/i;
 const CONTENT = /\.(md|mdx|markdown)$/i;
 
 /** The only paths a save may touch, checked on the server.

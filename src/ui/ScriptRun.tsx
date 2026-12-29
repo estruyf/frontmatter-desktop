@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { isMedia, isVideo, isWritablePath, basename } from '../core/paths';
+import { isMedia, isWritablePath, basename, mediaMime } from '../core/paths';
 import { type Question, readOutput } from '../core/scripts';
 import type { FileChange, FrontMatterData, Site } from '../core/types';
 import { copyMediaMeta, saveAll } from './api';
@@ -115,8 +115,7 @@ export function ScriptRun({ run, site, workspace, edited, onApply, onSaved, onDi
           }
         } else if (page && !baseSha && fields && isMedia(c.path) && isWritablePath(c.path) && JSON.stringify(fields).includes(basename(c.path))) {
           // Made for this page, so it is saved together with it.
-          const type = `${isVideo(c.path) ? 'video' : 'image'}/${c.path.split('.').pop()!.replace('jpg', 'jpeg')}`;
-          uploads.push({ path: c.path, base64: c.base64, url: URL.createObjectURL(new Blob([bytes(c.base64)], { type })) });
+          uploads.push({ path: c.path, base64: c.base64, url: URL.createObjectURL(new Blob([bytes(c.base64)], { type: mediaMime(c.path) })) });
         } else if (isWritablePath(c.path)) {
           files.push({ path: c.path, baseSha, base64: c.base64 });
         } else if (site.config.dataFiles.some((d) => d.file === c.path)) {

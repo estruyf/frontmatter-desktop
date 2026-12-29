@@ -142,8 +142,8 @@ Local mode changes three concepts:
 | --- | --- | --- |
 | Cards and list | Have | |
 | Structure view (folder tree, create here) | Missing | |
-| Card configuration (`dashboard.content.card.fields.*`, `cardTags`) | Missing | |
-| Card renderers from extensibility scripts | Missing | |
+| Card configuration (`dashboard.content.card.fields.*`, `cardTags`) | Have, with a settings screen and a live example | Also buttons on the card for the site's scripts, in `dashboard.content.card.scripts`, which only this app reads |
+| Card renderers from extensibility scripts | Have, in the desktop app | Added and written under Site settings → Cards |
 | Search | Partly | Title, description, path and tags. The extension also searches the body, fuzzily |
 | Status tabs, scheduled, choice draft field | Have | |
 | Filters: folder, tags, categories | Partly | One combined tag filter, and the site's own from `content.filters`. A language filter also finds what is not translated yet |
@@ -189,10 +189,11 @@ Local mode changes three concepts:
 | --- | --- | --- |
 | Browse, search, upload, create folder, delete, dimensions, copy path, video | Have | |
 | Edit title, alt and caption | Missing | Writes `mediaDb.json` |
-| Media content types (`media.contentTypes`) with custom fields | Have, with a settings screen, and as blanks in media snippets | Changing details is only in the desktop app. Audio and other files are not listed |
+| Media content types (`media.contentTypes`) with custom fields | Have, with a settings screen, and as blanks in media snippets | Changing details is only in the desktop app |
 | Rename a file, rename and delete a folder, metadata follows | Missing | |
 | Remap metadata of a file that moved outside the app | Missing | |
-| `media.supportedMimeTypes`, audio, PDF and other files | Missing | Fixed list of image and video types |
+| Audio and PDF | Have | Listed, uploaded, renamed, moved, linked from a page. A PDF opens in the computer's own program |
+| `media.supportedMimeTypes`, other kinds of files | Missing | Fixed list: images, videos, audio and PDF |
 | Sorting (modified, name, size, caption, alt) | Missing | |
 | Paste behaviour (`pasteBehavior`, `pasteFolder`, `pasteFileName`) | Partly | Paste and drop work; the three settings are not read |
 | Insert with path rules (page bundle, `publicFolder.relative`, Hexo) | Have | Add AsciiDoc markup |
@@ -254,7 +255,7 @@ Local mode changes three concepts:
 | Sync (pull, add, commit, push), fetch | Missing | |
 | Commit message with placeholders, `requiresCommitMessage`, `disableOnBranches` | Missing | |
 | Submodules: pull, push, branch, folder | Partly | Hosted mode commits into submodules through the API |
-| Branch name and branch picker | Missing | |
+| Branch name and branch picker | Have, in the desktop app | Switch, make one, take changes along or keep them as a version. No merging of one branch into another yet |
 | Uncommitted changes and pull conflicts | Have. A screen puts the two versions together, per field and per part of the text | Needs Git 2.38 or later |
 
 ### Preview and local server

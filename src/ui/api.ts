@@ -1,6 +1,6 @@
 import type { Preferences } from '../core/preferences';
 import { basename, isInside } from '../core/paths';
-import type { CombineState, FileChange, FileComparison, FileVersion, GitState, MediaMeta, Need, PageFile, Settled, SettingsInfo, Site, SiteAnswer } from '../core/types';
+import type { BranchList, CombineState, FileChange, FileComparison, FileVersion, GitState, MediaMeta, Need, PageFile, Settled, SettingsInfo, Site, SiteAnswer } from '../core/types';
 import { forgetAll } from './remember';
 
 export interface Repo {
@@ -92,6 +92,8 @@ export const signInToGitHub = {
 };
 /** Show the site's folder, or a file in it, in Finder or what this computer has for that. */
 export const showInFolder = (ref: Ref, path?: string) => post('/api/local/show', { ...place(ref), path });
+/** Open a PDF in the program this computer has for it. */
+export const openPdf = (ref: Ref, path: string) => post('/api/local/show', { ...place(ref), path, open: true });
 export const openTerminal = (ref: Ref, app: string) => post('/api/local/terminal', { ...place(ref), app });
 /** Add a folder on this computer to the list. Without one, the app asks which. */
 export const openFolder = (folder?: string) => post<{ id: string | null }>('/api/local/open', { folder });
@@ -128,6 +130,9 @@ export const siteIconUrl = (id: string) => `/api/local/icon?${new URLSearchParam
 export const forgetFolder = (id: string) => post('/api/local/forget', { id });
 /** What Git knows about a folder on this computer. `fetch` also asks where it publishes to. */
 export const getGit = (ref: Ref, fetch = false) => call<GitState>(`/api/git?${query(ref, fetch ? { fetch: '1' } : {})}`);
+export const getBranches = (ref: Ref, fetch = false) => call<BranchList[]>(`/api/git/branches?${query(ref, fetch ? { fetch: '1' } : {})}`);
+/** `keep`: what to call a version of the changes that stays on the branch it leaves. Without it they go along. */
+export const switchBranch = (ref: Ref, to: { path: string; name: string; create: boolean; keep: string | null }) => post<GitState>('/api/git/switch', { ...place(ref), ...to });
 export interface SyncStep {
   path: string;
   saved: number;

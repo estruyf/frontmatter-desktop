@@ -89,7 +89,7 @@ export class Project {
     const { raw } = rawConfig(configPath, texts);
     const code = dynamicConfigPath(configPath, raw);
     this.asksTrust = [...(code ? [`its settings are changed by “${code}”`] : []), ...(extensibilityScripts(raw).length > 0 ? ['it adds its own fields and views to this app'] : []), ...(placeholderScripts(raw) ? ['it runs a script to fill in new pages'] : runsAfterCreating(raw) ? ['it runs a script for new pages'] : [])];
-    this.extensions = extensibilityScripts(raw).map((e) => (/^https:\/\//i.test(e) ? e : stripWorkspace(e).replace(/^\.\//, ''))).filter((e) => /^https:/i.test(e) || (isSafePath(e) && /\.m?js$/i.test(e)));
+    this.extensions = extensibilityScripts(raw).map((e) => (/^https:\/\//i.test(e) ? e : (join(dirname(configPath), stripWorkspace(e).replace(/^\.\//, '')) ?? ''))).filter((e) => /^https:/i.test(e) || (isSafePath(e) && /\.m?js$/i.test(e)));
     let dynamic: Parameters<typeof buildConfig>[2];
     if (code) {
       const ran = this.trusted ? await runDynamicConfig(this.root, code, raw) : null;
@@ -240,7 +240,7 @@ export class Project {
   /** Give an image the title, alt text and caption of another one, in the extension's database. */
   async copyMeta(from: string, to: string): Promise<void> {
     if (![from, to].every((p) => isSafePath(p) && isMedia(p))) {
-      throw new BadRequest('Only an image or a video has a caption.');
+      throw new BadRequest('Only a media file has these details.');
     }
     const config = await this.config(await this.open());
     const file = mediaDatabase(config);
@@ -254,7 +254,7 @@ export class Project {
   /** Set the title, alt text and caption of an image, where the extension keeps them too. */
   async setMeta(path: string, meta: MediaMeta): Promise<void> {
     if (!isSafePath(path) || !isMedia(path)) {
-      throw new BadRequest('Only an image or a video has a caption.');
+      throw new BadRequest('Only a media file has these details.');
     }
     const config = await this.config(await this.open());
     const file = mediaDatabase(config);

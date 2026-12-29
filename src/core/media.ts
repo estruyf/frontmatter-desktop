@@ -2,7 +2,7 @@
 
 import { readJsonc, setAt } from './jsonc';
 import type { ContentType, MediaField, MediaMeta, SiteConfig } from './types';
-import { basename, dirname, extname, isInside, isMedia, isSafePath, isVideo, join, relative } from './paths';
+import { basename, dirname, extname, isImage, isInside, isMedia, isSafePath, join, relative } from './paths';
 
 /** The repo path an image value points at, or null when it's a URL or doesn't exist. */
 export function resolveImage(value: string, filePath: string, config: SiteConfig, exists: (path: string) => boolean): string | null {
@@ -29,6 +29,9 @@ export function imageValue(imagePath: string, filePath: string, type: ContentTyp
   const value = imagePath.slice(base ? base.length + 1 : 0);
   return config.frameworkId === 'hexo' ? value : `/${value}`;
 }
+
+/** A link to a file that is not an image. */
+export const fileMarkdown = (value: string, text: string) => `[${text.replace(/[[\]]/g, '')}](${value.replace(/ /g, '%20').replace(/\(/g, '%28').replace(/\)/g, '%29')})`;
 
 export const imageMarkdown = (value: string, alt = '') => `![${alt.replace(/[[\]]/g, '')}](${value.replace(/ /g, '%20').replace(/\(/g, '%28').replace(/\)/g, '%29')})`;
 
@@ -164,8 +167,8 @@ const USUAL: MediaField[] = [
 export function mediaFields(path: string, config: Pick<SiteConfig, 'mediaTypes'>): MediaField[] {
   const ending = extname(path).toLowerCase();
   const type = config.mediaTypes.find((t) => t.fileTypes?.includes(ending)) ?? config.mediaTypes.find((t) => !t.fileTypes);
-  // A description is for who can't see a picture. A video has no place for one.
-  return (type?.fields ?? USUAL).filter((f) => f.name !== 'alt' || !isVideo(path) || !!type?.fileTypes);
+  // A description is for who can't see a picture. Other files have no place for one.
+  return (type?.fields ?? USUAL).filter((f) => f.name !== 'alt' || isImage(path) || !!type?.fileTypes);
 }
 
 type Node = Record<string, unknown>;

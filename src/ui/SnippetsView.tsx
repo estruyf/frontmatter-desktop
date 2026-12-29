@@ -1,14 +1,15 @@
-import { Copy, Film, Image, Pencil, Plus, X } from 'lucide-react';
+import { Copy, Image, Pencil, Plus, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { choicesOf } from '../core/fields';
-import { imageMarkdown } from '../core/media';
-import { basename, isVideo } from '../core/paths';
+import { fileMarkdown, imageMarkdown } from '../core/media';
+import { basename, isImage, mediaNoun } from '../core/paths';
 import { blanksOf, formOf, labelOf, piecesOf } from '../core/snippetForm';
 import { FROM_MEDIA, mediaSnippetFor, tryRender, snippetDefaults, snippetFields } from '../core/snippets';
 import type { Site, SiteConfig, Snippet } from '../core/types';
 import { type Picked, useImages } from './images';
 import { changeOf, newSnippet, SnippetBuilder, type SnippetDraft } from './SnippetBuilder';
 import { sayOf } from './SnippetText';
+import { MediaIcon } from './Thumb';
 
 interface Props {
   site: Site;
@@ -200,32 +201,33 @@ interface MediaInsertProps {
   onClose: () => void;
 }
 
-/** How an image or video goes into the text: with one of the site's snippets, or as Markdown. */
+/** How an image or another file goes into the text: with one of the site's snippets, or as Markdown. */
 export function MediaInsert({ picked, snippets, config, preferred, selection = '', action, onUse, onClose }: MediaInsertProps) {
   const ref = useRef<HTMLDialogElement>(null);
-  const video = isVideo(picked.path);
+  const image = isImage(picked.path);
+  const label = `Add this ${mediaNoun(picked.path)}`;
   // Everything the site keeps about it, for the blanks with the same name.
   const { title = '', alt = '', caption = '', ...own } = picked.meta ?? {};
-  const [snippet, setSnippet] = useState<Snippet | null>(() => preferred ?? mediaSnippetFor(snippets, video) ?? null);
+  const [snippet, setSnippet] = useState<Snippet | null>(() => preferred ?? mediaSnippetFor(snippets, picked.path) ?? null);
   // Shared by all formats, so that switching keeps what was typed.
   const [given, setGiven] = useState<Record<string, string>>({});
   const [size, setSize] = useState({ mediaWidth: '', mediaHeight: '' });
   useEffect(() => ref.current?.showModal(), []);
   const known: Record<string, string> = { ...(own as Record<string, string>), mediaUrl: picked.value.replace(/ /g, '%20'), filename: basename(picked.path), ...size, title, alt, caption };
   const values: Record<string, string> = { ...(snippet ? snippetDefaults(snippet, selection) : { alt }), ...Object.fromEntries(Object.entries(known).filter(([, v]) => v)), ...given };
-  const text = snippet ? tryRender(snippet, values) : video ? `[${values.alt || known.filename}](${known.mediaUrl})` : imageMarkdown(picked.value, values.alt);
+  const text = snippet ? tryRender(snippet, values) : image ? imageMarkdown(picked.value, values.alt) : fileMarkdown(picked.value, values.alt || title || known.filename);
   const set = (name: string, value: string) => setGiven((g) => ({ ...g, [name]: value }));
 
   return (
-    <dialog ref={ref} className="media insert" onClose={onClose} aria-label={video ? 'Add this video' : 'Add this image'}>
-      <h2>{video ? 'Add this video' : 'Add this image'}</h2>
+    <dialog ref={ref} className="media insert" onClose={onClose} aria-label={label}>
+      <h2>{label}</h2>
       <div className="row">
-        {video ? <Film size={22} /> : <img src={picked.url} alt="" onLoad={(e) => setSize({ mediaWidth: String(e.currentTarget.naturalWidth), mediaHeight: String(e.currentTarget.naturalHeight) })} />}
+        {image ? <img src={picked.url} alt="" onLoad={(e) => setSize({ mediaWidth: String(e.currentTarget.naturalWidth), mediaHeight: String(e.currentTarget.naturalHeight) })} /> : <MediaIcon path={picked.path} size={22} />}
         <span className="page-path">{picked.path}</span>
       </div>
       <div className="tabs" role="group" aria-label="Format">
         {snippets.map((s) => <button key={s.title} aria-pressed={snippet?.title === s.title} onClick={() => setSnippet(s)}>{s.title}</button>)}
-        <button aria-pressed={!snippet} onClick={() => setSnippet(null)}>{video ? 'Plain link' : 'Plain image'}</button>
+        <button aria-pressed={!snippet} onClick={() => setSnippet(null)}>{image ? 'Plain image' : 'Plain link'}</button>
       </div>
       <form
         onSubmit={(e) => {
@@ -239,7 +241,7 @@ export function MediaInsert({ picked, snippets, config, preferred, selection = '
         {snippet ? (
           <SnippetInputs snippet={snippet} config={config} values={values} skip={FROM_MEDIA.filter((n) => known[n])} onChange={set} />
         ) : (
-          <label className="field">{video ? 'Text of the link' : 'Description, for people who can’t see it'}<input value={values.alt ?? ''} onChange={(e) => set('alt', e.target.value)} /></label>
+          <label className="field">{image ? 'Description, for people who can’t see it' : 'Text of the link'}<input value={values.alt ?? ''} onChange={(e) => set('alt', e.target.value)} /></label>
         )}
         <Result text={text} />
         <div className="row end">

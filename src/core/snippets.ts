@@ -1,4 +1,5 @@
 import Mustache from 'mustache';
+import { isAudio, isPdf, isVideo } from './paths';
 import type { Field, Snippet } from './types';
 
 const tags = (s: Snippet): [string, string] => [s.openingTags || '[[', s.closingTags || ']]'];
@@ -55,8 +56,10 @@ export function tryRender(snippet: Snippet, values: Record<string, string>): str
 /** Values that come from the image itself, so there is no need to ask. */
 export const FROM_MEDIA = ['mediaUrl', 'filename', 'mediaWidth', 'mediaHeight'];
 
+const ABOUT: Array<[(path: string) => boolean, RegExp]> = [[isVideo, /video/i], [isAudio, /audio|podcast/i], [isPdf, /pdf|download|document/i]];
 /** The snippet to offer first. Sites often have one for images and one for videos. */
-export function mediaSnippetFor(snippets: Snippet[], video: boolean): Snippet | undefined {
-  const forVideo = (s: Snippet) => /video/i.test(`${s.title} ${s.body}`);
-  return snippets.find((s) => forVideo(s) === video);
+export function mediaSnippetFor(snippets: Snippet[], path: string): Snippet | undefined {
+  const about = (s: Snippet, words: RegExp) => words.test(`${s.title} ${s.body}`);
+  const words = ABOUT.find(([is]) => is(path))?.[1];
+  return snippets.find((s) => (words ? about(s, words) : !about(s, /video|audio|podcast|pdf/i)));
 }

@@ -1,7 +1,7 @@
 // The way around the app: where to write, what to reuse, and the site itself. At the bottom it
 // always says whether the site shows what is written here.
 
-import { CalendarDays, ChartColumn, ChevronsUpDown, Cloud, CloudUpload, Download, HardDrive, House, FileText, Image, ListTree, LogOut, MonitorPlay, PanelLeftClose, PanelLeftOpen, Plus, RefreshCw, Save, Search, Settings, SlidersHorizontal, Tags, TextQuote } from 'lucide-react';
+import { CalendarDays, ChartColumn, ChevronsUpDown, Cloud, CloudUpload, Download, GitBranch, HardDrive, House, FileText, Image, ListTree, LogOut, MonitorPlay, PanelLeftClose, PanelLeftOpen, Plus, RefreshCw, Save, Search, Settings, SlidersHorizontal, Tags, TextQuote } from 'lucide-react';
 import { type ReactNode, useEffect, useState, useSyncExternalStore } from 'react';
 import type { Site } from '../core/types';
 import { FolderMenu } from './FolderMenu';
@@ -85,7 +85,7 @@ export function Sidebar({ site, rail, onRail, name, view, counts, running, check
       <div className="sidebar-site">
         <button className="crumb" onClick={onLeave} title={site.local ? 'Choose another site' : 'Choose another repository'}>
           <img src="/icon.svg" alt={rail ? name : ''} width={26} height={26} />
-          <span className="grow"><strong>{name}</strong>{!/^(main|master|local)$/.test(site.branch) && <span className="hint" title={site.local ? 'The branch this folder is on' : 'Saves go to this branch'}>{site.branch}</span>}</span>
+          <span className="grow"><strong>{name}</strong>{!site.local && !/^(main|master)$/.test(site.branch) && <span className="hint" title="Saves go to this branch">{site.branch}</span>}</span>
           <ChevronsUpDown size={15} aria-hidden />
         </button>
         {site.local && <FolderMenu site={site} />}
@@ -145,14 +145,18 @@ interface CardProps {
   open: boolean;
   onReview: () => void;
   onLatest?: () => void;
+  /** The branch the folder is on, and to the others. `alone`: it was never published. */
+  branch?: { name: string; alone: boolean; onOpen: () => void };
 }
 const count = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
 
 /** Whether the site shows what is written here, in words, with the one thing to do about it. */
-export function PublishCard({ rail, said, unsaved, onSave, saveLabel, waiting, behind, ahead, to, busy, open, onReview, onLatest }: CardProps) {
-  const mine = waiting > 0 || ahead > 0;
+export function PublishCard({ rail, said, unsaved, onSave, saveLabel, waiting, behind, ahead, to, busy, open, onReview, onLatest, branch }: CardProps) {
+  const alone = !!branch?.alone && to === 'online';
+  const mine = waiting > 0 || ahead > 0 || alone;
   const text = to === 'none' ? 'Only on this computer'
     : waiting > 0 ? (to === 'online' ? `${count(waiting, 'change')} not online yet` : `${count(waiting, 'change')} since the last version`)
+    : alone ? 'This branch is not online yet'
     : ahead > 0 && to === 'online' ? 'Not everything is online yet'
     : to === 'online' ? 'Everything is online' : 'Every change is kept';
   if (rail) {
@@ -161,10 +165,11 @@ export function PublishCard({ rail, said, unsaved, onSave, saveLabel, waiting, b
     return (
       <section className="publish-icons" aria-label="Your site online">
         {said && <p className="visually-hidden" role="status">{said}</p>}
+        {branch && <button className="ghost" aria-label={`Branch: ${branch.name}`} title={`On the branch “${branch.name}”. Click to switch`} onClick={branch.onOpen}><GitBranch size={17} /></button>}
         {unsaved > 0 && <button className="ghost" aria-label={saveLabel} title={saveLabel} onClick={onSave}><Save size={17} /></button>}
         {behind > 0 && onLatest && <button className="ghost" title={`Bring in ${count(behind, 'change')} from others`} aria-label={`Bring in ${count(behind, 'change')} from others`} disabled={busy} onClick={onLatest}><Download size={17} /><span className="badge" aria-hidden>{behind > 99 ? '99+' : behind}</span></button>}
         {canReview
-          ? <button className="ghost" aria-label={`${text}. ${to === 'online' ? 'Review and publish' : 'Review and keep a version'}`} title={`${text}. Click to look at ${waiting === 1 ? 'it' : 'them'}`} onClick={onReview}><Icon size={18} />{waiting > 0 && <span className="badge" aria-hidden>{waiting > 99 ? '99+' : waiting}</span>}</button>
+          ? <button className="ghost" aria-label={`${text}. ${to === 'online' ? 'Review and publish' : 'Review and keep a version'}`} title={`${text}. Click to look at ${waiting > 1 ? 'them' : 'it'}`} onClick={onReview}><Icon size={18} />{waiting > 0 && <span className="badge" aria-hidden>{waiting > 99 ? '99+' : waiting}</span>}</button>
           : <span className="ghost" role="img" aria-label={text} title={text}><Icon size={18} /></span>}
       </section>
     );
@@ -180,6 +185,7 @@ export function PublishCard({ rail, said, unsaved, onSave, saveLabel, waiting, b
       </div>
       {behind > 0 && onLatest && <button className="button" disabled={busy} onClick={onLatest}>Bring in {count(behind, 'change')} from others</button>}
       {!open && to !== 'none' && mine && <button className="button accent" onClick={onReview}>{to === 'online' ? 'Review and publish' : 'Review and keep a version'}</button>}
+      {branch && <button className="branch" aria-label={`Branch: ${branch.name}`} title="Switch to another branch, or make one" onClick={branch.onOpen}><GitBranch size={14} aria-hidden /> <span className="grow">{branch.name}</span> <ChevronsUpDown size={13} aria-hidden /></button>}
     </section>
   );
 }

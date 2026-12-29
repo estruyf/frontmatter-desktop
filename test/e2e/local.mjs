@@ -1003,6 +1003,69 @@ const scenarios = {
     assert.equal(site.config.naming.preserveCasing, true);
   },
 
+  async 'cards: other fields, a button, and a script of my own that draws a part'(t) {
+    const { page } = t;
+    await page.getByRole('button', { name: 'Cards', exact: true }).click();
+    const card = page.locator('.cards > li', { hasText: 'Our country loaf' });
+    await card.locator('.card-tag', { hasText: 'sourdough' }).waitFor();
+    await tab(t, 'Site settings');
+    await part(t, 'Cards');
+    const example = page.getByRole('complementary', { name: 'Example' });
+    await example.locator('time').waitFor();
+    // The example follows before anything is saved.
+    await page.getByLabel('Text under it').selectOption('Nothing');
+    await example.locator('.page-text').waitFor({ state: 'detached' });
+    await page.getByLabel('Tags', { exact: true }).selectOption('Nothing');
+    await page.getByLabel('Show the date').uncheck();
+    await page.getByLabel('Show the status').uncheck();
+    assert.equal(await example.locator('time, .state, .card-tag').count(), 0);
+    const buttons = page.getByRole('region', { name: 'Buttons' });
+    const name = await buttons.locator('.switch span').first().innerText();
+    await buttons.getByRole('switch').first().check();
+    await example.locator('.card-scripts', { hasText: name }).waitFor();
+    await page.screenshot({ path: `${OUT}local-cards-settings.png`, fullPage: true });
+    // A script that draws the line under the card, made here.
+    const own = page.getByRole('region', { name: 'Draw it yourself' });
+    await own.getByRole('button', { name: 'Add a script' }).click();
+    await own.getByRole('button', { name: 'Make cards.js' }).click();
+    await own.getByText('Saved the script.').waitFor();
+    await own.getByLabel('What to draw').selectOption('The title');
+    await own.getByRole('button', { name: 'Add to the script' }).click();
+    assert.match(await own.getByLabel('Code').inputValue(), /getCardFooter[\s\S]*getCardTitle/);
+    await own.getByRole('button', { name: 'Already in the script' }).waitFor();
+    await own.getByRole('button', { name: 'Save the script' }).click();
+    await own.getByText('Saved the script.').waitFor();
+    await own.screenshot({ path: `${OUT}local-cards-script.png` });
+    await page.getByRole('button', { name: 'Save…' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click();
+    await page.getByRole('dialog').waitFor({ state: 'detached' });
+    const settings = parseJsonc(read(t, 'frontmatter.json'));
+    assert.deepEqual(['card.fields.description', 'cardTags', 'card.fields.date', 'card.fields.state', 'card.fields.title'].map((k) => settings[`frontMatter.dashboard.content.${k}`]), [null, null, false, false, undefined]);
+    assert.deepEqual(settings['frontMatter.extensibility.scripts'], ['[[workspace]]/.frontmatter/ui/cards.js']);
+    // It only runs once the folder is trusted.
+    await page.getByRole('button', { name: 'Trust this folder' }).click();
+    await tab(t, 'Pages');
+    await card.locator('.external-title strong').waitFor();
+    assert.match(await card.locator('.external-footer').innerText(), /loaf/);
+    assert.equal(await card.locator('.page-text, .card-tag, time').count(), 0);
+    await page.screenshot({ path: `${OUT}local-cards.png` });
+    await card.getByRole('group', { name: /^Scripts for/ }).getByRole('button', { name }).click();
+    await page.getByRole('dialog').getByText(name).first().waitFor();
+    // The button follows when the script gets another name.
+    await page.getByRole('dialog').getByRole('button', { name: /^(Close|Done|Cancel)$/ }).first().click();
+    await page.getByRole('dialog').waitFor({ state: 'detached' });
+    await tab(t, 'Site settings');
+    await part(t, 'Scripts');
+    await page.getByLabel('Name', { exact: true }).fill('');
+    await page.getByLabel('Name', { exact: true }).fill('Another name');
+    await part(t, 'Cards');
+    await page.getByRole('button', { name: 'Save…' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click();
+    await page.getByRole('dialog').waitFor({ state: 'detached' });
+    await tab(t, 'Pages');
+    await card.getByRole('group', { name: /^Scripts for/ }).getByRole('button', { name: 'Another name' }).waitFor();
+  },
+
   async 'extensibility: also when the site is chosen on the first screen, and after a failed download'(t) {
     const { page, context, app } = t;
     await app.registry.trust(app.id, true);
@@ -2994,6 +3057,120 @@ const scenarios = {
     await page.getByLabel('Title *').waitFor();
   },
 
+  async 'media: sound and PDFs are there too'(t) {
+    const { page } = t;
+    await tab(t, 'Media');
+    await page.getByLabel('Upload').setInputFiles([{ name: 'Price list.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\n') }, { name: 'talk.mp3', mimeType: 'audio/mpeg', buffer: Buffer.from('ID3') }]);
+    await page.getByText('Added 2 files.').waitFor();
+    assert.ok(existsSync(join(t.folder, 'public/Price-list.pdf')) && existsSync(join(t.folder, 'public/talk.mp3')));
+    await page.getByRole('button', { name: 'Price-list.pdf' }).click();
+    const side = page.getByRole('complementary', { name: 'Price-list.pdf' });
+    assert.equal(await side.getByLabel(/What is in the picture/).count(), 0);
+    await page.screenshot({ path: `${OUT}local-media-pdf.png` });
+    await side.getByRole('button', { name: 'Open', exact: true }).click();
+    await page.waitForTimeout(200);
+    assert.match(t.launched.at(-1).args.join(' '), /public\/Price-list\.pdf$/);
+    await page.getByRole('button', { name: 'talk.mp3' }).click();
+    await page.locator('audio').waitFor();
+    await page.screenshot({ path: `${OUT}local-media-audio.png` });
+    const types = await page.evaluate(async () => {
+      const src = document.querySelector('audio').getAttribute('src');
+      const get = async (path) => (await fetch(src.replace('talk.mp3', path))).headers.get('content-type');
+      return [await get('talk.mp3'), await get('Price-list.pdf')];
+    });
+    assert.deepEqual(types, ['audio/mpeg', 'application/pdf']);
+    // Anything else can be a program, so it is not opened.
+    const refused = await page.evaluate(async () => (await fetch('/api/local/show', { method: 'POST', body: JSON.stringify({ repo: new URLSearchParams(location.search).get('repo').split('/')[1], path: 'package.json', open: true }) })).status);
+    assert.ok([400, 404].includes(refused));
+    // In a page it is a link, and it follows when the file gets another name.
+    await tab(t, 'Pages');
+    await openLoaf(t);
+    await append(t, '\n\n');
+    await page.getByRole('button', { name: 'Insert image' }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByLabel('Search files').fill('price');
+    await dialog.getByRole('button', { name: 'Price-list.pdf' }).click();
+    const add = page.getByRole('dialog', { name: 'Add this PDF' });
+    await add.getByLabel('Text of the link').fill('Our prices');
+    await add.getByRole('button', { name: 'Insert' }).click();
+    await save(t);
+    assert.match(read(t, LOAF), /\n\[Our prices\]\(\/Price-list\.pdf\)/);
+    await tab(t, 'Media');
+    await page.getByRole('button', { name: 'Price-list.pdf' }).click();
+    await side.getByRole('button', { name: 'Rename' }).click();
+    await page.getByRole('dialog').getByLabel('Name').fill('prices');
+    await page.getByRole('dialog').getByRole('button', { name: 'Rename' }).click();
+    await page.getByText('It is now prices.pdf. Updated in 1 file.').waitFor();
+    assert.match(read(t, LOAF), /\(\/prices\.pdf\)/);
+    // The field for an image still offers only images.
+    await tab(t, 'Pages');
+    await openLoaf(t);
+    await page.getByRole('button', { name: 'Choose image' }).or(page.getByRole('button', { name: 'Replace' })).first().click();
+    assert.equal(await page.getByRole('dialog').getByRole('button', { name: /prices\.pdf|talk\.mp3/ }).count(), 0);
+  },
+
+  async 'branches: make one, work on it, and go back'(t) {
+    const { page } = t;
+    const on = () => git(t.folder, 'branch', '--show-current').trim();
+    await openLoaf(t);
+    await append(t, '\nFor the summer.');
+    await save(t);
+    await page.getByRole('button', { name: 'Branch: main' }).click();
+    let dialog = page.getByRole('dialog', { name: 'Branches' });
+    await dialog.getByText('You are here').waitFor();
+    await dialog.getByLabel('New branch…').check();
+    await dialog.getByLabel('Name').fill('main');
+    await dialog.getByText('There already is a branch with this name.').waitFor();
+    await dialog.getByLabel('Name').fill('Summer redesign');
+    await dialog.getByText('summer-redesign').waitFor();
+    await page.screenshot({ path: `${OUT}local-branch-new.png` });
+    await dialog.getByRole('button', { name: 'Make and switch' }).click();
+    await page.getByRole('button', { name: 'Branch: summer-redesign' }).waitFor();
+    await dialog.waitFor({ state: 'detached' });
+    assert.equal(on(), 'summer-redesign');
+    assert.match(read(t, LOAF), /For the summer/);
+    // Published next to the site: the main branch stays as it was.
+    const form = await publishing(t);
+    await page.getByText('Publishing puts them on “summer-redesign”').waitFor();
+    await page.screenshot({ path: `${OUT}local-branch-publish.png` });
+    await form.getByRole('button', { name: /^Publish/ }).click();
+    await page.getByRole('main').getByText(/^Published 1 change/).waitFor();
+    const remote = join(t.folder, '..', 'site.git');
+    assert.match(git(remote, 'show', `summer-redesign:${LOAF}`), /For the summer/);
+    assert.doesNotMatch(git(remote, 'show', `main:${LOAF}`), /For the summer/);
+    // Going back with a change in the same page: it can't go along, so a version of it stays.
+    await tab(t, 'Pages');
+    await openLoaf(t);
+    await append(t, ' And more.');
+    await page.getByRole('button', { name: 'Branch: summer-redesign' }).click();
+    dialog = page.getByRole('dialog', { name: 'Branches' });
+    await dialog.getByText('Something is not saved yet').waitFor();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await save(t);
+    await page.getByRole('button', { name: 'Branch: summer-redesign' }).click();
+    await dialog.getByRole('radio', { name: /^main/ }).check();
+    await dialog.getByRole('button', { name: 'Switch' }).click();
+    await dialog.getByText(/Nothing was switched/).waitFor();
+    assert.equal(on(), 'summer-redesign');
+    await dialog.getByRole('radio', { name: /^Keep it on/ }).check();
+    await page.screenshot({ path: `${OUT}local-branch-keep.png` });
+    await dialog.getByRole('button', { name: 'Switch' }).click();
+    await page.getByRole('button', { name: 'Branch: main' }).waitFor();
+    assert.equal(on(), 'main');
+    assert.doesNotMatch(read(t, LOAF), /For the summer/);
+    // The page that is open is the one of this branch.
+    await page.locator('.cm-content').waitFor();
+    assert.doesNotMatch(await page.locator('.cm-content').innerText(), /For the summer/);
+    // Also from the list of commands.
+    await page.keyboard.press('ControlOrMeta+p');
+    await page.getByRole('combobox', { name: 'Go to a page' }).fill('switch branch');
+    await page.keyboard.press('Enter');
+    await dialog.getByRole('radio', { name: /^summer-redesign/ }).check();
+    await dialog.getByRole('button', { name: 'Switch' }).click();
+    await page.getByRole('button', { name: 'Branch: summer-redesign' }).waitFor();
+    assert.match(read(t, LOAF), /And more/);
+  },
+
   async 'media: files dropped from outside, and images moved to a folder'(t) {
     const { page } = t;
     await tab(t, 'Media');
@@ -4122,6 +4299,7 @@ const options = {
     },
     patch: (text) => text.replace('{', '{\n  "frontMatter.config.dynamicFilePath": "./frontmatter.config.js",'),
   },
+  'branches: make one, work on it, and go back': { remote: true },
   'publish: saved changes go to the repository': { remote: true },
   'publish: look at each change, leave one out, undo one': { remote: true },
   'changes: all of them on a page, for when there are many': { remote: true },

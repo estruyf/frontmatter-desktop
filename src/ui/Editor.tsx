@@ -5,9 +5,9 @@ import { folderFor } from '../core/config';
 import { createSlug, previewPath } from '../core/create';
 import { contentTypeFor, draftState, missingRequired } from '../core/fields';
 import { frontMatterHead, parseFile, sameValue, updateFile } from '../core/frontmatter';
-import { imageMarkdown, imageValue, mediaFolders, resolveImage, uploadPath } from '../core/media';
+import { fileMarkdown, imageMarkdown, imageValue, mediaFolders, resolveImage, uploadPath } from '../core/media';
 import { translationsOf } from '../core/move';
-import { basename, isUploadable, isVideo } from '../core/paths';
+import { basename, isImage, isUploadable } from '../core/paths';
 import { rebase } from '../core/rebase';
 import { scriptsFor } from '../core/scripts';
 import { type FoundSnippet, forPage } from '../core/snippetFind';
@@ -121,7 +121,7 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
   /** The two versions are looked at side by side. */
   const [combining, setCombining] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
-  const [choosing, setChoosing] = useState<{ done: (picked: Picked) => void; videos: boolean } | null>(null);
+  const [choosing, setChoosing] = useState<{ done: (picked: Picked) => void; all: boolean } | null>(null);
   // Several images dropped at once are asked about one after the other.
   const [adding, setAdding] = useState<Array<{ picked: Picked; insert: InsertText; preferred?: Snippet; selection?: string }>>([]);
   const [snippet, setSnippet] = useState<{ selection: string; insert: InsertText; /** One that is in the text already. */ change?: FoundSnippet } | null>(null);
@@ -396,7 +396,7 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
 
   const addUpload = async (file: File, folder = folders.preferred): Promise<Picked> => {
     const name = file.name && isUploadable(file.name) ? file.name : `image.${file.type.split('/')[1]?.replace('jpeg', 'jpg')}`;
-    checkUpload(name, file.size);
+    checkUpload(name, file.size, !!site.local);
     const base64 = await toBase64(file);
     // Two images dropped together are both still unknown to the site, hence `reserved`.
     const target = uploadPath(folder, name, (p) => exists(p) || reserved.current.has(p));
@@ -414,7 +414,7 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
       const found = resolveImage(value, path, config, exists);
       return found && urlOf(found);
     },
-    choose: (done, videos = false) => setChoosing({ done, videos }),
+    choose: (done, all = false) => setChoosing({ done, all }),
     add: addUpload,
   };
 
@@ -775,7 +775,7 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
                 setAdding((list) => [...list, { picked, insert }]);
               } else {
                 const alt = picked.meta?.alt || picked.meta?.caption;
-                insert(isVideo(picked.path) ? `[${alt || basename(picked.path)}](${picked.value.replace(/ /g, '%20')})` : imageMarkdown(picked.value, alt));
+                insert(isImage(picked.path) ? imageMarkdown(picked.value, alt) : fileMarkdown(picked.value, picked.meta?.title || alt || basename(picked.path)));
               }
             }} onMakeSnippet={onSnippet} onSnippet={config.snippets.length > 0 || onSnippet ? (selection, insert) => setSnippet({ selection, insert }) : undefined} onChangeSnippet={(found, replace) => setSnippet({ selection: '', change: found, insert: (text, wrapped) => {
               if (!replace(wrapped ?? text)) {
@@ -914,8 +914,8 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
         )}
         {choosing && (
           <MediaDialog
-            images={[...pending.keys(), ...shas.keys()].filter((p) => choosing.videos || !isVideo(p)).map((p) => ({ path: p, url: urlOf(p) }))}
-            videos={choosing.videos}
+            images={[...pending.keys(), ...shas.keys()].filter((p) => choosing.all || isImage(p)).map((p) => ({ path: p, url: urlOf(p) }))}
+            all={choosing.all}
             folders={[...new Set([...folders.folders, ...stored<string[]>(foldersKey(site), [])])]}
             preferred={folders.preferred}
             onClose={() => setChoosing(null)}

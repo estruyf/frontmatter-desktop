@@ -1,11 +1,11 @@
-import { CheckSquare, Copy, Crop, Folder, FolderOpen, FolderPlus, Pencil, Play, Puzzle, Trash2, TriangleAlert, Upload as UploadIcon, X } from 'lucide-react';
+import { CheckSquare, Copy, Crop, Download, ExternalLink, Folder, FolderOpen, FolderPlus, Pencil, Play, Puzzle, Trash2, TriangleAlert, Upload as UploadIcon, X } from 'lucide-react';
 import { type DragEvent, type RefObject, useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_CONTENT_TYPE } from '../core/config';
 import { holdsMedia, imageValue, listFolder, mediaFields, mediaTop, newFolder, uploadPath } from '../core/media';
 import { pageOf } from '../core/list';
-import { basename, dirname, isInside, isVideo, join } from '../core/paths';
+import { basename, dirname, isAudio, isImage, isInside, isPdf, isVideo, join, mediaNoun } from '../core/paths';
 import type { FileChange, MediaMeta, Site } from '../core/types';
-import { assetUrl, getUses, moveMedia, renameMedia, saveAll, saveFiles, setMediaMeta, showInFolder } from './api';
+import { assetUrl, getUses, moveMedia, openPdf, renameMedia, saveAll, saveFiles, setMediaMeta, showInFolder } from './api';
 import { filesIn } from './FolderMenu';
 import type { PendingRun } from './App';
 import type { ListQuery, OnQuery } from './ContentList';
@@ -18,7 +18,7 @@ import { foldersKey } from './remember';
 import { SelectionBar, useSelection } from './Selection';
 import { mediaIndex, type Saved, store, stored } from './site';
 import { MediaInsert } from './SnippetsView';
-import { Thumb } from './Thumb';
+import { MediaIcon, Thumb } from './Thumb';
 
 interface Props {
   site: Site;
@@ -105,7 +105,7 @@ export function MediaView({ site, query, onQuery, onSaved, canRun, onRun, unsave
     try {
       const changes: FileChange[] = [];
       for (const file of files) {
-        checkUpload(file.name, file.size);
+        checkUpload(file.name, file.size, !!site.local);
         const path = uploadPath(target, file.name, (p) => index.has(p) || changes.some((c) => c.path === p));
         changes.push({ path, baseSha: null, base64: await toBase64(file) });
       }
@@ -254,7 +254,7 @@ export function MediaView({ site, query, onQuery, onSaved, canRun, onRun, unsave
       {shown.length === 0 && folders.length === 0 && (
         words ? <p className="hint">Nothing matches.</p> : (
           <div className="stack">
-            <p className="hint">{site.media.length ? 'This folder is empty.' : 'This site has no images or videos yet.'}{empty.includes(folder) && (site.local ? ' It is made with the first file you upload here.' : ' It is saved to GitHub with the first file you upload here, because Git doesn’t keep empty folders.')}</p>
+            <p className="hint">{site.media.length ? 'This folder is empty.' : 'This site has no images or other media yet.'}{empty.includes(folder) && (site.local ? ' It is made with the first file you upload here.' : ' It is saved to GitHub with the first file you upload here, because Git doesn’t keep empty folders.')}</p>
             {empty.includes(folder) && <div><button className="button" onClick={() => (keepFolders(added.filter((f) => f !== folder)), openFolder(crumbs.at(-2) ?? top))}><Trash2 size={14} /> Remove folder</button></div>}
           </div>
         )
@@ -385,7 +385,7 @@ function FolderDialog({ parent, existing, onCreate, onClose }: { parent: string;
   );
 }
 
-/** One image: what it shows, where it is used and what can be done with it. */
+/** One image or other file: what it shows, where it is used and what can be done with it. */
 function ImagePanel({ site, path, onSaved, onClose, canRun, onRun, unsaved, onOpenPage, onReload, onRenamed, mayLeave }: Props & { path: string; onClose: () => void; onRenamed: (path: string, said: string) => void; mayLeave: RefObject<() => boolean> }) {
   const [size, setSize] = useState('');
   const [copied, setCopied] = useState(false);
@@ -397,6 +397,7 @@ function ImagePanel({ site, path, onSaved, onClose, canRun, onRun, unsaved, onOp
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [said, setSaid] = useState('');
+  const noun = mediaNoun(path);
   const sha = mediaIndex(site).get(path)!;
   const value = imageValue(path, '', DEFAULT_CONTENT_TYPE, { ...site.config, staticRelative: false });
   const meta = site.media.find((m) => m.path === path)?.meta;
@@ -411,7 +412,7 @@ function ImagePanel({ site, path, onSaved, onClose, canRun, onRun, unsaved, onOp
   const snippets = site.config.snippets.filter((s) => s.isMediaSnippet);
   const scripts = canRun ? site.config.scripts.filter((s) => s.type === 'mediaFile') : [];
   const page = (p: string) => site.pages.find((x) => x.path === p);
-  const leave = () => !edited || confirm('Leave this image without saving its details?');
+  const leave = () => !edited || confirm(`Leave this ${noun} without saving its details?`);
   mayLeave.current = leave;
   useEffect(() => () => {
     mayLeave.current = () => true;
@@ -431,6 +432,10 @@ function ImagePanel({ site, path, onSaved, onClose, canRun, onRun, unsaved, onOp
         <div className="media-shown">
           {isVideo(path) ? (
             <video src={assetUrl(site, path, sha)} controls />
+          ) : isAudio(path) ? (
+            <div className="media-sound"><MediaIcon path={path} /><audio src={assetUrl(site, path, sha)} controls /></div>
+          ) : !isImage(path) ? (
+            <div className="film"><MediaIcon path={path} size={36} /></div>
           ) : (
             <img src={assetUrl(site, path, sha)} alt="" onLoad={(e) => setSize(`${e.currentTarget.naturalWidth} × ${e.currentTarget.naturalHeight}`)} />
           )}
@@ -462,7 +467,7 @@ function ImagePanel({ site, path, onSaved, onClose, canRun, onRun, unsaved, onOp
                 </label>
               );
             })}
-            {edited && <p className="hint">Used when you add this image to a page. Pages that have it already stay as they are.</p>}
+            {edited && <p className="hint">Used when you add this {noun} to a page. Pages that have it already stay as they are.</p>}
             {(edited || said) && <div className="row">{edited && <button className="button primary" disabled={busy}>Save details</button>}<span role="status" className="saved">{said}</span></div>}
           </form>
         )}
@@ -478,6 +483,9 @@ function ImagePanel({ site, path, onSaved, onClose, canRun, onRun, unsaved, onOp
           </section>
         )}
         <div className="media-actions">
+          {isPdf(path) && (local
+            ? <button className="ghost" onClick={() => void openPdf(site, path).catch((x: Error) => setError(x.message))}><ExternalLink size={15} aria-hidden /> Open</button>
+            : <a className="ghost" href={assetUrl(site, path, sha)} download={basename(path)}><Download size={15} aria-hidden /> Download</a>)}
           <button className="ghost" onClick={() => void navigator.clipboard.writeText(value).then(() => setCopied(true))}><Copy size={15} aria-hidden /> {copied ? 'Copied' : 'Copy path'}</button>
           {snippets.length > 0 && <button className="ghost" onClick={() => setAsSnippet(true)}><Puzzle size={15} aria-hidden /> Copy as snippet</button>}
           {site.canPush && canCrop(path) && <button className="ghost" onClick={() => setCropping(true)}><Crop size={15} aria-hidden /> Crop</button>}
@@ -508,7 +516,7 @@ function ImagePanel({ site, path, onSaved, onClose, canRun, onRun, unsaved, onOp
           onClose={() => setRenaming(false)}
           onConfirm={async () => {
             if (edited) {
-              throw new Error('Save the details of this image first.');
+              throw new Error('Save its details first.');
             }
             if (busyPages.length > 0) {
               throw new Error(`Save your changes first in: ${busyPages.map((p) => (page(p) ? summarise(page(p)!, site).title : p)).join(', ')}.`);
@@ -534,7 +542,7 @@ function ImagePanel({ site, path, onSaved, onClose, canRun, onRun, unsaved, onOp
             onSaved(files);
           }}
         >
-          <p>{uses?.length ? `${uses.length === 1 ? '1 file still shows' : `${uses.length} files still show`} this image, and will have an empty spot.` : uses ? 'No page or data file shows this image. The design of your site was not checked.' : 'Pages that show this image will have an empty spot.'} {site.local ? 'The file is removed from the folder. One you never published can’t be brought back.' : 'The file stays in the history of the repository.'}</p>
+          <p>{uses?.length ? `${uses.length === 1 ? '1 file still shows' : `${uses.length} files still show`} this ${noun}, and will have an empty spot.` : uses ? `No page or data file shows this ${noun}. The design of your site was not checked.` : `Pages that show this ${noun} will have an empty spot.`} {site.local ? 'The file is removed from the folder. One you never published can’t be brought back.' : 'The file stays in the history of the repository.'}</p>
         </Confirm>
       )}
     </>

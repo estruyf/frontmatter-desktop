@@ -9,7 +9,7 @@ import { ChooseAll, ConfirmUndo, Describe, FileChanges, LISTED, MoreChanges, NoC
 export function ChangesView({ said, onOpen, onLost, ...props }: SyncProps & { said: string; onOpen: (path: string) => void; onLost: (error: ApiError) => void }) {
   const { site, unsaved } = props;
   const sync = useSync({ ...props, onLost });
-  const { state, setState, error, changes, left, busy, working, remote } = sync;
+  const { state, setState, error, changes, left, busy, working, remote, main } = sync;
   const shown = changes.slice(0, LISTED);
   const [wanted, setWanted] = useState('');
   /** The first one that goes along, until someone chooses. */
@@ -79,7 +79,7 @@ export function ChangesView({ said, onOpen, onLost, ...props }: SyncProps & { sa
           {state && <Describe sync={sync} />}
           <SyncError sync={sync} />
           <SyncButton sync={sync} />
-          {remote && changes.length > 0 && <p className="hint">Your site shows the changes once it is built again.</p>}
+          {remote && changes.length > 0 && (!main?.base || main.base === main.branch) && <p className="hint">Your site shows the changes once it is built again.</p>}
         </form>
         {current && (
           <section key={current.path} className="sheet changes-file" aria-label={current.path}>

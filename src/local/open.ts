@@ -62,3 +62,8 @@ export async function show(root: string, file: string | null, run: Launch = laun
   }
   return run('xdg-open', [file ? dirname(file) : root], root);
 }
+
+/** Open a file in the program this computer has for it. Only for files that can't be a program. */
+export async function openFile(root: string, file: string, run: Launch = launch, platform: NodeJS.Platform = process.platform): Promise<void> {
+  return run(platform === 'darwin' ? 'open' : platform === 'win32' ? 'explorer.exe' : 'xdg-open', [file], root);
+}

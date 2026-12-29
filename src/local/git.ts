@@ -79,6 +79,18 @@ export function parseStatus(out: string): Pick<GitRepoState, 'branch' | 'upstrea
   return state;
 }
 
+/** The place a repository publishes to; '' for none. */
+export async function remoteOf(cwd: string): Promise<string> {
+  const names = (await run(cwd, ['remote'])).out.split('\n').map((l) => l.trim()).filter(Boolean);
+  return names.includes('origin') ? 'origin' : names[0] ?? '';
+}
+
+/** Versions that are on no branch would be left behind by switching, where nobody finds them. */
+export async function hasLoose(cwd: string): Promise<boolean> {
+  const loose = await run(cwd, ['rev-list', '--count', 'HEAD', '--not', '--branches', '--remotes']);
+  return !loose.ok || Number(loose.out.trim()) > 0;
+}
+
 /** A renamed file is one that is gone and one that is new, so that either can be left out. */
 export async function repoState(root: string, path: string): Promise<GitRepoState | null> {
   const cwd = join(root, path);
@@ -86,10 +98,11 @@ export async function repoState(root: string, path: string): Promise<GitRepoStat
   if (!status.ok) {
     return null;
   }
-  const [remote, dir] = await Promise.all([run(cwd, ['remote']), run(cwd, ['rev-parse', '--absolute-git-dir'])]);
+  const [remote, dir] = await Promise.all([remoteOf(cwd), run(cwd, ['rev-parse', '--absolute-git-dir'])]);
+  const base = remote && (await run(cwd, ['symbolic-ref', '-q', `refs/remotes/${remote}/HEAD`])).out.trim().slice(`refs/remotes/${remote}/`.length);
   const gitDir = dir.out.trim();
   const busy = !gitDir ? null : existsSync(join(gitDir, 'MERGE_HEAD')) ? 'merge' : existsSync(join(gitDir, 'rebase-merge')) || existsSync(join(gitDir, 'rebase-apply')) ? 'rebase' : null;
-  return { path, ...parseStatus(status.out), remote: remote.out.trim() !== '', busy };
+  return { path, ...parseStatus(status.out), remote: remote !== '', ...(base && { base }), busy };
 }
 
 /** What Git knows about the folder. With `fetch`, it first asks the place it publishes to. */
@@ -160,9 +173,7 @@ export async function onBranch(root: string, now: GitRepoState, rules: GitRules)
   if (!branch) {
     throw new GitError(`${name} is not on a branch, so it can't be kept up to date. ${path ? `Set “git.submodule.branch” in the settings, or check out a branch in “${path}”.` : 'Check out a branch first.'}`);
   }
-  // Versions that are on no branch would be left behind by switching, where nobody finds them.
-  const loose = await run(cwd, ['rev-list', '--count', 'HEAD', '--not', '--branches', '--remotes']);
-  if (!loose.ok || Number(loose.out.trim()) > 0) {
+  if (await hasLoose(cwd)) {
     throw new GitError(`${name} has versions that are on no branch. Put them on “${branch}” in a Git program first, so they don't get lost.`);
   }
   const out = await run(cwd, ['checkout', branch]);
@@ -384,7 +395,7 @@ export async function sync(root: string, rules: GitRules, message: string, chose
     if (now.remote && push) {
       const fresh = await repoState(root, path);
       if (fresh && fresh.branch && (!fresh.upstream || fresh.ahead > 0)) {
-        const remote = (await run(cwd, ['remote'])).out.split('\n')[0].trim();
+        const remote = await remoteOf(cwd);
         const pushed = await run(cwd, fresh.upstream ? ['push'] : ['push', '-u', remote, fresh.branch], NETWORK);
         if (!pushed.ok) {
           throw new GitError(explain(`${name} could not be published`, pushed));

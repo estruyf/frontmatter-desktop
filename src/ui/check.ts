@@ -7,7 +7,7 @@ import { type Fit, fitOf } from '../core/fits';
 import { parseDate } from '../core/dates';
 import { asList, contentTypeFor, isEmpty, missingRequired } from '../core/fields';
 import { resolveImage } from '../core/media';
-import { dirname, extname, isMedia, join } from '../core/paths';
+import { dirname, extname, isAudio, isMedia, isPdf, join } from '../core/paths';
 import { readability, type Readability, sentencesIn, wordsIn } from '../core/readability';
 import type { FrontMatterData, PageFile, Site } from '../core/types';
 import { summarise } from './ContentList';
@@ -187,6 +187,11 @@ export function checkPage(site: Site, path: string, data: FrontMatterData, body:
     if (image || isMedia(file)) {
       if (isMedia(file) && !resolveImage(url, path, config, exists)) {
         // An alias such as `@images/` is something only the site itself can follow.
+        if (!image && (isAudio(file) || isPdf(file))) {
+          // The site can make one by itself, or send visitors on.
+          say('info', `This file is not under Media, so check the link yourself: ${short(file)}`, at);
+          continue;
+        }
         say(/^[@~]/.test(file) ? 'info' : 'bad', /^[@~]/.test(file) ? `This image can’t be checked here: ${short(file)}` : `This image is not in the site: ${short(file)}`, at);
       }
       continue;
@@ -201,7 +206,7 @@ export function checkPage(site: Site, path: string, data: FrontMatterData, body:
       continue;
     }
     if (extension && !/^html?$/.test(extension)) {
-      // Another kind of file, such as a PDF: the list of files here has only images.
+      // Another kind of file, such as a ZIP: those are not in the list of files here.
       continue;
     }
     let address = file;

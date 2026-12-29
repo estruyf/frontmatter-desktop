@@ -11,6 +11,7 @@ import { AiProvider } from './ai';
 import { ApiError, getGit, getPage, getSite, pullGit, saveFiles, type Ref, signOut, type SyncStep, trustFolder } from './api';
 import { AppSettings, THEME_NAMES } from './AppSettings';
 import { saveWaiting } from './autosave';
+import { BranchDialog } from './BranchDialog';
 import { Boundary } from './Boundary';
 import { CalendarView } from './CalendarView';
 import { ChangesView } from './ChangesView';
@@ -128,6 +129,7 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
       return () => clearTimeout(timer);
     }
   }, [pulled]);
+  const [branching, setBranching] = useState(false);
   const [pullError, setPullError] = useState<ApiError | null>(null);
   const [stale, setStale] = useState('');
   // Kept per file, so moving between files never loses work.
@@ -627,6 +629,11 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
     setPublished('');
     void saveWaiting().then(() => go({ repo, branch, view: 'combine' }));
   };
+  /** What was typed a moment ago belongs to the branch it was typed on. */
+  const toBranches = () => {
+    setAround(false);
+    void saveWaiting().then(() => setBranching(true));
+  };
   const newPage = () => {
     setAround(false);
     setCreating(true);
@@ -709,6 +716,7 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
       ...(from.canPush ? [{ id: 'new', label: 'New page', kind: 'Action', first: true, run: newPage }] : []),
       ...(from.local && git?.git ? [{ id: 'publish', label: 'Publish', kind: 'Action', hint: 'Look at your changes and send them', first: true, run: () => void showChanges() }] : []),
       ...(from.local && git?.repos.some((r) => r.remote) ? [{ id: 'latest', label: 'Get latest', kind: 'Action', hint: 'Bring in what others published', first: true, run: () => void getLatest(from) }] : []),
+      ...(from.local && git?.git ? [{ id: 'branch', label: 'Switch branch', kind: 'Action', hint: 'Or make a new one', first: true, run: toBranches }] : []),
       ...(data && workspace.available ? scriptsFor(from.config.scripts, contentTypeFor(data, file!, from.config)).map((s, i): Command => ({ id: `script ${i}`, label: s.title, kind: 'Script', hint: 'For this page', run: () => setRun({ script: s, targets: [{ path: file!, data }] }) })) : []),
       ...(from.local ? waysOut(from).map((w): Command => ({ id: `folder ${w.label}`, label: w.label, kind: 'Action', hint: from.local!.folder, run: () => void w.run().catch((e: Error) => setStale(e.message)) })) : []),
       ...SCREENS.filter(([id]) => id !== 'site' || workspace.available).map(([id, label]): Command => ({ id: `view ${id}`, label, kind: 'Screen', first: true, run: () => go({ repo, branch, view: id }) })),
@@ -732,6 +740,7 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
   };
   const behind = git?.repos.reduce((n, r) => n + r.behind, 0) ?? 0;
   const ahead = git?.repos.reduce((n, r) => n + (r.remote ? r.ahead : 0), 0) ?? 0;
+  const mainRepo = git?.repos.find((r) => r.path === '');
   const toPublish = git ? changesOf(git).length : 0;
   /** Pages save themselves, so only one that is not open can have something to save by hand. */
   const auto = !!site?.local && autosave === 'on';
@@ -781,6 +790,7 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
               busy={pulling}
               open={view === 'changes' && !file}
               onReview={() => (site.local ? void showChanges() : (setPublished(''), setPublishing(true)))}
+              branch={site.local && mainRepo ? { name: mainRepo.branch || 'No branch', alone: mainRepo.remote && !mainRepo.upstream && !!mainRepo.branch, onOpen: toBranches } : undefined}
               onLatest={site.local && git?.git && git.repos.some((r) => r.remote) ? () => void getLatest(site) : undefined}
             />
           )}
@@ -1028,6 +1038,19 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
       {choosing && site && (choosing === 'beside'
         ? <Palette name="Open beside" label="Which page do you want to read next to this one?" commands={toChoose(site, setBeside)} onClose={() => setChoosing(null)} />
         : <Palette name="Open a page" label="Which page do you want to open?" commands={toChoose(site, (path) => openTab(path, true))} onClose={() => setChoosing(null)} />)}
+      {branching && site?.local && (
+        <BranchDialog
+          site={site}
+          git={git}
+          unsaved={unsaved}
+          onSwitched={(state) => {
+            setGit(state);
+            // Every file can be another one now, also the settings: as if the site was just opened.
+            setAttempt((n) => n + 1);
+          }}
+          onClose={() => setBranching(false)}
+        />
+      )}
       {publishing && site && <PublishDialog site={site} changed={changed} onOpen={openFile} onPublished={onPublished} onClose={() => setPublishing(false)} />}
       {run && site && (
         <ScriptRun

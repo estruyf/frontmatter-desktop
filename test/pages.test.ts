@@ -45,6 +45,7 @@ const folder = (files: Record<string, string>) => {
 describe('checking a page', () => {
   it('finds links to pages that are not there, and leaves the others alone', () => {
     expect(said('[a](/blog/other) [b](/blog/first/#x) [c](https://example.com/blog/other/) [d](./second.md) [e](/) [f](mailto:a@b.c) [g]({{ link }}) [h](/files/a.pdf)', 'bad')).toEqual([]);
+    expect(said('[h](/files/a.pdf)', 'info')).toEqual(['This file is not under Media, so check the link yourself: /files/a.pdf']);
     expect(said('[a](/blog/gone)', 'bad')).toEqual(['You have no page at this address: /blog/gone']);
     expect(said('[a](https://example.com/blog/gone)', 'bad')).toHaveLength(1);
     expect(said('[a](./gone.md)', 'bad')).toEqual(['The page this links to is not there: ./gone.md']);

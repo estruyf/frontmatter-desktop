@@ -104,7 +104,7 @@ To add containers later, follow the steps above from the second domain on. The a
 - **If GitHub says “Resource not accessible by integration” when saving a draft**, check that the GitHub App installation includes the repository containing the page (including a submodule if applicable). Saving needs **Contents: Read and write** and a user with write access. After changing app permissions, the installation owner must approve the update on GitHub.
 - **Saving changes only what you changed.** Only the lines of an edited field are rewritten, so comments, order and quotes in the rest of the front matter stay. The text and new images go into the same commit.
 - **Nobody's work is overwritten.** If someone else changed the file, edits to different fields are combined. For the same field, or the text, you choose.
-- **Only content can be written.** The server accepts Markdown files, PNG, JPEG, GIF, WebP and AVIF images up to 8 MB, MP4 and WebM videos up to 15 MB, and the data files named in the site's settings. It refuses everything else, such as workflows and scripts. `frontmatter.json` can only be changed under Site settings and Snippets.
+- **Only content can be written.** The server accepts Markdown files, PNG, JPEG, GIF, WebP and AVIF images up to 8 MB, MP4 and WebM videos, sound files and PDFs up to 15 MB, and the data files named in the site's settings. It refuses everything else, such as workflows and scripts. `frontmatter.json` can only be changed under Site settings and Snippets.
 - **Changing settings leaves the rest of the file alone.** Comments and order stay, and you see the changed lines before you save. The server refuses a change that adds a script or another command, because those run on the computers of everyone who works on the site. Add them in VS Code.
 - **Astro's collections are read, not run.** The app parses `src/content.config.ts` and the local files it imports, and makes fields from the Zod schemas. What has no counterpart in a form is listed.
 - **A draft is a branch.** "Save draft" puts the page and its new images on a branch of their own, `frontmatter-drafts/<page>-<code>`, in the repository the page is in. Everyone who can open the site sees it as "Unpublished changes". Publishing commits the page to the site's branch and removes the draft. Draft commits say `[skip ci]`, so a GitHub workflow that runs on every push doesn't deploy them. Some hosts make a preview of every branch and may ignore that.
@@ -144,5 +144,5 @@ The plans are in [BACKLOG.md](BACKLOG.md).
 - Scripts that ask for Copilot (`promptCopilot`), and scripts that need Git history: the running copy has none.
 - Page folders with `{{placeholders}}`, and Hexo post asset folders.
 - More than 3000 content files, or content files over 1 MB: the rest is not listed.
-- Choosing a branch in the app. Adding `&branch=<name>` to the address works.
+- Choosing a branch in the hosted version. Adding `&branch=<name>` to the address works. The desktop app has a branch picker.
 - Local recovery covers pages, not unsaved settings or data files.

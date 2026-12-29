@@ -3,6 +3,7 @@
 // the extension. Nothing here evaluates repo content: dynamic (JavaScript) configuration
 // is reported as unsupported instead.
 
+import { readCards } from './cards';
 import { isTimeZone } from './dates';
 import { parse as parseJsonc, type ParseError } from 'jsonc-parser';
 import { languageName } from './languages';
@@ -246,6 +247,7 @@ export function buildConfig(configPath: string, files: Record<string, string>, d
     snippets: snippets(get('content.snippets')),
     wrapSnippets: get<boolean>('snippets.wrapper.enabled'),
     ...dataFiles(array(get('data.files')), array(get('data.folders')), array(get('data.types')), root),
+    cards: readCards(get),
     scripts: scripts(array(get('custom.scripts'))),
     postScripts: scripts(array(get('custom.scripts')), true).filter((s) => s.id && s.type === 'content'),
     templatesFolder: get<boolean>('templates.enabled') === false ? '' : join(root, stripWorkspace(get<string>('templates.folder') || '.frontmatter/templates')) ?? '',

@@ -180,6 +180,17 @@ export interface Terminal {
 }
 export type Platform = 'windows' | 'macos' | 'linux';
 
+/** What the cards under Pages show. A field name, '' for the usual one, or null for nothing. */
+export interface CardLook {
+  title: string | null;
+  description: string | null;
+  date: boolean;
+  state: boolean;
+  tags: string | null;
+  /** The scripts with a button on every card, by id or title. */
+  scripts: string[];
+}
+
 export interface SiteConfig {
   /** Folder holding frontmatter.json, repo-relative; '' at the repo root. */
   root: string;
@@ -212,6 +223,7 @@ export interface SiteConfig {
   preview: { path?: string; trailingSlash?: boolean };
   websiteHost?: string;
   startCommand?: string;
+  cards: CardLook;
   /** The site's own orders for the content list: `content.sorting`. */
   sorting: Array<{ id: string; title: string; name: string; order: 'asc' | 'desc'; type: 'string' | 'date' | 'number' }>;
   /** What the content list can be narrowed down by: `content.filters`. */
@@ -258,10 +270,29 @@ export interface GitRepoState {
   branch: string;
   remote: boolean;
   upstream: boolean;
+  /** The branch others get by default, usually the one the site is made from. Not always known. */
+  base?: string;
   ahead: number;
   behind: number;
   busy: 'merge' | 'rebase' | null;
   changes: GitChange[];
+}
+export interface Branch {
+  name: string;
+  /** On this computer. */
+  here: boolean;
+  /** Where the site publishes to. */
+  online: boolean;
+  /** When its last version was made. */
+  at: string;
+}
+/** The branches of the site (`path` is ''), or of a content folder in it. */
+export interface BranchList {
+  path: string;
+  /** '' when it is on none. */
+  current: string;
+  base?: string;
+  branches: Branch[];
 }
 /** One version of a file, as it was kept in Git. */
 export interface FileVersion {

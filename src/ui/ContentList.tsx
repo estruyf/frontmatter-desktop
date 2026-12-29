@@ -1,5 +1,6 @@
-import { CheckSquare, FileText, LayoutGrid, List, ListFilter, MoreHorizontal, Pin, Plus, X } from 'lucide-react';
+import { CheckSquare, FileText, LayoutGrid, List, ListFilter, MoreHorizontal, Pin, Play, Plus, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { cardWords, hasButton } from '../core/cards';
 import { folderFor } from '../core/config';
 import { createSlug } from '../core/create';
 import { isDateOnly, parseDate, toInput } from '../core/dates';
@@ -14,7 +15,8 @@ import { saveAll, searchText, smallUrl } from './api';
 import type { PendingRun } from './App';
 import { BulkEdit } from './BulkEdit';
 import { Confirm } from './Confirm';
-import { type CardPart, CardSlot, useHasCards } from './extensibility';
+import { useHasCards } from './extensibility';
+import { PageCard, PartOfCard } from './PageCard';
 import { type Move, MovePage, PageMenu } from './PageActions';
 import { Pager } from './Pager';
 import { SelectionBar, useSelection } from './Selection';
@@ -36,7 +38,7 @@ export function summarise(page: PageFile, site: Site) {
 }
 
 /** What the extension hands a site's card script: the front matter, with these always set. */
-function cardData(p: ReturnType<typeof read>, site: Site): Record<string, unknown> {
+export function cardData(p: ReturnType<typeof read>, site: Site): Record<string, unknown> {
   const { naming } = site.config;
   const file = site.local ? `${site.local.folder}/${p.path}` : p.path;
   return {
@@ -75,6 +77,7 @@ function read(page: PageFile, site: Site) {
   const title = String(data[config.seo.titleField] || data.title || name);
   const description = typeof data[config.seo.descriptionField] === 'string' ? String(data[config.seo.descriptionField]) : '';
   const [tags, categories] = [collect(namesOf('tags'), 'tags'), collect(namesOf('categories'), 'categories')];
+  const card = cardWords({ title, description, tags, categories, data }, config.cards);
   return {
     path: page.path,
     data,
@@ -94,7 +97,9 @@ function read(page: PageFile, site: Site) {
     others: translationsOf(page.path, config),
     tags,
     categories,
-    words: [title, description, page.path, ...tags, ...categories].join(' ').toLowerCase(),
+    /** What it is called in the list, where the site can have another field for that. */
+    card,
+    words: [title, description, card.title, card.description, page.path, ...tags, ...categories].join(' ').toLowerCase(),
   };
 }
 
@@ -274,10 +279,11 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, offli
     ...own.filter((f) => f.value).map((f) => ({ what: `${f.title}: ${f.value}`, off: { by: withOwn(f.name, '') } })),
   ];
   const footers = useHasCards('Footer');
-  /** A part of a card that a script of the site can draw. */
-  const slot = (part: CardPart, p: (typeof pages)[number], children?: React.ReactNode) =>
-    <CardSlot part={part} path={site.local ? `${site.local.folder}/${p.path}` : p.path} page={p} data={() => cardData(p, site)}>{children}</CardSlot>;
-  const badges = (p: (typeof pages)[number]) => {
+  const look = site.config.cards;
+  /** The scripts with a button of their own on the card of a page. */
+  const buttonsOf = (p: Summary) => scripts.filter((s) => !s.bulk && hasButton(look, s) && (!s.contentTypes?.length || s.contentTypes.includes(p.type)));
+  /** `plain`: also what is said about every page. Without it, only what is still to do. */
+  const badges = (p: (typeof pages)[number], plain = true) => {
     const status = statusOf(p, site.config);
     const [name, tone] = unsaved.includes(p.path) ? ['Unsaved', 'waiting']
       : drafts.has(p.path) ? ['Unpublished changes', 'waiting']
@@ -285,7 +291,7 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, offli
       : status === 'draft' || p.draft ? [p.draft === 'draft' ? 'Draft' : (p.draft ?? 'Draft'), '']
       : status === 'scheduled' ? ['Scheduled', 'planned']
       : [online ? 'Online' : 'Published', 'online'];
-    return <span className={`state ${tone}`}><span className={`dot ${tone}`} aria-hidden />{name}</span>;
+    return (plain || tone === 'waiting') && <span className={`state ${tone}`}><span className={`dot ${tone}`} aria-hidden />{name}</span>;
   };
   /** Which languages a page is in, and which it could be in. The one that is looked for is always there. */
   const spoken = (p: Summary) => {
@@ -421,23 +427,23 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, offli
               {layout === 'cards' ? (
                 <button {...press}>
                   {selection.on && <span className="pick" aria-hidden />}
-                  {slot('Image', p, <span className="thumb">{url ? <img src={smallUrl(url)} alt="" loading="lazy" decoding="async" /> : <FileText size={26} />}</span>)}
-                  <span className="page-name">{slot('Title', p, <span className="page-title">{p.title}</span>)}</span>
-                  {text ?? slot('Description', p, p.description && <span className="page-text">{p.description}</span>)}
-                  {slot('Tags', p)}
-                  {slot('Status', p, badges(p))}
-                  {slot('Date', p, <time>{p.day}</time>)}
+                  <PageCard site={site} page={p} look={look} text={text} state={badges(p, look.state)} />
                 </button>
               ) : (
                 <button {...press}>
                   {selection.on && <span className="pick" aria-hidden />}
                   <span className="row-image">{url ? <img src={smallUrl(url)} alt="" loading="lazy" decoding="async" /> : <FileText size={18} />}</span>
-                  <span className="page-name"><span className="page-title">{p.title}</span>{text ?? (p.description ? <span className="row-text">{p.description}</span> : <span className="row-text">{p.path}</span>)}</span>
+                  <span className="page-name"><span className="page-title">{p.card.title || p.title}</span>{text ?? (p.card.description ? <span className="row-text">{p.card.description}</span> : <span className="row-text">{p.path}</span>)}</span>
                   {badges(p)}
                   <time>{p.date ? p.date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : 'No date'}</time>
                 </button>
               )}
-              {(layout === 'cards' || footers) && slot('Footer', p)}
+              {(layout === 'cards' || footers) && <PartOfCard part="Footer" site={site} page={p} />}
+              {layout === 'cards' && !selection.on && buttonsOf(p).length > 0 && (
+                <div className="card-scripts" role="group" aria-label={`Scripts for ${p.title}`}>
+                  {buttonsOf(p).map((s) => <button key={s.id ?? s.title} className="button" onClick={() => onRun({ script: s, targets: [{ path: p.path, data: p.data }] })}><Play size={13} aria-hidden /> {s.title}</button>)}
+                </div>
+              )}
               {!selection.on && spoken(p)}
               {!selection.on && actions(p)}
             </li>

@@ -1,13 +1,11 @@
-// One image or video, addressed by its blob sha: the URL names immutable content, so the
+// One media file, addressed by its blob sha: the URL names immutable content, so the
 // browser may keep it for good. Sandboxed, because an SVG can carry script.
 
 import type { APIRoute } from 'astro';
-import { extname, isMedia, isVideo } from '../../core/paths';
+import { isImage, isMedia, mediaMime } from '../../core/paths';
 import { env } from 'cloudflare:workers';
 import { readBlob } from '../../server/github';
 import { BadRequest, repoFrom, withToken } from '../../server/respond';
-
-const TYPES: Record<string, string> = { svg: 'image/svg+xml', jpg: 'image/jpeg', mov: 'video/quicktime', m4v: 'video/mp4' };
 
 /** Wide enough for a card on a sharp screen. One size, because each one counts separately. */
 const SMALL = 640;
@@ -36,14 +34,13 @@ export const GET: APIRoute = (context) =>
     const sha = query.get('sha') ?? '';
     const path = query.get('path') ?? '';
     if (!/^[0-9a-f]{40}$/.test(sha) || !isMedia(path)) {
-      throw new BadRequest('This is not an image or a video.');
+      throw new BadRequest('This is not a media file.');
     }
-    const ext = extname(path);
     const blob = await readBlob(token, owner, repo, sha);
     let body: ReadableStream | ArrayBuffer | null = blob.body;
-    let type = TYPES[ext] ?? `${isVideo(path) ? 'video' : 'image'}/${ext}`;
+    let type = mediaMime(path);
     let keep = 31536000;
-    if (query.get('size') === 'small' && ext !== 'svg' && !isVideo(path)) {
+    if (query.get('size') === 'small' && isImage(path) && !/\.svg$/i.test(path)) {
       const bytes = await blob.arrayBuffer();
       const small = bytes.byteLength > MIN_BYTES ? await shrink(bytes) : null;
       body = small ?? bytes;

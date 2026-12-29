@@ -13,20 +13,21 @@ import { extname as ext, join, normalize, sep } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { servePreview, Workspace } from '../../runner/server.mjs';
 import { ConfigError, NoConfigError } from '../core/config';
-import { extname, isMedia, isSafePath, isVideo, isWritablePath } from '../core/paths';
+import { isMedia, isPdf, isSafePath, isWritablePath, mediaMime } from '../core/paths';
 import { type Preferences, readPreferences } from '../core/preferences';
 import type { FileChange, Settled } from '../core/types';
 import { locate } from './files';
 import { AiError, aiStatus, createAi } from './aiApi';
 import type { AiToolSpec } from './ai/tools';
 import { changeOf, GitError, gitState, history, pull, sync, undoChange, versionAt } from './git';
+import { listBranches, switchBranch } from './branches';
 import { applyCombine, lookCombine } from './combine';
 import { checkLinks } from './links';
 import { BadRequest, ConflictError, type Project } from './project';
 import { Registry } from './registry';
 import { choosePath } from './choose';
 import { GitHubSignIn, installGit, needs, setName } from './needs';
-import { launch as start, type Launch, openTerminal, show, terminals } from './open';
+import { launch as start, type Launch, openFile, openTerminal, show, terminals } from './open';
 import { cloneSite, createSite, usualPlace } from './start';
 
 export interface Host {
@@ -64,7 +65,6 @@ const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml',
   '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json', '.woff2': 'font/woff2', '.map': 'application/json', '.webmanifest': 'application/manifest+json',
 };
-const MEDIA: Record<string, string> = { svg: 'image/svg+xml', jpg: 'image/jpeg', mov: 'video/quicktime', m4v: 'video/mp4' };
 
 class NotFound extends Error {}
 
@@ -356,7 +356,15 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
         if (path && (!file || !existsSync(file))) {
           throw new NotFound('This file is no longer in the folder.');
         }
-        await show(p.root, file, launch);
+        if (given.open === true) {
+          // Only a kind of file that is read: another one can be a program.
+          if (!file || !isPdf(path)) {
+            throw new BadRequest('Only a PDF can be opened from here.');
+          }
+          await openFile(p.root, file, launch);
+        } else {
+          await show(p.root, file, launch);
+        }
         return { ok: true };
       }
       case 'POST local/terminal': {
@@ -471,7 +479,7 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
       case 'GET asset': {
         const path = query.get('path') ?? '';
         if (!isSafePath(path) || !isMedia(path)) {
-          throw new BadRequest('This is not an image or a video.');
+          throw new BadRequest('This is not a media file.');
         }
         const p = await project(query.get('repo'));
         const file = await locate(p.root, path).catch(() => null);
@@ -479,9 +487,8 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
         if (!file || !info?.isFile()) {
           throw new NotFound('This file is no longer in the folder.');
         }
-        const kind = extname(path);
         await sendFile(req, res, file, {
-          'content-type': MEDIA[kind] ?? `${isVideo(path) ? 'video' : 'image'}/${kind}`,
+          'content-type': mediaMime(path),
           // An SVG can carry script.
           'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
           // The address has the file's version in it, so it never changes.
@@ -536,6 +543,17 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
           // Two of Git getting changes at once get in each other's way.
           return query.get('fetch') === '1' ? (syncing = syncing.catch(() => null).then(() => gitState(root, { fetch: true }))) : gitState(root);
         }
+      case 'GET git/branches': {
+        const { root } = await project(query.get('repo'));
+        return query.get('fetch') === '1' ? (syncing = syncing.catch(() => null).then(() => listBranches(root, { fetch: true }))) : listBranches(root);
+      }
+      case 'POST git/switch': {
+        const given = await body(req);
+        const p = await project(given.repo);
+        const { config } = await p.load();
+        const wanted = { path: text(given.path), name: text(given.name, 300), create: given.create === true, keep: typeof given.keep === 'string' ? text(given.keep, 5000) : null };
+        return (syncing = syncing.catch(() => null).then(() => switchBranch(p.root, config.git, wanted)));
+      }
       case 'POST git/pull': {
         const p = await project((await body(req)).repo);
         const { config } = await p.load();
