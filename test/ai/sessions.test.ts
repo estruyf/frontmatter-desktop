@@ -104,9 +104,9 @@ describe('ask', () => {
   });
 
   it('sets the model when the tool offers it', async () => {
-    expect((await sessions.ask({ tool: fake('--models'), cwd: folder, prompt: 'which-model', model: 'large' })).text).toBe('model=large mode=ask');
+    expect((await sessions.ask({ tool: fake('--models'), cwd: folder, prompt: 'which-model', model: 'large' })).text).toBe('model=large mode=ask level=low');
     // A tool without models answers all the same.
-    expect((await sessions.ask({ tool: fake(), cwd: folder, prompt: 'which-model', model: 'large' })).text).toBe('model=small mode=ask');
+    expect((await sessions.ask({ tool: fake(), cwd: folder, prompt: 'which-model', model: 'large' })).text).toBe('model=small mode=ask level=low');
   });
 
   it('times out, and the tool is gone', async () => {
@@ -195,11 +195,29 @@ describe('chat', () => {
     const { id, models, modes } = await sessions.open({ tool: fake('--models'), cwd: folder, readFile, model: 'large' });
     expect(models).toEqual({ current: 'large', options: [{ id: 'small', name: 'Small' }, { id: 'large', name: 'Large' }] });
     expect(modes).toEqual({ current: 'ask', options: [{ id: 'ask', name: 'Ask first' }, { id: 'auto', name: 'Do it' }] });
-    expect(await sessions.setMode(id, 'auto')).toBe(true);
+    expect(await sessions.choose(id, 'mode', 'auto')).toBe(true);
     expect(sessions.choices(id).modes?.current).toBe('auto');
     expect(sessions.choices(id).models?.current).toBe('large');
+    expect(await sessions.choose(id, 'level', 'high')).toBe(true);
+    expect(sessions.choices(id).levels?.current).toBe('high');
     sessions.send(id, 'which-model');
-    expect(said(await turn(id))).toBe('model=large mode=auto');
+    expect(said(await turn(id))).toBe('model=large mode=auto level=high');
+  });
+
+  it('says what a tool offers without a chat, by its model', async () => {
+    const names = async (model?: string) => (await sessions.offers({ tool: fake('--models'), cwd: folder, model })).levels?.options.map((o) => o.id);
+    expect(await names()).toEqual(['low', 'high']);
+    expect(await names('large')).toEqual(['low', 'high', 'max']);
+    expect(await sessions.offers({ tool: fake(), cwd: folder })).toEqual({});
+    await expect(sessions.offers({ tool: fake('--auth'), cwd: folder })).rejects.toThrow('is not signed in');
+    expect(sessions.size).toBe(0);
+  });
+
+  it('starts with the model, the level and the mode that were chosen', async () => {
+    const { id, levels } = await sessions.open({ tool: fake('--models'), cwd: folder, readFile, model: 'large', level: 'max', mode: 'auto' });
+    expect(levels?.current).toBe('max');
+    sessions.send(id, 'which-model');
+    expect(said(await turn(id))).toBe('model=large mode=auto level=max');
   });
 
   it('reads through the callback, and nothing outside the folder', async () => {

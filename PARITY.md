@@ -84,7 +84,7 @@ Local mode changes three concepts:
 | `.vscode/settings.json` layer and "promote settings" | Missing | Decision needed, see the end |
 | Refusing to write a setting that comes from an extended or split file | Partly | The settings editor shows them locked. Keep that rule for every write |
 | Settings editor | Have, and broader than the extension's | Add field groups, taxonomies, data files, scripts, slug settings, draft choices, i18n |
-| Setup for a new project, framework detection (9 frameworks) | Have | Starter templates from `frontmatter.github.io/templates`, Jekyll and Hexo folder registration, import of tags from content |
+| Setup for a new project, framework detection (9 frameworks) | Have. Also reads the site's address, and Hugo's content folder, links and archetypes. In the desktop app an AI tool can suggest page types, fields and folders, here and under Site settings | Starter templates from `frontmatter.github.io/templates`, Jekyll and Hexo folder registration, import of tags from content |
 | Astro content collections | Have, by parsing | The extension runs a script in the project. Parsing is safer; keep it |
 | Modes (`global.modes`, 14 feature flags) | Missing | Mode switcher. Every panel section and dashboard tab checks a flag |
 | `.frontmatter/database/*.json` | Partly | `taxonomyDb` and `mediaDb` are read, never written. `pinnedItemsDb` is not read. Write all three in the extension's format: 2-space indent, sorted keys, trailing newline |
@@ -215,6 +215,7 @@ Local mode changes three concepts:
 | Feature | Here | To build |
 | --- | --- | --- |
 | JSON and YAML files, list or single entry, add, delete, reorder | Have | YAML comments are kept here; the extension loses them |
+| Make a data file and its fields without writing a schema: groups, lists, dates, links, images, a form for a file that is there, renaming a field with its values | Desktop app | Not possible in the extension. The hosted app refuses it, because settings can name any file |
 | Schema features: `$ref`, `anyOf`/`allOf`/`oneOf`, date-time, checkboxes, validation errors | Partly | |
 | Data folders: nested listing, create a file (`enableFileCreation`) | Partly | Direct children only, no creation |
 | Drag to reorder, open the raw file | Missing | |

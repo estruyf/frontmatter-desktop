@@ -1,10 +1,12 @@
-import { ArrowLeft, Braces, FileText, FolderTree, ListChecks, Puzzle, Search, SlidersHorizontal, SunMoon, Settings as Cog, Sparkles, Terminal } from 'lucide-react';
+import { ArrowLeft, Braces, FileText, FolderTree, ListChecks, Puzzle, Search, SlidersHorizontal, SunMoon, Settings as Cog, Sparkles, Terminal, WandSparkles as Wand } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { type Advice, applyAdvice } from '../core/advise';
 import type { Collection } from '../core/astro';
 import { dirname, isInside, join } from '../core/paths';
 import { changedLines, findProblems, FOLDERS, originOf, type Problem, ownFolders, ownSnippets, ownTypes, plainPath, readSettings, refuseSettings, SCRIPTS, SNIPPETS, TYPES, whatIsBroken } from '../core/settings';
 import type { SettingsInfo, Site } from '../core/types';
-import { AiSettings } from './ai';
+import { Advise } from './Advise';
+import { AiSettings, useAi } from './ai';
 import { AllSettings } from './AllSettings';
 import { type ApiError, getSettings, saveSettings } from './api';
 import { FoldersEditor } from './FoldersEditor';
@@ -53,6 +55,7 @@ interface Props {
 export const PANELS = [
   { id: 'general', group: 'Your site', label: 'Basics', icon: Cog, hint: 'The address of your site, where images go, and how dates and new pages work.', key: '', local: false },
   { id: 'ai', group: 'Your site', label: 'AI assistant', icon: Sparkles, hint: 'Which AI tool helps you with titles, descriptions and texts.', key: '', local: true },
+  { id: 'advise', group: 'Your site', label: 'Improve with AI', icon: Wand, hint: 'Suggestions for your page types, fields and folders. Nothing changes until you save.', key: '', local: true },
   { id: 'types', group: 'Your pages', label: 'Page types', icon: FileText, hint: 'The form next to a page. Each kind of page, such as a post or a recipe, can have its own fields.', key: TYPES, local: false },
   { id: 'folders', group: 'Your pages', label: 'Folders', icon: FolderTree, hint: 'The folders your pages are in. A folder that is not here, is not shown under Pages.', key: FOLDERS, local: false },
   { id: 'scripts', group: 'Advanced', label: 'Scripts', icon: Terminal, hint: 'Small programs that do something with your pages or images, at the press of a button.', key: '', local: true },
@@ -275,13 +278,13 @@ export function SettingsView({ site, open, setOpen, panel: wanted, onPanel, onSa
               </div>
             )}
           </div>
-          {panel !== 'ai' && panel !== 'app' && said.length > 0 && (
+          {panel !== 'ai' && panel !== 'advise' && panel !== 'app' && said.length > 0 && (
             <div ref={notice} tabIndex={-1} className={wrong.length > 0 ? 'notice bad' : 'notice'} role="group" aria-label="Problems">
               {wrong.length > 0 ? 'This has to be right before you can save:' : 'Worth a look:'}
               <ul>{(wrong.length > 0 ? wrong : said).map((p, i) => <li key={i}>{p.text}</li>)}</ul>
             </div>
           )}
-          {Editor ? <Editor key={`${panel} ${file}`} {...props} /> : panel === 'ai' ? <AiSettings /> : panel === 'app' ? app : asJson ? <JsonEditor key={file} path={file} value={current} readOnly={!site.canPush} nonce={nonce} at={form === 'scripts' ? SCRIPTS : PANELS.find((p) => p.id === form)?.key} onChange={(text) => props.onEdit(() => text)} /> : <AllSettings {...props} search={search} onPanel={(label) => toPanel(panels.find((p) => p.label === label)?.id ?? 'general')} />}
+          {Editor ? <Editor key={`${panel} ${file}`} {...props} /> : panel === 'ai' ? <AiSettings /> : panel === 'advise' ? <Improve {...props} onPanel={toPanel} /> : panel === 'app' ? app : asJson ? <JsonEditor key={file} path={file} value={current} readOnly={!site.canPush} nonce={nonce} at={form === 'scripts' ? SCRIPTS : PANELS.find((p) => p.id === form)?.key} onChange={(text) => props.onEdit(() => text)} /> : <AllSettings {...props} search={search} onPanel={(label) => toPanel(panels.find((p) => p.label === label)?.id ?? 'general')} />}
         </div>
       </div>
       {dirty && (
@@ -294,6 +297,32 @@ export function SettingsView({ site, open, setOpen, panel: wanted, onPanel, onSa
       {saving && <SaveDialog branch={site.local ? '' : site.branch} changed={changed} onSave={save} onReload={reload} onClose={() => setSaving(false)} />}
     </main>
     </PickContext>
+  );
+}
+
+/** Suggestions from an AI tool, which go in the settings as changes that are not saved yet. */
+function Improve({ site, info, collections, elsewhere, sources, disabled, onEdit, onPanel }: PanelProps & { onPanel: (id: string) => void }) {
+  const { ready } = useAi();
+  const [chosen, setChosen] = useState<Advice[]>([]);
+  const [done, setDone] = useState(0);
+  // What another of these files has is one of them, not elsewhere.
+  const own = sources.flatMap((s) => ownTypes(s.raw).map((t) => t.name));
+  const others = elsewhere.types.map((t) => t.name).filter((n) => !own.includes(n));
+  if (!ready) {
+    return <div className="notice row wrap"><span className="grow">This needs an AI tool on your computer, such as Claude Code or GitHub Copilot.</span><button className="button" onClick={() => onPanel('ai')}>Set up an AI tool</button></div>;
+  }
+  const use = () => {
+    applyAdvice(sources, chosen, others).forEach((s, i) => s.text !== sources[i].text && onEdit(() => s.text, s.path));
+    setDone((n) => n + 1);
+    setChosen([]);
+  };
+  return (
+    <>
+      {done > 0 && chosen.length === 0 && <p className="notice" role="status">The suggestions are in the settings. Look at them under Page types and Folders, and save when you like what you see.</p>}
+      <Advise place={site} subject={{ info, collections, sources, others, first: false }} onChosen={setChosen} done={done}>
+        <div className="row"><button type="button" className="button primary" disabled={disabled || chosen.length === 0} onClick={use}>Use {chosen.length === 1 ? 'this suggestion' : `these ${chosen.length || ''} suggestions`}</button></div>
+      </Advise>
+    </>
   );
 }
 

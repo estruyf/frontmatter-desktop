@@ -7,9 +7,9 @@ Front Matter CMS in the browser: sign in with GitHub, pick a repository, and wor
 - **Writing**: choose a heading below the text to jump to it. **With preview** shows how it reads, or your own site, and **Focus** leaves only the text. In the desktop app pages save themselves; turn that off under App preferences. The editor estimates reading time at 200 words per minute, excluding code blocks. Press Ctrl/Cmd+K to paste a URL, search published pages by title or path, or link to a heading. Page links use the site's preview path settings and Markdown-style heading anchors; check the result if your site generates custom URLs or heading IDs.
 - **Slugs**: click **Generate slug** or **Update slug** above a slug field to use the current title and the content type's slug template, falling back to the site's settings. The slug gets the configured prefix and suffix; other fields with `{{slug}}` as their default get the bare slug. This does not rename the file.
 - **Calendar**: what was published when. Drafts without a date are next to it, to plan on a day.
-- **Media, Tags, Snippets, Site data**: what you use again. Snippets are used and changed on the same screen.
+- **Media, Tags, Snippets, Site data**: what you use again. Snippets are used and changed on the same screen. In the desktop app you also make site data there: pick the fields, groups included, and see the form next to them.
 - **Preview**: runs your site's own dev server and shows it next to the text, with changes you have not saved yet.
-- **Site settings**: page types, folders and the general settings in `frontmatter.json`. A repository without that file gets a setup screen, on one page, with what was found filled in.
+- **Site settings**: page types, folders and the general settings in `frontmatter.json`. A repository without that file gets a setup screen, on one page, with what was found filled in. In the desktop app AI can suggest page types, fields and folders, during setup or later with **Improve with AI**.
 - **Scripts**: your custom scripts, with questions, field updates and the files they make.
 
 This is a first version, meant to try out with a few people.

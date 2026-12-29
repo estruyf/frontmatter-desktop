@@ -4,6 +4,7 @@
 //   write:<path>   asks the app to write "new text\n" to a file
 //   diff:<path>    reports a tool call that changed a file itself
 //   permission     asks for permission and says which option it got
+//   <settings>     suggests changes to the settings in it
 //   plan           sends a plan
 //   think          sends a thought
 //   hang           never ends the turn (until it is cancelled)
@@ -43,6 +44,9 @@ if (flags.has('--child')) {
   process.stderr.write(`child ${child.pid}\n`);
 }
 
+/** How long it thinks: the large model can do more of that. */
+const levels = (model, currentValue = 'low') => [{ id: 'effort', name: 'Effort', category: 'thought_level', type: 'select', currentValue, options: ['low', 'high', ...(model === 'large' ? ['max'] : [])].map((value) => ({ value, name: value[0].toUpperCase() + value.slice(1) })) }];
+
 async function turn(id, sessionId, prompt) {
   const session = sessions.get(sessionId);
   const full = (path) => (isAbsolute(path) ? path : join(session.cwd, path));
@@ -66,6 +70,18 @@ async function turn(id, sessionId, prompt) {
   const part = /<change>([\s\S]*?)<\/change>/.exec(prompt);
   if (part && !words.includes('nonsense')) {
     say(sessionId, `<new>\n${words.includes('marked') ? '- ' : ''}${part[1] ? part[1].replace('water', 'cold water').replace(', and', ' and') : 'Something new.'}\n</new>`);
+  }
+
+  // Asked about the settings of a site: a better field, something new, and what can not be.
+  const settings = /<settings>\s*(\{[\s\S]*\})\s*<\/settings>/.exec(prompt);
+  if (settings && !words.includes('nonsense')) {
+    const [type] = JSON.parse(settings[1]).types;
+    say(sessionId, JSON.stringify([
+      ...(type ? [{ do: 'changeField', type: type.name, name: 'title', set: { title: 'Name of the page', description: 'What people see first' }, why: 'Says what it is.' }] : []),
+      { do: 'addType', type: { name: 'review', previewPath: 'reviews', fields: [{ name: 'title', title: 'Title', type: 'string', single: true, required: true }, { name: 'stars', title: 'Stars', type: 'choice', choices: ['1', '2', '3'] }] }, why: 'You write reviews.' },
+      { do: 'addFolder', path: 'content/reviews', title: 'Reviews', types: ['review'], why: 'A place for them.' },
+      { do: 'addFolder', path: '../outside', title: 'Outside', types: ['review'], why: 'No.' },
+    ]));
   }
 
   const read = arg('read');
@@ -141,15 +157,23 @@ function onRequest({ id, method, params }) {
         ...(flags.has('--models')
           ? {
               models: { currentModelId: 'small', availableModels: [{ modelId: 'small', name: 'Small' }, { modelId: 'large', name: 'Large' }, ...(flags.has('--long-names') ? [{ modelId: 'long', name: 'A model with a very long name (preview, high effort)' }] : [])] },
+              configOptions: levels('small'),
               modes: { currentModeId: 'ask', availableModes: [{ id: 'ask', name: 'Ask first' }, { id: 'auto', name: 'Do it' }] },
             }
           : {}),
       },
     });
+  } else if (method === 'session/set_config_option') {
+    const session = sessions.get(params.sessionId);
+    session.level = params.value;
+    send({ id, result: { configOptions: levels(session.model, params.value) } });
   } else if (method === 'session/set_model' || method === 'session/set_mode') {
     const session = sessions.get(params.sessionId);
     if (method === 'session/set_model') {
       session.model = params.modelId;
+      if (flags.has('--models')) {
+        update(params.sessionId, { sessionUpdate: 'config_option_update', configOptions: levels(session.model) });
+      }
     } else {
       session.mode = params.modeId;
     }
@@ -158,7 +182,7 @@ function onRequest({ id, method, params }) {
     const session = sessions.get(params.sessionId);
     const prompt = params.prompt.map((block) => block.text ?? '').join(' ');
     if (prompt.includes('which-model')) {
-      say(params.sessionId, `model=${session.model} mode=${session.mode ?? 'ask'}`);
+      say(params.sessionId, `model=${session.model} mode=${session.mode ?? 'ask'} level=${session.level ?? 'low'}`);
       send({ id, result: { stopReason: 'end_turn' } });
       return;
     }

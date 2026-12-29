@@ -37,8 +37,8 @@ const bare = (folder, at) => {
 /** Put the sample site in a folder, as a Git repository with one commit.
  *  `remote`: with a repository next to it to publish to. `submodule`: the pages are a
  *  repository of their own inside the site, as on a blog that keeps content apart. */
-function makeSite(folder, { withGit = true, without = [], remote = false, submodule = false, more = {}, patch } = {}) {
-  const all = Object.entries({ ...files, ...more, ...(patch ? { 'frontmatter.json': patch(files['frontmatter.json']) } : {}) }).filter(([path]) => !without.includes(path));
+function makeSite(folder, { withGit = true, without = [], only, remote = false, submodule = false, more = {}, patch } = {}) {
+  const all = Object.entries({ ...(only ?? files), ...more, ...(patch ? { 'frontmatter.json': patch(files['frontmatter.json']) } : {}) }).filter(([path]) => !without.includes(path));
   const inContent = ([path]) => path.startsWith('content/');
   write(folder, submodule ? all.filter((f) => !inContent(f)) : all);
   if (!withGit) {
@@ -259,14 +259,25 @@ const scenarios = {
     await page.getByLabel('Title *').fill('Not saved yet');
     await page.getByRole('button', { name: 'Shout the title' }).click();
     // It gets the page as it is on the screen, and there is nothing to click away after it.
-    await page.waitForFunction(() => [...document.querySelectorAll('input')].some((i) => i.value === 'NOT SAVED YET'));
+    await page.waitForFunction(() => [...document.querySelectorAll('.title-input')].some((i) => i.value === 'NOT SAVED YET'));
     await page.waitForFunction(() => !document.querySelector('dialog[open]'));
     await page.screenshot({ path: `${OUT}local-field-actions.png` });
-    await page.getByRole('button', { name: 'Suggest titles' }).click();
+    // They are on one row with what AI does, which says what that is.
+    const rows = await Promise.all(['Suggest titles with AI', 'Shout the title', 'Suggest titles'].map((name) => page.getByRole('button', { name, exact: true }).boundingBox()));
+    assert.ok(rows.every((b, i) => Math.abs(b.y + b.height / 2 - rows[0].y - rows[0].height / 2) < 2 && (i === 0 || rows[i - 1].x + rows[i - 1].width <= b.x)), JSON.stringify(rows));
+    // A long title is seen whole, and stays one line in the file.
+    const title = page.getByLabel('Title *');
+    const low = (await title.boundingBox()).height;
+    await title.fill('Reflecting on a year of bread: the year I stopped opening the oven too early');
+    await title.press('Enter');
+    assert.ok(!(await title.inputValue()).includes('\n'));
+    assert.ok((await title.boundingBox()).height > low * 1.8 && await title.evaluate((e) => e.scrollHeight <= e.clientHeight + 1 && e.scrollWidth <= e.clientWidth));
+    await page.screenshot({ path: `${OUT}local-long-title.png` });
+    await page.getByRole('button', { name: 'Suggest titles', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Suggest titles' });
     await dialog.getByLabel('Choose the best title').selectOption('Second one');
     await dialog.getByRole('button', { name: 'Continue' }).click();
-    await page.waitForFunction(() => [...document.querySelectorAll('input')].some((i) => i.value === 'Second one'));
+    await page.waitForFunction(() => [...document.querySelectorAll('.title-input')].some((i) => i.value === 'Second one'));
     // A script that breaks says so, and leaves the field alone.
     await page.getByRole('button', { name: 'Broken one' }).click();
     await page.getByRole('dialog').getByText('No model is running').waitFor();
@@ -1067,7 +1078,7 @@ const scenarios = {
     await openLoaf(t);
     // A suggestion for the title is only in the page once it is picked.
     const title = page.locator('.field', { has: page.getByLabel('Title *') });
-    await title.getByRole('button', { name: 'Suggest' }).click();
+    await title.getByRole('button', { name: 'Suggest titles with AI' }).click();
     await title.getByRole('group', { name: 'Suggestions' }).getByRole('button', { name: 'Hello, world.' }).click();
     assert.equal(await page.getByLabel('Title *').inputValue(), 'Hello, world.');
     // The chat reads the page as it is in the editor, not as it is on disk.
@@ -1076,11 +1087,15 @@ const scenarios = {
     await chat.getByLabel('Message').fill(`read:${LOAF}`);
     await chat.getByRole('button', { name: 'Send' }).click();
     await chat.getByText(/\[read: ---[\s\S]*title: "?Hello, world\."?/).waitFor();
-    // The tool, its models and the button are next to each other, also in a narrow panel.
+    // What can be chosen and the button are on one line in the box, also in a narrow panel.
+    assert.equal(await chat.getByLabel('Message').getAttribute('placeholder'), 'Ask Test tool for a change…');
     for (const width of [1360, 940, 390]) {
       await page.setViewportSize({ width, height: 860 });
-      const [name, models, button] = await Promise.all([chat.getByText('Test tool'), chat.getByLabel('Model'), chat.getByRole('button', { name: 'Send' })].map((l) => l.boundingBox()));
-      assert.ok(name.width > 50 && name.height < 30 && name.x + name.width <= models.x && models.x + models.width <= button.x && button.x + button.width <= width, `${width}: ${JSON.stringify({ name, models, button })}`);
+      const [box, ...line] = await Promise.all([chat.locator('.chat-box'), ...['Model', 'Thinking', 'Mode'].map((l) => chat.getByLabel(l, { exact: true })), chat.getByRole('button', { name: 'Send' })].map((l) => l.boundingBox()));
+      const button = line.at(-1);
+      const seen = `${width}: ${JSON.stringify({ box, line })}`;
+      assert.ok(line.every((l, i) => l.width > 30 && Math.abs(l.y + l.height / 2 - button.y - button.height / 2) < 2 && (i === 0 || line[i - 1].x + line[i - 1].width <= l.x)), seen);
+      assert.ok(box.x + box.width <= width && Math.abs(box.x + box.width - button.x - button.width - 7) < 2 && button.y + button.height < box.y + box.height, seen);
       await chat.locator('.chat-ask').screenshot({ path: `${OUT}local-chat-row-${width}.png` });
     }
     await page.setViewportSize({ width: 1360, height: 860 });
@@ -1127,7 +1142,7 @@ const scenarios = {
     await openLoaf(t);
     const before = read(t, LOAF);
     const title = page.locator('.field', { has: page.getByLabel('Title *') });
-    await title.getByRole('button', { name: 'Suggest' }).click();
+    await title.getByRole('button', { name: 'Suggest titles with AI' }).click();
     await title.getByRole('group', { name: 'Suggestions' }).getByRole('button', { name: 'Not saved yet' }).click();
     await page.getByRole('group', { name: 'Side' }).getByRole('button', { name: 'Assistant' }).click();
     const chat = page.getByRole('group', { name: 'Chat' });
@@ -1509,6 +1524,148 @@ const scenarios = {
     assert.equal(await guide.count(), 0);
   },
 
+  async 'setup: a new Hugo site is set up from what it has, without AI'(t) {
+    const { page } = t;
+    await page.getByRole('heading', { name: 'We looked at your site. Is this right?' }).waitFor();
+    await page.getByText('From what Hugo puts in a new page').first().waitFor();
+    assert.equal(await page.getByRole('region', { name: 'Help from AI' }).count(), 0, 'no tool, so nothing about AI');
+    assert.equal(await page.getByLabel('Address of your site').inputValue(), 'https://bakery.dev');
+    assert.equal(await page.getByLabel('Folder with images').inputValue(), 'static');
+    await page.screenshot({ path: `${OUT}local-setup-hugo.png`, fullPage: true });
+    await page.getByRole('button', { name: 'Looks good, start writing' }).click();
+    await page.getByRole('heading', { name: 'Welcome' }).waitFor();
+    const settings = JSON.parse(read(t, 'frontmatter.json'));
+    assert.deepEqual(settings['frontMatter.content.pageFolders'], [{ title: 'Posts', path: '[[workspace]]/content/posts', contentTypes: ['posts'] }]);
+    // And the first page can be made right away.
+    await page.getByRole('button', { name: 'New page' }).first().click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByLabel('What is it called?').fill('First loaf');
+    await dialog.getByRole('button', { name: 'Start writing' }).click();
+    await page.getByLabel('Title *').waitFor();
+    await save(t);
+    const made = git(t.folder, 'status', '--porcelain', '-uall', 'content').trim().split('\n');
+    assert.equal(made.length, 1);
+    // The date in front of the name is what Front Matter does when nothing is set.
+    assert.match(made[0], /content\/posts\/\d{4}-\d\d-\d\d-first-loaf\.md$/);
+    assert.match(read(t, made[0].slice(3)), /^title: First loaf$/m);
+  },
+
+  async 'ai: the model, how long it thinks and the mode are chosen where AI helps'(t) {
+    const { page } = t;
+    const prefs = () => JSON.parse(readFileSync(join(t.dataDir, 'ai.json'), 'utf8'));
+    const until = async (test) => {
+      for (let i = 0; i < 50 && !test(); i++) {
+        await page.waitForTimeout(100);
+      }
+      assert.ok(test());
+    };
+    // With the suggestions for the settings.
+    await tab(t, 'Site settings');
+    await part(t, 'Improve with AI');
+    const picker = page.getByRole('group', { name: 'AI tool and model' });
+    await picker.getByLabel('Thinking').waitFor();
+    assert.deepEqual(await picker.getByLabel('Thinking').locator('option').allInnerTexts(), ['Low', 'High']);
+    await picker.getByLabel('Model').selectOption('Large');
+    // The large model can think longer.
+    await picker.getByLabel('Thinking').locator('option', { hasText: 'Max' }).waitFor({ state: 'attached' });
+    await picker.getByLabel('Thinking').selectOption('Max');
+    assert.equal(await picker.getByLabel('Mode', { exact: true }).count(), 0, 'it only answers here');
+    await until(() => prefs().chosen?.test?.level === 'max');
+    await page.screenshot({ path: `${OUT}local-ai-picker.png` });
+    // Another tool has its own, and the first one keeps what was chosen.
+    await picker.getByLabel('AI tool').selectOption('Claude Code');
+    await picker.getByLabel('Model').locator('option', { hasText: 'Opus' }).waitFor({ state: 'attached' });
+    await picker.getByLabel('AI tool').selectOption('Test tool');
+    await picker.getByLabel('Model').locator('option', { hasText: 'Large' }).waitFor({ state: 'attached' });
+    assert.equal(await picker.getByLabel('Model').inputValue(), 'large');
+    // The chat has them before the first message.
+    await tab(t, 'Pages');
+    await openLoaf(t);
+    await page.getByRole('group', { name: 'Side' }).getByRole('button', { name: 'Assistant' }).click();
+    const chat = page.getByRole('group', { name: 'Chat' });
+    const say = async (answer) => {
+      await chat.getByLabel('Message').fill('which-model');
+      await chat.getByRole('button', { name: 'Send' }).click();
+      await chat.getByText(answer).waitFor();
+      await chat.getByRole('button', { name: 'Send' }).waitFor();
+    };
+    const warning = chat.getByText('without asking you first');
+    assert.equal(await chat.getByLabel('Model').inputValue(), 'large');
+    await chat.getByLabel('Mode', { exact: true }).selectOption('Do it');
+    await warning.waitFor();
+    await page.screenshot({ path: `${OUT}local-chat-mode.png` });
+    await say('model=large mode=auto level=max');
+    // And during it.
+    await chat.getByLabel('Thinking').selectOption('High');
+    await chat.getByLabel('Mode', { exact: true }).selectOption('Ask first');
+    await warning.waitFor({ state: 'detached' });
+    await say('model=large mode=ask level=high');
+    // Working without asking is not remembered.
+    await chat.getByLabel('Mode', { exact: true }).selectOption('Do it');
+    await warning.waitFor();
+    await until(() => prefs().chosen.test.level === 'high');
+    assert.equal(prefs().chosen.test.mode, 'ask');
+    await page.reload();
+    await page.getByRole('group', { name: 'Side' }).getByRole('button', { name: 'Assistant' }).click();
+    await chat.getByLabel('Mode', { exact: true }).waitFor();
+    assert.equal(await chat.getByLabel('Mode', { exact: true }).inputValue(), 'ask');
+    // In the settings, only the modes that ask.
+    await tab(t, 'Site settings');
+    await part(t, 'AI assistant');
+    await picker.getByLabel('Model').waitFor();
+    assert.equal(await picker.getByLabel('Mode', { exact: true }).count(), 0, 'one calm mode is no choice');
+    await page.screenshot({ path: `${OUT}local-ai-settings-model.png` });
+  },
+
+  async 'setup: with AI, each suggestion can be left out'(t) {
+    const { page } = t;
+    const ai = page.getByRole('region', { name: 'Help from AI' });
+    await ai.getByLabel(/Is there something you want/).fill('Some nonsense please');
+    await ai.getByRole('button', { name: 'Suggest settings' }).click();
+    await ai.getByText('gave an answer that can’t be used').waitFor();
+    await ai.getByLabel(/Is there something you want/).fill('I also review restaurants');
+    await ai.getByRole('button', { name: 'Suggest settings' }).click();
+    await ai.getByText('3 of 3 suggestions chosen').waitFor();
+    await ai.getByText('1 more did not fit your site').waitFor();
+    await page.locator('summary', { hasText: 'Show frontmatter.json' }).click();
+    const json = page.locator('pre.result');
+    await json.getByText('content/reviews').waitFor();
+    await page.screenshot({ path: `${OUT}local-setup-ai.png`, fullPage: true });
+    await ai.getByRole('checkbox', { name: /Name of the page/ }).uncheck();
+    await ai.getByText('2 of 3 suggestions chosen').waitFor();
+    assert.ok(!existsSync(join(t.folder, 'frontmatter.json')), 'nothing is saved yet');
+    await page.getByRole('button', { name: 'Looks good, start writing' }).click();
+    await page.getByRole('heading', { name: 'What do you want to work on?' }).waitFor();
+    const settings = JSON.parse(read(t, 'frontmatter.json'));
+    assert.ok(settings['frontMatter.content.pageFolders'].some((f) => f.path === '[[workspace]]/content/reviews'));
+    assert.ok(settings['frontMatter.taxonomy.contentTypes'].some((c) => c.name === 'review'));
+    assert.doesNotMatch(read(t, 'frontmatter.json'), /Name of the page|outside/);
+  },
+
+  async 'settings: suggestions of AI are changes to save, not saved ones'(t) {
+    const { page } = t;
+    const before = read(t, 'frontmatter.json');
+    await tab(t, 'Site settings');
+    await part(t, 'Improve with AI');
+    const ai = page.getByRole('region', { name: 'Help from AI' });
+    await ai.getByRole('button', { name: 'Suggest settings' }).click();
+    await ai.getByText('3 of 3 suggestions chosen').waitFor();
+    await page.screenshot({ path: `${OUT}local-settings-ai.png`, fullPage: true });
+    await ai.getByRole('button', { name: 'Use these 3 suggestions' }).click();
+    await page.getByText('The suggestions are in the settings.').waitFor();
+    assert.equal(read(t, 'frontmatter.json'), before);
+    await part(t, 'Folders');
+    await page.getByRole('list', { name: 'Folders' }).getByRole('button', { name: 'Reviews' }).waitFor();
+    await page.getByRole('region', { name: 'Unsaved settings' }).getByRole('button', { name: 'Save…' }).click();
+    await page.getByRole('dialog', { name: 'Save the settings' }).getByRole('button', { name: 'Save', exact: true }).click();
+    await page.getByRole('status').filter({ hasText: /^Saved/ }).waitFor();
+    assert.match(read(t, 'frontmatter.json'), /"Name of the page"[^]*content\/reviews|content\/reviews[^]*"Name of the page"/);
+    for (const width of [900, 390]) {
+      await page.setViewportSize({ width, height: 860 });
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `it fits at ${width}`);
+    }
+  },
+
   async 'start: a new site, with a first page to write in'(t) {
     const { page } = t;
     const base = join(t.folder, '..', 'sites');
@@ -1869,6 +2026,182 @@ const scenarios = {
     assert.equal(await page.getByRole('button', { name: /^Commit/ }).count(), 0);
     await save(t);
     assert.match(read(t, 'data/hours.json'), /17:30/);
+  },
+
+  async 'build data: from nothing to the first entry, by picking fields'(t) {
+    const { page } = t;
+    await tab(t, 'Site data');
+    await page.getByRole('button', { name: 'New site data' }).click();
+    await page.getByRole('button', { name: /^People/ }).waitFor();
+    await page.screenshot({ path: `${OUT}local-data-start.png`, fullPage: true });
+    await page.getByRole('button', { name: /^Something of your own/ }).click();
+    // Nothing is asked before there is something to say.
+    await page.getByRole('button', { name: 'Create' }).click();
+    await page.getByRole('group', { name: 'Problems' }).getByText('Give it a name.').waitFor();
+    await page.getByLabel('Name', { exact: true }).first().fill('Our workshops');
+    const field = (name) => page.getByRole('listitem').or(page.locator('.build-fields > li')).and(page.getByLabel(name, { exact: true }));
+    await page.getByLabel('Name of the field').fill('Title');
+    const kinds = page.getByRole('group', { name: 'Add a field', exact: true });
+    await kinds.getByRole('button', { name: 'Group', exact: true }).click();
+    await page.keyboard.type('Place to be');
+    for (const [kind, name] of [['Text', 'City'], ['Long text', 'How to get there'], ['Number', 'Seats']]) {
+      await page.getByRole('button', { name: 'Add a field to Place to be' }).click();
+      await page.getByRole('group', { name: 'Add a field to Place to be' }).getByRole('button', { name: kind, exact: true }).click();
+      await page.keyboard.type(name);
+    }
+    await kinds.getByRole('button', { name: 'Choice' }).click();
+    await page.keyboard.type('Level');
+    await page.getByLabel('To choose from').fill('Easy\nHard');
+    await kinds.getByRole('button', { name: 'Date' }).click();
+    await page.keyboard.type('Day');
+    await kinds.getByRole('button', { name: 'Image' }).click();
+    await page.keyboard.type('Photo');
+    await kinds.getByRole('button', { name: 'Repeating group' }).click();
+    await page.keyboard.type('Speakers');
+    await page.getByRole('button', { name: 'Add a field to Speakers' }).click();
+    await page.getByRole('group', { name: 'Add a field to Speakers' }).getByRole('button', { name: 'Text', exact: true }).click();
+    await page.keyboard.type('Name');
+    await page.getByRole('button', { name: 'Options of Title' }).click();
+    await page.getByRole('switch', { name: 'Required' }).check();
+    // The example next to it is the form itself.
+    const example = page.getByRole('complementary', { name: 'Example of the form' });
+    await example.getByLabel('How to get there').fill('By bike');
+    await example.getByLabel('Level').selectOption('Hard');
+    assert.equal(await example.locator('input[type="date"]').count(), 1);
+    await page.screenshot({ path: `${OUT}local-data-build.png`, fullPage: true });
+    // It waits while I look at something else.
+    await tab(t, 'Media');
+    await tab(t, 'Site data');
+    assert.equal(await page.getByLabel('Name', { exact: true }).first().inputValue(), 'Our workshops');
+    assert.equal(await field('Level').count(), 1);
+    await page.getByRole('button', { name: 'Create' }).click();
+    await page.getByText('Nothing in here yet').waitFor();
+    const files = () => parseJsonc(read(t, 'frontmatter.json'))['frontMatter.data.files'];
+    const made = files().at(-1);
+    assert.equal(made.file, '[[workspace]]/data/our-workshops.json');
+    assert.equal(made.labelField, 'title');
+    assert.deepEqual(made.schema.required, ['title']);
+    assert.deepEqual(made.schema.properties.placeToBe, { type: 'object', properties: { city: { type: 'string', title: 'City' }, howToGetThere: { type: 'string', multiline: true, title: 'How to get there' }, seats: { type: 'number', title: 'Seats' } }, title: 'Place to be' });
+    assert.deepEqual(made.schema.properties.level.enum, ['Easy', 'Hard']);
+    assert.match(read(t, 'frontmatter.json'), /Shared with the VS Code extension/, 'comments stay');
+    assert.equal(read(t, 'data/our-workshops.json'), '[]\n');
+    // And now it is filled in.
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
+    const form = page.getByRole('region', { name: 'Entry' });
+    await form.getByLabel('Title').fill('Sourdough');
+    await form.getByLabel('City').fill('Ghent');
+    await form.getByLabel('Seats').fill('12');
+    await form.getByLabel('Day').fill('2027-03-04');
+    await form.getByRole('button', { name: 'Choose…' }).click();
+    await page.getByRole('dialog').locator('.grid button').first().click();
+    assert.match(await form.getByLabel('Photo').inputValue(), /^\/.+\.(png|jpg|webp|svg)$/);
+    await form.getByRole('button', { name: 'Add to Speakers' }).click();
+    await form.getByRole('group', { name: 'Speakers 1' }).getByLabel('Name').fill('Ada');
+    await form.getByRole('group', { name: 'Speakers 1' }).getByText('Ada').waitFor();
+    await page.screenshot({ path: `${OUT}local-data-filled.png`, fullPage: true });
+    await save(t);
+    const [entry] = JSON.parse(read(t, 'data/our-workshops.json'));
+    assert.equal(entry.day, '2027-03-04');
+    assert.deepEqual(entry.placeToBe, { city: 'Ghent', seats: 12 });
+    assert.deepEqual(entry.speakers, [{ name: 'Ada' }]);
+  },
+
+  async 'build data: change the fields, and what is filled in moves along'(t) {
+    const { page } = t;
+    const before = JSON.parse(read(t, 'data/hours.json'));
+    await tab(t, 'Site data');
+    await page.getByRole('button', { name: 'Change the fields' }).click();
+    await page.getByRole('heading', { name: 'Fields of Opening hours' }).waitFor();
+    // Another title is only another title: the site still finds the value.
+    const opens = page.locator('.build-fields > li').nth(1);
+    await opens.getByLabel('Name of the field').fill('From');
+    await opens.getByRole('button', { name: /^Options/ }).click();
+    assert.equal(await opens.getByLabel('Name in the file').inputValue(), 'open');
+    const closes = page.locator('.build-fields > li').nth(2);
+    await closes.getByRole('button', { name: /^Options/ }).click();
+    await closes.getByLabel('Name in the file').fill('until');
+    await page.getByRole('group', { name: 'Add a field', exact: true }).getByRole('button', { name: 'Text', exact: true }).click();
+    await page.keyboard.type('Remark');
+    await page.getByRole('button', { name: 'Save the fields' }).click();
+    await page.getByRole('region', { name: 'Entry' }).getByLabel('Remark').waitFor();
+    assert.equal(await page.getByRole('region', { name: 'Entry' }).getByLabel('From').inputValue(), before[0].open);
+    const after = JSON.parse(read(t, 'data/hours.json'));
+    assert.deepEqual(after, before.map(({ close, ...rest }) => (close === undefined ? rest : { ...rest, until: close })).map((e, i) => Object.fromEntries(Object.keys(before[i]).map((k) => (k === 'close' ? ['until', e.until] : [k, e[k]])))));
+    const [item] = parseJsonc(read(t, 'frontmatter.json'))['frontMatter.data.files'];
+    assert.deepEqual(Object.keys(item.schema.properties), ['day', 'open', 'until', 'closed', 'remark']);
+    // Settings that are not saved are in the way, and are not lost.
+    await tab(t, 'Site settings');
+    await page.getByLabel(/^Address of/).first().fill('https://other.example');
+    await tab(t, 'Site data');
+    await page.getByRole('button', { name: 'Change the fields' }).click();
+    await page.getByText('Save or discard those first').waitFor();
+    assert.ok(await page.getByRole('button', { name: 'Save the fields' }).isDisabled());
+  },
+
+  async 'build data: a file that is there gets a form, and can go off the list'(t) {
+    const { page } = t;
+    const text = JSON.stringify([{ label: 'Home', url: 'https://a.example/x', since: '2026-01-02', sub: [{ label: 'One' }] }, { label: 'Shop' }], null, 4);
+    write(t.folder, [['data/menu.json', text], ['data/words.json', '["a","b"]']]);
+    await tab(t, 'Site data');
+    await page.getByRole('button', { name: 'New site data' }).click();
+    await page.getByRole('button', { name: 'data/words.json' }).click();
+    await page.getByRole('alert').getByText('a list without fields').waitFor();
+    await page.getByRole('button', { name: 'data/menu.json' }).click();
+    assert.equal(await page.getByLabel('Name', { exact: true }).first().inputValue(), 'Menu');
+    assert.equal(await page.getByLabel('Kind of Url').inputValue(), 'link');
+    assert.equal(await page.getByLabel('Kind of Since').inputValue(), 'date');
+    assert.equal(await page.getByLabel('Kind of Sub').inputValue(), 'group');
+    await page.getByRole('button', { name: 'Use this form' }).click();
+    await page.getByRole('region', { name: 'Entry' }).getByLabel('Url').waitFor();
+    assert.equal(read(t, 'data/menu.json'), text, 'the file itself is not touched');
+    await page.getByRole('button', { name: 'Change the fields' }).click();
+    await page.getByRole('button', { name: 'Take off this list…' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Take off' }).click();
+    await page.getByRole('region', { name: 'Entry' }).getByLabel('Closes at').waitFor();
+    assert.equal(await page.getByRole('group', { name: 'File' }).getByRole('button', { name: 'Menu' }).count(), 0);
+    assert.equal(read(t, 'data/menu.json'), text);
+    assert.equal(parseJsonc(read(t, 'frontmatter.json'))['frontMatter.data.files'].length, 1);
+  },
+
+  async 'long lists: the heading stays in sight, and nothing lies on top of something else'(t) {
+    const { page } = t;
+    const long = 'a very long name that does not fit next to anything else on this screen, whatever its size';
+    write(t.folder, [
+      ['data/hours.json', JSON.stringify(Array.from({ length: 60 }, (_, i) => ({ day: `${i} ${long}`, open: '08:00', close: '17:00' })))],
+      ['content/journal/tagged.md', `---\ntitle: Tagged\ndate: 2026-01-01\ntags:\n${Array.from({ length: 60 }, (_, i) => `  - ${i} ${long}\n`).join('')}---\nText\n`],
+    ]);
+    await page.reload();
+    const box = (l) => l.boundingBox();
+    const apart = (a, b) => a.x + a.width <= b.x + 1 || b.x + b.width <= a.x + 1 || a.y + a.height <= b.y + 1 || b.y + b.height <= a.y + 1;
+    for (const width of [1440, 1000, 760, 390]) {
+      await page.setViewportSize({ width, height: 700 });
+      await tab(t, 'Site data');
+      const entries = page.locator('.entries');
+      await entries.getByRole('button').nth(59).waitFor();
+      const form = page.getByRole('region', { name: 'Entry' });
+      assert.ok(apart(await box(entries.getByRole('button').first()), await box(form)), `the list is next to the form at ${width}`);
+      assert.ok((await box(form)).y < 700, `the form is not below the whole list at ${width}`);
+      // The last one is reached in the list itself, and its form is there at once.
+      await entries.getByRole('button').last().click();
+      assert.match(await form.getByRole('textbox').first().inputValue(), /^59 /);
+      assert.ok((await box(form)).y < 700, `the form is still in sight at ${width}`);
+      if (width === 1440) {
+        await page.screenshot({ path: `${OUT}local-data-long.png` });
+      }
+      await tab(t, 'Tags');
+      const row = page.locator('.terms > li').filter({ hasText: `5 ${long}` }).first();
+      const [name, count, buttons] = await Promise.all([row.locator('.page-title'), row.locator('button > .muted'), row.locator('.item-buttons')].map(box));
+      assert.ok(name.width > 100, `the name can be read at ${width}`);
+      assert.ok(apart(name, count) && apart(count, buttons) && apart(name, buttons), `parts of a tag are apart at ${width}`);
+      if (width > 700) {
+        await page.evaluate(() => scrollTo(0, 900));
+        const heading = page.getByRole('heading', { name: 'Tags', level: 1 });
+        const y = (await box(heading)).y;
+        assert.ok(y >= 0 && y < 120, `the heading is in sight at ${width}: ${y}`);
+        await page.getByLabel('Search tags').click();
+      }
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth), false);
+    }
   },
 
   async 'review: numbers and lists can be typed as they come'(t) {
@@ -2730,6 +3063,18 @@ const scenarios = {
     await page.getByRole('button', { name: 'Publish this page' }).click();
     const side = page.getByRole('form', { name: 'Publish' });
     await side.getByText('1 of 2 chosen').waitFor();
+    // With only the icons it still says how much waits.
+    await page.keyboard.press('ControlOrMeta+Alt+s');
+    await tab(t, 'Home');
+    const waits = page.getByRole('button', { name: /^2 changes not online yet/ });
+    assert.equal((await waits.innerText()).trim(), '2');
+    await page.screenshot({ path: `${OUT}local-rail-publish.png` });
+    await waits.click();
+    await page.keyboard.press('ControlOrMeta+Alt+s');
+    await tab(t, 'Pages');
+    await openLoaf(t);
+    await page.getByRole('button', { name: 'Publish this page' }).click();
+    await side.getByText('1 of 2 chosen').waitFor();
     await page.getByRole('region', { name: LOAF }).locator('ins', { hasText: 'And this.' }).waitFor();
     await page.screenshot({ path: `${OUT}local-publish-one.png` });
     await side.getByRole('button', { name: 'Publish 1 change' }).click();
@@ -2753,6 +3098,272 @@ const scenarios = {
     await page.waitForFunction(() => /country loaf/.test(document.querySelector('.page-heading :is(input, textarea)')?.value ?? ''));
     assert.match(read(t, LOAF), /^title: "?Our country loaf/m);
     t.expected = /409/;
+  },
+
+  async 'undo: the text, the fields and what AI did, also after it was saved'(t) {
+    const { page } = t;
+    await openLoaf(t);
+    const title = page.getByLabel('Title *');
+    const text = page.locator('.tab-page:not([hidden]) .cm-content');
+    const [undo, redo] = ['Undo', 'Redo'].map((name) => page.getByRole('toolbar').getByRole('button', { name, exact: true }));
+    const original = await title.inputValue();
+    const file = async (test) => {
+      for (let i = 0; i < 80 && !test(read(t, LOAF)); i++) {
+        await page.waitForTimeout(50);
+      }
+      assert.ok(test(read(t, LOAF)), read(t, LOAF));
+    };
+    assert.ok(await undo.isDisabled() && await redo.isDisabled());
+    await append(t, ' First words.');
+    await file((f) => f.includes('First words.'));
+    await title.fill('Another title');
+    await file((f) => f.includes('Another title'));
+    await page.getByRole('switch', { name: 'Draft' }).click();
+    await file((f) => f.includes('draft: true'));
+    // In the order it was done, whatever has the cursor.
+    assert.match(await undo.getAttribute('title'), /^Undo: Draft /);
+    await undo.click();
+    assert.equal(await page.getByRole('switch', { name: 'Draft' }).isChecked(), false);
+    await title.click();
+    await page.keyboard.press('ControlOrMeta+z');
+    assert.equal(await title.inputValue(), original);
+    assert.ok((await text.innerText()).includes('First words.'));
+    await file((f) => f.includes(original) && f.includes('draft: false'));
+    await undo.click();
+    assert.ok(!(await text.innerText()).includes('First words.'));
+    assert.ok(await undo.isDisabled());
+    await file((f) => !f.includes('First words.'));
+    // Forward again, also after those saves.
+    await page.keyboard.press('ControlOrMeta+Shift+z');
+    await redo.click();
+    assert.equal(await title.inputValue(), 'Another title');
+    assert.ok((await text.innerText()).includes('First words.'));
+    await file((f) => f.includes('Another title') && f.includes('First words.'));
+    await page.screenshot({ path: `${OUT}local-undo.png` });
+    // Something new ends that.
+    await page.getByLabel(/^Description/).fill('New here');
+    assert.ok(await redo.isDisabled());
+    // To the last save by the person, however often it saved by itself.
+    await page.keyboard.press('ControlOrMeta+s');
+    await file((f) => f.includes('New here'));
+    await page.waitForTimeout(200);
+    await append(t, ' Later.');
+    await file((f) => f.includes('Later.'));
+    await title.fill('Later title');
+    await file((f) => f.includes('Later title'));
+    await page.locator('.tab-page:not([hidden]) .page-more > summary').click();
+    await page.screenshot({ path: `${OUT}local-undo-menu.png` });
+    await page.getByRole('button', { name: /^Go back to your last save/ }).click();
+    assert.equal(await title.inputValue(), 'Another title');
+    await file((f) => f.includes('Another title') && f.includes('New here') && f.includes('First words.') && !f.includes('Later'));
+    await undo.click();
+    assert.equal(await title.inputValue(), 'Later title');
+    assert.ok((await text.innerText()).includes('Later.'));
+    // What the chat wrote is one step.
+    const was = await text.innerText();
+    await page.getByRole('group', { name: 'Side' }).getByRole('button', { name: 'Assistant' }).click();
+    const chat = page.getByRole('group', { name: 'Chat' });
+    await chat.getByLabel('Message').fill(`write:${LOAF}`);
+    // The box of the chat has its own undo.
+    await page.keyboard.press('ControlOrMeta+z');
+    assert.equal(await text.innerText(), was);
+    await chat.getByLabel('Message').fill(`write:${LOAF}`);
+    await chat.getByRole('button', { name: 'Send' }).click();
+    await chat.getByRole('group', { name: `Change to ${LOAF}` }).getByRole('button').first().click();
+    await page.waitForFunction((old) => document.querySelector('.tab-page:not([hidden]) .cm-content').innerText !== old, was);
+    await undo.click();
+    assert.equal(await text.innerText(), was);
+    assert.equal(await title.inputValue(), 'Later title');
+    // The menu of the app asks the browser for it.
+    await text.click();
+    await page.keyboard.press('ControlOrMeta+End');
+    await page.keyboard.type('zz');
+    await page.evaluate(() => document.execCommand('undo'));
+    assert.equal(await text.innerText(), was);
+  },
+
+  async 'formatted: writing without seeing the Markdown'(t) {
+    const { page } = t;
+    const RICH = 'content/journal/rich.md';
+    await page.getByRole('button', { name: /Everything in it/ }).first().click();
+    const text = page.locator('.tab-page:not([hidden]) .cm-content');
+    await text.waitFor();
+    /** The text as it is kept, and as it can be seen. */
+    const kept = () => page.evaluate(() => document.querySelector('.tab-page:not([hidden]) .cm-content').cmTile.view.state.doc.toString());
+    const caret = (after, by = 0) => page.evaluate(([find, more]) => {
+      const { view } = document.querySelector('.tab-page:not([hidden]) .cm-content').cmTile;
+      const at = view.state.doc.toString().indexOf(find);
+      if (at < 0) throw new Error(`no ${find}`);
+      view.dispatch({ selection: { anchor: at + find.length + more }, scrollIntoView: true });
+      view.focus();
+    }, [after, by]);
+    const pick = (what) => page.evaluate((find) => {
+      const { view } = document.querySelector('.tab-page:not([hidden]) .cm-content').cmTile;
+      const at = view.state.doc.toString().indexOf(find);
+      view.dispatch({ selection: { anchor: at, head: at + find.length } });
+      view.focus();
+    }, what);
+    const press = (key) => page.keyboard.press(key);
+    const original = await kept();
+    const toggle = page.getByRole('button', { name: 'Markdown', exact: true });
+    assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
+    assert.ok((await text.innerText()).includes('**bold**'));
+    await toggle.click();
+    await text.getByRole('img').first().waitFor();
+    const seen = await text.innerText();
+    assert.doesNotMatch(seen, /\*\*|~~|`|^#|\]\(|^> |\{\{<|\| ---|data:image/m);
+    assert.match(seen, /Some bold, italic, gone and code with a link in it\./);
+    assert.equal(await kept(), original, 'looking changes nothing');
+    await page.screenshot({ path: `${OUT}local-formatted.png`, fullPage: true });
+
+    // Bold on for one word, off for a part, and off for the rest.
+    await pick('plain words here');
+    await press('ControlOrMeta+b');
+    assert.ok((await kept()).includes('**plain words here**'));
+    await pick('words');
+    await press('ControlOrMeta+b');
+    assert.ok((await kept()).includes('**plain** words **here**'), await kept());
+    // Partly bold: first all of it, then none.
+    await pick('plain** words **here');
+    await press('ControlOrMeta+b');
+    assert.ok((await kept()).includes('**plain words here**'), await kept());
+    await press('ControlOrMeta+b');
+    assert.ok((await kept()).includes('Just plain words here.'), await kept());
+    // Typing in bold, with spaces, and out of it again. No mark is ever seen.
+    await caret('Just plain words here.');
+    await page.keyboard.type(' And ');
+    await press('ControlOrMeta+b');
+    assert.ok(!(await text.innerText()).includes('**'));
+    await page.keyboard.type('two ');
+    assert.ok(!(await text.innerText()).includes('**'));
+    await page.keyboard.type('days ');
+    await press('ControlOrMeta+b');
+    await page.keyboard.type('later.');
+    assert.ok((await kept()).includes('And **two days** later.'), await kept());
+    // Backspace takes letters, not marks.
+    await caret('**two days**');
+    await press('Backspace');
+    assert.ok((await kept()).includes('And **two day** later.'), await kept());
+    for (let i = 0; i < 7; i++) await press('Backspace');
+    assert.ok((await kept()).includes('And  later.'), await kept());
+    assert.ok(!(await text.innerText()).includes('**'));
+    // A piece with half of something bold in it.
+    await pick('Some **bo');
+    await press('Backspace');
+    assert.ok((await kept()).includes('**ld**, _italic_'), await kept());
+    await press('ControlOrMeta+z');
+    assert.ok((await kept()).includes('Some **bold**'));
+    // Enter is a new paragraph, also in the middle of bold, and Backspace takes that back.
+    await caret('Some **bo');
+    await press('Enter');
+    assert.ok((await kept()).includes('Some **bo**\n\n**ld**'), await kept());
+    await press('ControlOrMeta+z');
+    await caret('later.');
+    await press('Enter');
+    await page.keyboard.type('Next');
+    assert.ok((await kept()).includes('later.\n\nNext'), await kept());
+    for (let i = 0; i < 5; i++) await press('Backspace');
+    assert.ok((await kept()).includes('later.\n\n1. One'), await kept());
+    // A heading and a list item go back to text, and "## " makes one.
+    await caret('\n## Second ', -'Second '.length);
+    await press('Backspace');
+    assert.ok((await kept()).includes('\nSecond heading'), await kept());
+    await page.keyboard.type('## ');
+    assert.ok((await kept()).includes('\n## Second heading'));
+    await caret('- Bullet ', -'Bullet '.length);
+    await press('Backspace');
+    assert.ok((await kept()).includes('\nBullet one'), await kept());
+    await press('ControlOrMeta+z');
+    assert.ok((await kept()).includes('\n- Bullet one') && (await kept()).includes('\n## Second heading'), 'two places are two steps');
+    // A box is ticked.
+    await text.getByLabel('Done').first().click();
+    assert.ok((await kept()).includes('- [x] To do'));
+    // A link: where it goes, another place, and none.
+    await caret('[a li');
+    const link = page.getByRole('group', { name: 'Link' });
+    await link.getByText('https://example.com').waitFor();
+    await page.screenshot({ path: `${OUT}local-formatted-link.png` });
+    await link.getByRole('button', { name: 'Change' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Change link' });
+    assert.equal(await dialog.getByLabel('URL').inputValue(), 'https://example.com');
+    await dialog.getByLabel('URL').fill('https://example.org');
+    await dialog.getByRole('button', { name: 'Change link' }).click();
+    await page.waitForFunction(() => document.querySelector('.tab-page:not([hidden]) .cm-content').cmTile.view.state.doc.toString().includes('example.org'));
+    assert.ok((await kept()).includes('with [a link](https://example.org) in it.'), await kept());
+    await caret('[a li');
+    await link.getByRole('button', { name: 'Remove link' }).click();
+    assert.ok((await kept()).includes('with a link in it.'));
+    // The words of an image and of a block of the site.
+    await text.getByLabel('Describe this image').fill('A [good] loaf');
+    assert.ok((await kept()).includes('![A good loaf](/images/loaf.svg)'), await kept());
+    const caption = text.getByLabel('Caption');
+    assert.equal(await caption.inputValue(), "It's a loaf");
+    await caption.click();
+    await press('End');
+    await page.keyboard.type(' "now"');
+    assert.ok((await kept()).includes('"It&#39;s a loaf &quot;now&quot;" "data:image/png;base64,AAAA" "10"'), await kept());
+    assert.ok(await caption.evaluate((e) => e === document.activeElement), 'one goes on typing');
+    // A table is filled in in its cells.
+    const table = text.locator('.cm-table');
+    await table.getByLabel('Row 1, column 2').fill('Two | days');
+    assert.ok((await kept()).includes('| Rye | Two \\| days |'), await kept());
+    assert.equal(await table.getByLabel('Row 1, column 2').inputValue(), 'Two | days');
+    await table.getByRole('button', { name: 'Add row' }).click();
+    await table.getByLabel('Row 2, column 1').fill('Spelt');
+    assert.match(await kept(), /days \|\n\| Spelt \|\s+\|/);
+    await table.getByRole('button', { name: 'Edit as Markdown' }).click();
+    assert.ok((await text.innerText()).includes('| --- | --- |'));
+    await caret('later.');
+    await table.waitFor();
+    // Kept for the next time, the file has it all, and everything can be undone.
+    await page.screenshot({ path: `${OUT}local-formatted-after.png`, fullPage: true });
+    const now = await kept();
+    await save(t);
+    assert.ok(read(t, RICH).endsWith(now), read(t, RICH));
+    const undo = page.getByRole('toolbar').getByRole('button', { name: 'Undo', exact: true });
+    for (let i = 0; i < 200 && await undo.isEnabled(); i++) await undo.click();
+    assert.equal(await kept(), original);
+    await page.reload();
+    await text.getByRole('img').first().waitFor();
+    await toggle.click();
+    assert.ok((await text.innerText()).includes('**bold**'));
+  },
+
+  async 'sidebar: only the icons, to have more room to write'(t) {
+    const { page } = t;
+    await openLoaf(t);
+    const side = page.locator('.sidebar');
+    const width = async () => (await side.boundingBox()).width;
+    const toggle = page.getByRole('button', { name: 'Sidebar', exact: true });
+    const wide = await width();
+    const text = (await page.locator('.stage').boundingBox()).width;
+    await append(t, ' More.');
+    await toggle.click();
+    assert.ok(await width() < 70);
+    assert.ok((await page.locator('.stage').boundingBox()).width > text + 150);
+    assert.match(await page.locator('.cm-content').innerText(), / More\./);
+    // Each icon is in the middle, still has its name, and does the same.
+    const nav = page.getByRole('navigation', { name: 'Main' });
+    for (const b of await side.locator('button:visible').all()) {
+      const [box, icon] = [await b.boundingBox(), await b.locator('svg, img').first().boundingBox()];
+      assert.ok(box.x >= 0 && box.x + box.width <= 60 && Math.abs(icon.x + icon.width / 2 - 29.5) < 2 && (await b.getAttribute('title')), JSON.stringify({ box, icon, html: await b.innerHTML() }));
+    }
+    await page.screenshot({ path: `${OUT}local-rail.png` });
+    await nav.getByRole('button', { name: 'Media' }).click();
+    await page.getByRole('heading', { name: 'Media', level: 1 }).waitFor();
+    // Remembered, and back with the keyboard.
+    await page.reload();
+    await toggle.waitFor();
+    assert.ok(await width() < 70);
+    await page.keyboard.press('ControlOrMeta+Alt+s');
+    await page.waitForFunction((w) => document.querySelector('.sidebar').getBoundingClientRect().width === w, wide);
+    // In a small window the menu always has its names.
+    await toggle.click();
+    await page.setViewportSize({ width: 700, height: 800 });
+    await page.getByRole('button', { name: 'Menu', exact: true }).click();
+    await page.waitForTimeout(300);
+    assert.ok(await width() > 200 && await nav.getByText('Site settings').isVisible());
+    assert.equal(await toggle.count(), 0);
   },
 
   async 'look: sees what others published, unless that is turned off'(t) {
@@ -2784,6 +3395,7 @@ const scenarios = {
 const options = {
   'home: goes on where I left off, and says what is next': { home: true },
   'autosave: what I write is in the file, and I publish one page from its own screen': { remote: true, autosave: true },
+  'undo: the text, the fields and what AI did, also after it was saved': { autosave: true, ai: true },
   'inline: the AI changes a line in the text, to keep or undo': { ai: true },
   'ask: the line or the selection under a right-click goes to the chat': { ai: true },
   'look: sees what others published, unless that is turned off': { remote: true },
@@ -2854,8 +3466,59 @@ const options = {
   'publish: content in a submodule goes first, then the site': { submodule: true },
   'review: a script in a folder without Git can be undone': { withGit: false }, 'review: the chat gives each answer once, and what I wrote since is kept': { ai: true },
   'without git: a plain folder works too': { withGit: false }, 'setup: a folder without settings gets the setup screen': { without: ['frontmatter.json'], setup: true } };
+options['setup: a new Hugo site is set up from what it has, without AI'] = {
+  setup: true, only: { 'hugo.toml': "baseURL = 'https://bakery.dev/'\ntitle = 'Bakery'\n", 'archetypes/default.md': "+++\ndate = '{{ .Date }}'\ndraft = true\ntitle = '{{ replace .File.ContentBaseName \"-\" \" \" | title }}'\n+++\n", 'content/.gitkeep': '', 'static/.gitkeep': '' },
+};
+options['setup: with AI, each suggestion can be left out'] = { without: ['frontmatter.json'], setup: true, ai: true };
+options['ai: the model, how long it thinks and the mode are chosen where AI helps'] = { ai: true };
+options['formatted: writing without seeing the Markdown'] = {
+  more: {
+    'content/journal/rich.md': `---
+title: Everything in it
+fmContentType: post
+---
+
+## First heading
+
+Some **bold**, _italic_, ~~gone~~ and \`code\` with [a link](https://example.com) in it.
+
+- Bullet one
+- Bullet two that is so long that it has to go on at the next line of the text, right under where it started and not under the bullet
+  - Inside
+- [ ] To do
+
+> A quote
+> of two lines
+
+Just plain words here.
+
+1. One
+2. Two
+
+## Second heading
+
+![A loaf](/images/loaf.svg)
+
+{{< caption-new "/images/loaf.svg" "It&#39;s a loaf" "data:image/png;base64,AAAA" "10" >}}
+
+| Bread | Time |
+| --- | --- |
+| Rye | One day |
+
+\`\`\`js
+const a = 1;
+\`\`\`
+
+---
+
+{{< tip >}} A 2 * 3 * 4 [note] \\* end {{< /tip >}}
+`,
+  },
+};
+options['settings: suggestions of AI are changes to save, not saved ones'] = { ai: true };
 options['first time: looks at this computer, and helps with what is missing'] = { computer: true };
 options["fields: the site's own scripts fill in a field"] = {
+  ai: true,
   more: {
     'scripts/shout.mjs': "const data = JSON.parse(process.argv[4].replace(/%27/g, \"'\"));\nconsole.log(JSON.stringify({ fmAction: 'fieldAction', fmFieldValue: data.title.toUpperCase() }));\n",
     'scripts/options.mjs': "const answer = process.argv.slice(5).find((a) => a.startsWith('pick='));\nconsole.log(JSON.stringify(answer ? { fmAction: 'fieldAction', fmFieldValue: answer.slice(5) } : { questions: [{ name: 'pick', message: 'Choose the best title', options: ['First one', 'Second one'] }] }));\n",

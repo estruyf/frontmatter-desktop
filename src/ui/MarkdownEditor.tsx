@@ -1,10 +1,10 @@
-import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
+import { defaultKeymap } from '@codemirror/commands';
 import { insertNewlineContinueMarkupCommand, markdown, markdownKeymap, markdownLanguage } from '@codemirror/lang-markdown';
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { Compartment, EditorState } from '@codemirror/state';
 import { EditorView, keymap, placeholder } from '@codemirror/view';
 import { tags as t } from '@lezer/highlight';
-import { Bold, Code, Heading1, Heading2, Heading3, Heading4, ChevronDown, Heading, Image, Italic, Link, List, ListChecks, ListOrdered, Minimize2, Minus, Plus, Quote, Sparkles, SquareCode, Strikethrough, Table, TextQuote, Type } from 'lucide-react';
+import { Bold, Code, Heading1, Heading2, Heading3, Heading4, ChevronDown, Heading, Image, Italic, Link, List, ListChecks, ListOrdered, Minimize2, Redo2, Undo2, Minus, Plus, Quote, Sparkles, SquareCode, Strikethrough, Table, TextQuote, Type } from 'lucide-react';
 import { type ReactNode, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import type { Site } from '../core/types';
 import { codeBlock, endTasks, insert, insertRule, insertTable, prefixLines, toList, wrap } from './formatting';
@@ -12,6 +12,7 @@ import { type Picked, useImages } from './images';
 import { LinkDialog } from './LinkDialog';
 import { type SlashItem, slashMenu } from './slash';
 import { centre, typewriter } from './typewriter';
+import { formatted as withoutMarks, isFormatted, linkAt, toggleMark } from './formatted';
 import { found, show } from './found';
 import { changeWithAi, InlineAi, inlineAi } from './InlineAi';
 import { offerInMenu } from './menu';
@@ -24,6 +25,7 @@ const highlight = HighlightStyle.define([
   { tag: t.heading, fontWeight: '700', color: 'var(--ink)' },
   { tag: t.strong, fontWeight: '700' },
   { tag: t.emphasis, fontStyle: 'italic' },
+  { tag: t.strikethrough, textDecoration: 'line-through' },
   { tag: [t.link, t.url], color: 'var(--accent)' },
   { tag: t.monospace, color: 'var(--code)', fontFamily: 'var(--mono)', fontSize: '.92em' },
   { tag: [t.processingInstruction, t.meta, t.quote, t.comment], color: 'var(--muted)' },
@@ -36,20 +38,23 @@ interface Tool {
   run: (v: EditorView) => void;
 }
 
+/** Around marks that can't be seen, it takes more to do what someone expects. */
+const mark = (v: EditorView, with_: string) => (isFormatted(v.state) ? toggleMark(v, with_) : wrap(v, with_));
+
 const formatting = (link: (v: EditorView) => void): Tool[] => [
   ...[Heading1, Heading2, Heading3, Heading4].map((Icon, index) => ({
     label: `Heading ${index + 1}`, Icon, key: `Mod-Alt-${index + 1}`,
     run: (v: EditorView) => prefixLines(v, '#'.repeat(index + 1) + ' '),
   })),
-  { label: 'Bold', Icon: Bold, key: 'Mod-b', run: (v: EditorView) => wrap(v, '**') },
-  { label: 'Italic', Icon: Italic, key: 'Mod-i', run: (v: EditorView) => wrap(v, '_') },
-  { label: 'Strikethrough', Icon: Strikethrough, key: 'Mod-Shift-x', run: (v) => wrap(v, '~~') },
+  { label: 'Bold', Icon: Bold, key: 'Mod-b', run: (v: EditorView) => mark(v, '**') },
+  { label: 'Italic', Icon: Italic, key: 'Mod-i', run: (v: EditorView) => mark(v, '_') },
+  { label: 'Strikethrough', Icon: Strikethrough, key: 'Mod-Shift-x', run: (v) => mark(v, '~~') },
   { label: 'Link', Icon: Link, key: 'Mod-k', run: link },
   { label: 'List', Icon: List, key: 'Mod-Shift-8', run: (v) => toList(v, 'bullet') },
   { label: 'Numbered list', Icon: ListOrdered, key: 'Mod-Shift-7', run: (v) => toList(v, 'number') },
   { label: 'Task list', Icon: ListChecks, key: 'Mod-Shift-9', run: (v) => toList(v, 'task') },
   { label: 'Quote', Icon: Quote, key: 'Mod-Shift-.', run: (v: EditorView) => prefixLines(v, '> ') },
-  { label: 'Code', Icon: Code, key: 'Mod-e', run: (v: EditorView) => wrap(v, '`') },
+  { label: 'Code', Icon: Code, key: 'Mod-e', run: (v: EditorView) => mark(v, '`') },
   { label: 'Code block', Icon: SquareCode, run: codeBlock },
   { label: 'Table', Icon: Table, run: insertTable },
   { label: 'Divider', Icon: Minus, run: insertRule },
@@ -62,6 +67,8 @@ const passage = ({ state }: EditorView) => (state.selection.main.empty ? state.d
 interface Props {
   site: Site;
   path: string;
+  /** What can be undone is about the whole page, so that is kept there. Without `run` there is nothing to do. */
+  steps: Record<'Undo' | 'Redo', { what: string; run?: () => void }>;
   /** Above the text, in the same column: the title of the page. */
   above?: ReactNode;
   focus: boolean;
@@ -69,6 +76,9 @@ interface Props {
   /** Keep the line that is written in the middle. Only in the focus view. */
   typing: boolean;
   onTyping: (typing: boolean) => void;
+  /** Show the text without its Markdown. */
+  formatted: boolean;
+  onFormatted: (formatted: boolean) => void;
   value: string;
   readOnly: boolean;
   nonce: string;
@@ -85,16 +95,21 @@ interface Props {
 }
 
 /** Give the component a new key to replace the text from outside. */
-export function MarkdownEditor({ site, path, above, focus, onFocus, typing, onTyping, value, readOnly, nonce, onChange, onError, onMedia, onSnippet, onAsk, title }: Props) {
+export function MarkdownEditor({ site, path, steps, above, focus, onFocus, typing, onTyping, formatted, onFormatted, value, readOnly, nonce, onChange, onError, onMedia, onSnippet, onAsk, title }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const images = useImages();
-  const [link, setLink] = useState<string | null>(null);
+  const [link, setLink] = useState<{ text: string; url?: string } | null>(null);
   /** The passage the AI tool works on, and the editor it is in. */
   const [work, setWork] = useState<{ view: EditorView; at: NonNullable<ReturnType<typeof readWork>> } | null>(null);
   const tools = useMemo(() => formatting((v) => {
     const { from, to } = v.state.selection.main;
-    setLink(v.state.sliceDoc(from, to));
+    const there = isFormatted(v.state) ? linkAt(v.state) : null;
+    if (there) {
+      // The new one takes the place of all of it.
+      v.dispatch({ selection: { anchor: there.from, head: there.to } });
+    }
+    setLink(there ?? { text: v.state.sliceDoc(from, to) });
   }), []);
   const text = useDeferredValue(value);
   const { headings, words, minutes } = useMemo(() => writingStats(text), [text]);
@@ -105,6 +120,7 @@ export function MarkdownEditor({ site, path, above, focus, onFocus, typing, onTy
   });
   const initial = useRef({ value, nonce, readOnly });
   const typingMode = useRef(new Compartment());
+  const look = useRef(new Compartment());
 
   useEffect(() => {
     const addImages = (target: EditorView, list: FileList | undefined | null) => {
@@ -143,7 +159,6 @@ export function MarkdownEditor({ site, path, above, focus, onFocus, typing, onTy
         doc: initial.current.value,
         extensions: [
           EditorView.cspNonce.of(initial.current.nonce),
-          history(),
           slashMenu(blocks),
           found,
           inlineAi,
@@ -161,7 +176,6 @@ export function MarkdownEditor({ site, path, above, focus, onFocus, typing, onTy
             { key: 'Enter', run: (v) => !v.state.readOnly && (endTasks(v) || insertNewlineContinueMarkupCommand({ nonTightLists: false })(v)) },
             ...markdownKeymap,
             ...defaultKeymap,
-            ...historyKeymap,
           ]),
           markdown({ base: markdownLanguage, addKeymap: false }),
           syntaxHighlighting(highlight),
@@ -169,7 +183,7 @@ export function MarkdownEditor({ site, path, above, focus, onFocus, typing, onTy
           typingMode.current.of([]),
           EditorState.readOnly.of(initial.current.readOnly),
           EditorView.contentAttributes.of({ 'aria-label': 'Text', spellcheck: 'true', autocapitalize: 'on' }),
-          placeholder('Write in Markdown, or type / for a menu. Paste or drop images straight into the text.'),
+          look.current.of([]),
           EditorView.updateListener.of((u) => {
             if (u.docChanged) {
               byClick = null;
@@ -249,6 +263,14 @@ export function MarkdownEditor({ site, path, above, focus, onFocus, typing, onTy
     };
   }, [tools]);
 
+  useEffect(() => {
+    const editor = view.current;
+    const link = tools.find((t) => t.label === 'Link')!;
+    editor?.dispatch({ effects: look.current.reconfigure(formatted
+      ? [placeholder('Write here, or type / for a menu. Paste or drop images straight into the text.'), withoutMarks({ images: () => latest.current.images, onLink: link.run })]
+      : placeholder('Write in Markdown, or type / for a menu. Paste or drop images straight into the text.')) });
+  }, [formatted, tools]);
+
   const middle = focus && typing;
   useEffect(() => {
     const editor = view.current;
@@ -306,6 +328,10 @@ export function MarkdownEditor({ site, path, above, focus, onFocus, typing, onTy
     <>
       <div className="markdown-head">
         <div className="toolbar" role="toolbar" aria-label="Formatting">
+          {([['Undo', Undo2, 'Ctrl/Cmd+Z'], ['Redo', Redo2, 'Ctrl/Cmd+Shift+Z']] as const).map(([name, Icon, key]) => (
+            <button key={name} className="ghost" aria-label={name} title={`${name}${steps[name].what && `: ${steps[name].what}`} (${key})`} disabled={!steps[name].run} onMouseDown={(e) => e.preventDefault()} onClick={steps[name].run}><Icon size={17} /></button>
+          ))}
+          <span className="tool-gap" aria-hidden />
           {more('Headings', ['Heading 1', 'Heading 2', 'Heading 3', 'Heading 4'], <><Heading size={17} aria-hidden /> <ChevronDown size={13} aria-hidden /></>)}
           {['Bold', 'Italic', 'Link', 'List', 'Quote'].map(common)}
           <span className="tool-gap" aria-hidden />
@@ -314,6 +340,7 @@ export function MarkdownEditor({ site, path, above, focus, onFocus, typing, onTy
           {onAsk && tool('Change with AI', Sparkles, (v) => changeWithAi(v, passage(v)), 'Mod-j')}
           {more('More formatting', ['Numbered list', 'Task list', 'Strikethrough', 'Code', 'Code block', 'Table', 'Divider'], <><Plus size={17} aria-hidden /> <ChevronDown size={13} aria-hidden /></>)}
           <span className="grow" />
+          <button className="ghost markdown-toggle" aria-pressed={!formatted} title={formatted ? 'Show the Markdown the text is written in' : 'Hide the Markdown, and see the text as it reads'} onMouseDown={(e) => e.preventDefault()} onClick={() => onFormatted(!formatted)}><Code size={16} aria-hidden /> Markdown</button>
           {focus && <button className="ghost focus-toggle" aria-label="Typewriter mode" title="Typewriter mode: the line you write stays in the middle, and the rest fades" aria-pressed={typing} onClick={() => onTyping(!typing)}><Type size={16} /></button>}
           {focus && <button className="ghost focus-toggle" aria-label="Leave focus" title="Leave focus (Esc)" onClick={onFocus}><Minimize2 size={16} /></button>}
         </div>
@@ -333,7 +360,7 @@ export function MarkdownEditor({ site, path, above, focus, onFocus, typing, onTy
         )}
       </div>
       {work && <InlineAi key={work.at.id} view={work.view} work={work.at} site={site} title={title} />}
-      {link !== null && <LinkDialog site={site} path={path} selection={link} headings={headings} onClose={(markdown) => {
+      {link !== null && <LinkDialog site={site} path={path} selection={link.text} address={link.url} headings={headings} onClose={(markdown) => {
         setLink(null);
         requestAnimationFrame(() => {
           if (!view.current) return;

@@ -16,6 +16,7 @@ import { CalendarView } from './CalendarView';
 import { ChangesView } from './ChangesView';
 import { Beside } from './Beside';
 import { ContentList, type ListQuery, type OnQuery, summarise } from './ContentList';
+import type { DataDraft } from './DataBuilder';
 import { type DataEdit, DataView } from './DataView';
 import { Editor } from './Editor';
 import { Extensions, ExtensionsNotice } from './extensibility';
@@ -36,7 +37,7 @@ import { ScriptRun } from './ScriptRun';
 import { afterSave, type Draft, freshDraft, isDirty, isUnsaved, openPage, type Saved, store, stored, withText } from './site';
 import { type OpenSettings, PANELS, SettingsView } from './SettingsView';
 import { SetupView } from './SetupView';
-import { PublishCard, SCREENS, Sidebar } from './Sidebar';
+import { PublishCard, SCREENS, Sidebar, useRail } from './Sidebar';
 import { SiteView } from './SiteView';
 import { SnippetsView } from './SnippetsView';
 import { type Choice, changesOf, count, EVERYTHING, told } from './sync';
@@ -101,6 +102,7 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
   const changeLooks = (on: boolean) => (setLooks(on), store('look-for-changes', on));
   const { theme, autosave } = usePreferences();
   /** In a narrow window the sidebar opens on top of the page. */
+  const { rail, toggle: onRail } = useRail();
   const [around, setAround] = useState(false);
   const [creating, setCreating] = useState(false);
   /** What is typed in the search of the title bar when it opens. */
@@ -125,13 +127,15 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
   const [signingOut, setSigningOut] = useState(false);
   const recovery = useRecovery(user, signingOut ? null : site, drafts);
   const [dataEdit, setDataEdit] = useState<DataEdit | null>(null);
+  const [dataDraft, setDataDraft] = useState<DataDraft | null>(null);
   const [run, setRun] = useState<PendingRun | null>(null);
   const [publishing, setPublishing] = useState(false);
   const [published, setPublished] = useState('');
   const [settings, setSettings] = useState<OpenSettings | null>(null);
   const workspace = useWorkspace(site, drafts);
   const unsavedPages = site ? Object.keys(drafts).filter((p) => isUnsaved(drafts[p], site)) : [];
-  const unsaved = !!dataEdit || (!!settings && (settings.text !== settings.info.text || (settings.info.others ?? []).some((o) => (settings.others?.[o.path] ?? o.text) !== o.text) || Object.keys(settings.scripts ?? {}).length > 0)) || unsavedPages.length > 0;
+  const unsavedSettings = !!settings && (settings.text !== settings.info.text || (settings.info.others ?? []).some((o) => (settings.others?.[o.path] ?? o.text) !== o.text) || Object.keys(settings.scripts ?? {}).length > 0);
+  const unsaved = !!dataEdit || !!dataDraft?.chosen || unsavedSettings || unsavedPages.length > 0;
 
   /** Write the address of a list that is still being changed. */
   const settle = useRef(() => {});
@@ -310,6 +314,7 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
     setError(null);
     setDrafts({});
     setDataEdit(null);
+    setDataDraft(null);
     setSettings(null);
     setPublishing(false);
     setChoice(EVERYTHING);
@@ -676,6 +681,7 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
       ...PANELS.filter((p) => !p.local || from.local).map((p): Command => ({ id: `panel ${p.id}`, label: p.label, kind: 'Settings', hint: p.hint, run: () => go({ repo, branch, view: 'settings', panel: p.id }) })),
       ...(from.local ? THEMES.filter((t) => t !== theme).map((t): Command => ({ id: `theme ${t}`, label: `Colors: ${THEME_NAMES[t][0].toLowerCase()}`, kind: 'Settings', hint: t === 'system' ? 'Light or dark mode, as the computer is' : `${THEME_NAMES[t][0]} mode`, run: () => void prefer({ theme: t }).catch((e: Error) => setStale(e.message)) })) : []),
       ...summaries.filter((p) => !recent.includes(p.path)).map((p) => page(p.path, p.title)),
+      ...(onRail ? [{ id: 'sidebar', label: rail ? 'Open the sidebar' : 'Show only the icons of the sidebar', kind: 'Action', run: onRail }] : []),
       { id: 'leave', label: local ? 'Open another site' : 'Open another repository', kind: 'Action', run: leaveSite },
     ];
   };
@@ -704,7 +710,7 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
   return (
     <AiProvider on={local}>
     <Extensions site={checked === place ? site : null} nonce={nonce} extended={extended}>
-    <div className={`app ${site ? 'with-sidebar' : ''} ${around ? 'around' : ''}`} onClickCapture={(e) => {
+    <div className={`app ${site ? 'with-sidebar' : ''} ${rail ? 'rail' : ''} ${around ? 'around' : ''}`} onClickCapture={(e) => {
       asksTab.current = isMac() ? e.metaKey : e.ctrlKey;
       // Only for what this click opens itself.
       setTimeout(() => (asksTab.current = false));
@@ -712,6 +718,8 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
       {site && (
         <Sidebar
           site={site}
+          rail={rail}
+          onRail={onRail}
           name={site.local?.name ?? repo}
           view={file ? 'content' : view === 'settings' && route.panel === 'snippets' ? 'snippets' : view === 'changes' || (view === 'settings' && route.panel === 'app') ? '' : view}
           counts={counts}
@@ -727,6 +735,7 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
         >
           {(!site.local || git) && site.canPush && (
             <PublishCard
+              rail={rail}
               said={pulled || (byHand === 0 && !(view === 'changes' && !file) ? published : '')}
               unsaved={site.local ? byHand : 0}
               onSave={() => (setPublished(''), setPublishing(true))}
@@ -892,7 +901,9 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
       ) : view === 'snippets' ? (
         <SnippetsView site={site} onChange={() => go({ repo, branch, view: 'settings', panel: 'snippets' })} />
       ) : view === 'data' ? (
-        <DataView site={site} onSaved={onSaved} kept={dataEdit} onEdit={setDataEdit} />
+        <DataView site={site} onSaved={onSaved} kept={dataEdit} onEdit={setDataEdit} draft={dataDraft} setDraft={setDataDraft}
+          // The settings screen reads them again: what it had is older now.
+          onSettings={(path, text) => (setSettings(null), onSettings(path, text))} toSettings={unsavedSettings ? () => go({ repo, branch, view: 'settings' }) : undefined} />
       ) : view === 'taxonomy' ? (
         <TaxonomyView site={site} pages={pages} onTag={(tag) => go({ repo, branch, view: 'content', tag })} unsaved={unsavedPages} onSaved={onSaved} onReload={() => received(site)} />
       ) : view === 'insights' ? (

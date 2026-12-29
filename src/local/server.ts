@@ -505,14 +505,18 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
       }
       case 'GET ai':
         return ai.state(query.get('again') === '1');
+      case 'GET ai/offers':
+        return ai.offers();
       case 'POST ai/prefs':
         return ai.choose(await body(req));
       case 'POST ai/ask': {
         const given = await body(req);
         return ai.ask(await project(given.repo), given);
       }
-      case 'POST ai/chat/open':
-        return ai.open(await project((await body(req)).repo));
+      case 'POST ai/chat/open': {
+        const given = await body(req);
+        return ai.open(await project(given.repo), given);
+      }
       case 'POST ai/chat/send':
         return ai.send(await body(req));
       case 'GET ai/chat/events':
@@ -521,8 +525,8 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
         return ai.answer(await body(req));
       case 'POST ai/chat/cancel':
         return ai.cancel(await body(req));
-      case 'POST ai/chat/model':
-        return ai.model(await body(req));
+      case 'POST ai/chat/choose':
+        return ai.pick(await body(req));
       case 'POST ai/chat/close':
         return ai.close(await body(req));
       case 'GET git':

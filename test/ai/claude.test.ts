@@ -60,9 +60,11 @@ it('goes on with the same conversation, with the model that was chosen, and leav
   expect(models?.current).toBe('my-model');
   await turn(id, 'count');
   expect(said(await turn(id, 'count'))).toBe('message 2');
-  await sessions.setModel(id, 'opus');
+  await sessions.choose(id, 'model', 'opus');
+  await sessions.choose(id, 'level', 'high');
+  await sessions.choose(id, 'mode', 'plan');
   const args = JSON.parse(said(await turn(id, 'args'))) as string[];
-  expect(args).toEqual(expect.arrayContaining(['--tools=Glob,Grep', '--allowedTools=mcp__frontmatter', '--permission-prompts=none', '--model=opus']));
+  expect(args).toEqual(expect.arrayContaining(['--tools=Glob,Grep', '--allowedTools=mcp__frontmatter__read_file', '--permission-prompts=none', '--model=opus', '--effort=high']));
   const config = args.find((a) => a.startsWith('--mcp-config='))!.slice(13);
   expect(existsSync(config)).toBe(true);
   await sessions.close(id);

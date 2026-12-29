@@ -3,12 +3,25 @@
 
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { AiError, AiSessions } from './ai/sessions';
+import { isBold } from '../core/ai';
+import { AiError, type AiOffers, AiSessions } from './ai/sessions';
 import { type AiToolSpec, detectTools } from './ai/tools';
 import { BadRequest, type Project } from './project';
 
+/** For a question about the whole site. */
+const LONG_MS = 5 * 60_000;
+
+interface Chosen {
+  model?: string;
+  mode?: string;
+  level?: string;
+}
+const KINDS = ['model', 'mode', 'level'] as const;
 interface Prefs {
   tool?: string;
+  /** What was chosen for each tool, by its id. */
+  chosen?: Record<string, Chosen>;
+  /** From before there was `chosen`: that of `tool`. */
   model?: string;
 }
 
@@ -39,8 +52,11 @@ export function createAi({ dataDir, tools: custom = [] }: AiOptions) {
     if (!tool) {
       throw new AiError('No AI tool was found on this computer. Install one, such as Claude Code, GitHub Copilot CLI or Gemini CLI, and sign in to it once.', 'notInstalled');
     }
-    return { tool, model: tool.id === p.tool ? p.model || undefined : undefined };
+    return { tool, ...chosenFor(p, tool.id) };
   };
+  const chosenFor = (p: Prefs, id: string): Chosen => p.chosen?.[id] ?? (id === p.tool && p.model ? { model: p.model } : {});
+  /** What tools let someone choose. Asking starts the tool, so once for each model is enough. */
+  const offers = new Map<string, Promise<AiOffers>>();
   const text = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : '');
 
   return {
@@ -48,18 +64,41 @@ export function createAi({ dataDir, tools: custom = [] }: AiOptions) {
     async state(again = false) {
       const [all, p] = [await tools(again), await read()];
       const tool = all.find((t) => t.id === p.tool && t.found) ?? all.find((t) => t.found);
-      return { tools: all.map(({ id, name, found: there, version, reason }) => ({ id, name, found: there, version, reason })), tool: tool?.id ?? null, model: p.model ?? '' };
+      return { tools: all.map(({ id, name, found: there, version, reason }) => ({ id, name, found: there, version, reason })), tool: tool?.id ?? null, chosen: tool ? chosenFor(p, tool.id) : {} };
     },
     async choose(given: Record<string, unknown>) {
-      const all = await tools();
-      const tool = text(given.tool, 100);
+      const [all, p] = [await tools(), await read()];
+      const tool = text(given.tool, 100) || (all.find((t) => t.id === p.tool && t.found) ?? all.find((t) => t.found))?.id || '';
       if (tool && !all.some((t) => t.id === tool)) {
         throw new BadRequest('This tool is not known.');
       }
-      prefs = { tool: tool || undefined, model: text(given.model, 200) || undefined };
+      const next = { ...chosenFor(p, tool) };
+      for (const kind of KINDS) {
+        if (typeof given[kind] === 'string') {
+          next[kind] = text(given[kind], 200) || undefined;
+        }
+      }
+      // Doing things without asking is for one chat, and not for all that come.
+      if (next.mode && isBold({ id: next.mode, name: '' })) {
+        next.mode = chosenFor(p, tool).mode;
+      }
+      prefs = { tool: tool || undefined, chosen: { ...p.chosen, [tool]: next } };
       await mkdir(dataDir, { recursive: true });
       await writeFile(file, `${JSON.stringify(prefs, null, 2)}\n`);
       return { ok: true };
+    },
+    /** The models, modes and levels of the tool in use, with the model that is chosen. */
+    async offers() {
+      const { tool, model } = await chosen();
+      const key = `${tool.id} ${model ?? ''}`;
+      const found = offers.get(key) ?? sessions.offers({ tool, model, cwd: dataDir });
+      offers.set(key, found);
+      try {
+        return { ...(await found), tool: tool.id };
+      } catch (e) {
+        offers.delete(key);
+        throw e;
+      }
     },
     /** One question with one answer: a title, a description, tags. */
     async ask(project: Project, given: Record<string, unknown>) {
@@ -67,15 +106,15 @@ export function createAi({ dataDir, tools: custom = [] }: AiOptions) {
       if (!prompt.trim()) {
         throw new BadRequest('There is nothing to ask.');
       }
-      const { tool, model } = await chosen();
-      return sessions.ask({ tool, cwd: project.root, prompt, model });
+      const { tool, model, level } = await chosen();
+      return sessions.ask({ tool, cwd: project.root, prompt, model, level, ...(given.long === true ? { timeoutMs: LONG_MS } : {}) });
     },
-    async open(project: Project) {
-      const { tool, model } = await chosen();
+    async open(project: Project, given: Record<string, unknown>) {
+      const { tool, model, level, mode } = await chosen();
       const pages = new Map<string, string>();
-      const opened = await sessions.open({ tool, cwd: project.root, model, readFile: async (path) => pages.get(path) ?? (await project.page(path))?.text ?? null });
+      const opened = await sessions.open({ tool, cwd: project.root, model, level, mode: text(given.mode, 200) || mode, readFile: async (path) => pages.get(path) ?? (await project.page(path))?.text ?? null });
       unsaved.set(opened.id, pages);
-      return { ...opened, tool: tool.name };
+      return { ...opened, tool: tool.name, toolId: tool.id };
     },
     send(given: Record<string, unknown>) {
       const id = text(given.id, 100);
@@ -97,8 +136,14 @@ export function createAi({ dataDir, tools: custom = [] }: AiOptions) {
       sessions.cancel(text(given.id, 100));
       return { ok: true };
     },
-    async model(given: Record<string, unknown>) {
-      return { ok: await sessions.setModel(text(given.id, 100), text(given.model, 200)) };
+    async pick(given: Record<string, unknown>) {
+      const id = text(given.id, 100);
+      const kind = KINDS.find((k) => k === given.kind);
+      if (!kind) {
+        throw new BadRequest('Invalid request.');
+      }
+      await sessions.choose(id, kind, text(given.value, 200));
+      return sessions.choices(id);
     },
     async close(given: Record<string, unknown>) {
       const id = text(given.id, 100);

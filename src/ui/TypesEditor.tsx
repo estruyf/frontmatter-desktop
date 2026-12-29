@@ -114,7 +114,7 @@ function AddType({ names, suggestions, onAdd, onClose }: { names: string[]; sugg
 export function Origin({ suggestion: s }: { suggestion: Suggestion }) {
   return (
     <>
-      <span className="hint">{s.from === 'astro' ? 'From your Astro collection' : s.from === 'pages' ? `From the pages in ${s.path}` : 'The standard fields'}: {s.fields.map((f) => f.title || f.name).join(', ')}.</span>
+      <span className="hint">{s.from === 'astro' ? 'From your Astro collection' : s.from === 'pages' ? `From the pages in ${s.path}` : s.from === 'archetype' ? 'From what Hugo puts in a new page' : 'The standard fields'}: {s.fields.map((f) => f.title || f.name).join(', ')}.</span>
       {s.skipped.length > 0 && <span className="hint">Not possible in a form: {s.skipped.join(', ')}.</span>}
     </>
   );

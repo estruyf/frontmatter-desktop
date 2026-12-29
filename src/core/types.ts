@@ -330,6 +330,16 @@ export interface SiteAnswer extends Omit<Site, 'pages'> {
   pages: Array<Omit<PageFile, 'head'> & { head?: string }>;
 }
 
+export interface SiteAbout {
+  address?: string;
+  /** Where Hugo's pages are, from the top of the repository. */
+  content?: string;
+  /** The address of the pages in a section, as Hugo writes it: `/blog/:slug/`. */
+  permalinks?: Record<string, string>;
+  /** What a new page in a section starts with. `default` is for all others. */
+  archetypes: Array<{ name: string; head: string }>;
+}
+
 /** The settings file, and what is in the repository to fill it with. */
 export interface SettingsInfo {
   branch: string;
@@ -347,9 +357,13 @@ export interface SettingsInfo {
   canPick?: boolean;
   /** Files that can be a script of the site. */
   scripts: string[];
+  /** Files that look like the site's data. */
+  data: string[];
   /** Every folder in the repository. */
   directories: string[];
   framework: { id: string; folder: string } | null;
+  /** What the settings of that framework tell. */
+  about?: SiteAbout;
   /** Astro's collections file, and the local files it imports. */
   astro: { path: string; files: Record<string, string> } | null;
 }

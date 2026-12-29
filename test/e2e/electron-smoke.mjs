@@ -43,6 +43,12 @@ try {
   assert.ok(area.x === 0 || site.y >= area.height || site.x >= area.x, JSON.stringify({ area, site }));
   assert.ok(plus.x >= area.x && plus.x + plus.width <= area.right, JSON.stringify({ area, plus }));
   await page.screenshot({ path: new URL('./output/electron-editor.png', import.meta.url).pathname });
+  // With only the icons at the side, the tabs keep clear of those buttons too.
+  await page.getByRole('button', { name: 'Sidebar', exact: true }).click();
+  const tab = await page.locator('.page-tab').first().boundingBox();
+  assert.ok(tab.x >= area.x, JSON.stringify({ area, tab }));
+  await page.screenshot({ path: new URL('./output/electron-rail.png', import.meta.url).pathname });
+  await page.getByRole('button', { name: 'Sidebar', exact: true }).click();
   if (process.platform === 'darwin') {
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].emit('enter-full-screen'));
     await page.waitForFunction(() => document.documentElement.classList.contains('full-screen'), null, { timeout: 5000 });

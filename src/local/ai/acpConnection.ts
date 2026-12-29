@@ -136,7 +136,7 @@ export function signalProcess(child: ChildProcessWithoutNullStreams, signal: 'SI
 }
 
 /** What the app asks of a tool, whichever way the tool is spoken to. */
-export type AiConnection = Pick<AcpConnection, 'start' | 'newSession' | 'setModel' | 'setMode' | 'prompt' | 'cancel' | 'close' | 'onExit'>;
+export type AiConnection = Pick<AcpConnection, 'start' | 'newSession' | 'setModel' | 'setMode' | 'setLevel' | 'prompt' | 'cancel' | 'close' | 'onExit'>;
 
 export class AcpConnection {
   /** What the tool answered `initialize` with. */
@@ -244,7 +244,12 @@ export class AcpConnection {
     return this.choose(session, 'mode', modeId);
   }
 
-  private async choose(session: AcpSessionResponse, kind: 'model' | 'mode', value: string): Promise<boolean> {
+  /** How long it thinks. Which levels there are can depend on the model. */
+  async setLevel(session: AcpSessionResponse, level: string): Promise<boolean> {
+    return this.choose(session, 'level', level);
+  }
+
+  private async choose(session: AcpSessionResponse, kind: ChoiceKind, value: string): Promise<boolean> {
     const choices = sessionChoices(session, kind);
     if (!choices || !session.sessionId) {
       return false;
@@ -564,15 +569,22 @@ function unique(found: Array<{ id: unknown; name?: string; description?: string 
   return [...options.values()];
 }
 
-/** The models or modes a session can switch to, from either way a tool offers them. */
-export function sessionChoices(session: AcpSessionResponse, kind: 'model' | 'mode'): AcpChoices | undefined {
-  const config = (Array.isArray(session.configOptions) ? session.configOptions : []).find((o: AcpConfigOption) => o && (o.category === kind || o.id === kind) && Array.isArray(o.options));
+export type ChoiceKind = 'model' | 'mode' | 'level';
+/** What tools call the setting for how long they think. */
+const LEVELS = ['thought_level', 'reasoning_effort', 'effort'];
+
+/** The models, modes or thinking levels a session can switch to, from either way a tool offers them. */
+export function sessionChoices(session: AcpSessionResponse, kind: ChoiceKind): AcpChoices | undefined {
+  const config = (Array.isArray(session.configOptions) ? session.configOptions : []).find((o: AcpConfigOption) => o && (kind === 'level' ? o.category === LEVELS[0] || LEVELS.includes(o.id) : o.category === kind || o.id === kind) && Array.isArray(o.options));
   if (config) {
     const values = (config.options ?? []).flatMap((o) => (o && 'value' in o ? [o as AcpConfigValue] : Array.isArray(o?.options) ? o.options : []));
     const options = unique(values.map((v) => ({ id: v?.value, name: v?.name, description: v?.description })));
     if (options.length > 0) {
       return { current: config.currentValue, options, configId: config.id };
     }
+  }
+  if (kind === 'level') {
+    return undefined;
   }
   const options =
     kind === 'model'

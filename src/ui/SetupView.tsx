@@ -1,11 +1,13 @@
 import { Plus } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import { type Advice, applyAdvice } from '../core/advise';
 import type { Collection } from '../core/astro';
 import { frameworks, usesRelativeImages } from '../core/frameworks';
 import { isInside } from '../core/paths';
-import { plainPath } from '../core/settings';
+import { ownFolders, plainPath, readSettings } from '../core/settings';
 import { type Images, newSettings, type Suggestion, suggestFolders, suggestImages, suggestionFor } from '../core/setup';
 import type { SettingsInfo } from '../core/types';
+import { Advise } from './Advise';
 import { getSettings, type Ref, saveSettings } from './api';
 import { PathText, Select, Switch, Text } from './Form';
 import { PickContext } from './pick';
@@ -47,7 +49,8 @@ export function SetupView({ place, onDone, onLeave }: Props) {
 
 function Plan({ info, collections, place, onDone }: { info: SettingsInfo; collections: Collection[]; place: Ref; onDone: () => void }) {
   const [framework, setFramework] = useState(info.framework?.id ?? '');
-  const [host, setHost] = useState('');
+  const [host, setHost] = useState(info.about?.address ?? '');
+  const [advice, setAdvice] = useState<Advice[]>([]);
   const [folders, setFolders] = useState(() => suggestFolders(info, collections));
   const [chosen, setChosen] = useState(() => new Set(folders.filter((f) => f.likely).map((f) => f.path)));
   const [own, setOwn] = useState<Images | null>(null);
@@ -57,10 +60,13 @@ function Plan({ info, collections, place, onDone }: { info: SettingsInfo; collec
   const local = place.owner === 'local';
   const where = local ? 'folder' : 'repository';
   const images = own ?? suggestImages(info, framework, !!info.astro && usesRelativeImages(info.astro.files));
-  const text = useMemo(
+  const found = useMemo(
     () => newSettings(framework, info.framework?.folder === '' && info.framework.id === framework, folders.filter((f) => chosen.has(f.path)), images, host),
     [framework, folders, chosen, images, info, host],
   );
+  const sources = useMemo(() => [{ path: info.path, text: found }], [info, found]);
+  const text = useMemo(() => applyAdvice(sources, advice)[0].text, [sources, advice]);
+  const ready = ownFolders(readSettings(text) ?? {}).length > 0;
   const toggle = (s: Suggestion, on: boolean) => setChosen((c) => new Set(on ? [...c, s.path] : [...c].filter((p) => p !== s.path)));
   const add = () => {
     const path = plainPath(extra);
@@ -89,14 +95,14 @@ function Plan({ info, collections, place, onDone }: { info: SettingsInfo; collec
     >
       <h2>{count > 0 || title ? 'We looked at your site. Is this right?' : 'Tell us about your site'}</h2>
       <section className="sheet entry stack" aria-label="Your pages">
-        <div><h3>Your pages</h3><p className="hint">{folders.length > 0 ? `${count === 1 ? '1 page was' : `${count} pages were`} found. Choose the folders you want to write in. Each gets a form with the fields its pages already use.` : 'No folders with Markdown pages were found. Add the one where they should go.'}</p></div>
+        <div><h3>Your pages</h3><p className="hint">{count === 0 && folders.length > 0 ? 'There are no pages yet. These are the folders your site has a template for.' : folders.length > 0 ? `${count === 1 ? '1 page was' : `${count} pages were`} found. Choose the folders you want to write in. Each gets a form with the fields its pages already use.` : 'No folders with Markdown pages were found. Add the one where they should go.'}</p></div>
         <ul className="choices">
           {folders.map((s) => (
             <li key={s.path}>
               <label>
                 <input type="checkbox" checked={chosen.has(s.path)} onChange={(e) => toggle(s, e.target.checked)} />
                 <span className="stack tight">
-                  <span className="row wrap"><strong>{s.title}</strong>{s.count !== null && <span className="muted">{s.count} {s.count === 1 ? 'page' : 'pages'}</span>}<span className="page-path">{s.path}</span></span>
+                  <span className="row wrap"><strong>{s.title}</strong>{s.count !== null && <span className="muted">{s.count === 0 ? 'no pages yet' : `${s.count} ${s.count === 1 ? 'page' : 'pages'}`}</span>}<span className="page-path">{s.path}</span></span>
                   <Origin suggestion={s} />
                 </span>
               </label>
@@ -107,8 +113,9 @@ function Plan({ info, collections, place, onDone }: { info: SettingsInfo; collec
           <div className="grow"><PathText label={folders.length > 0 ? 'Another folder' : 'Folder for your pages'} options={info.directories} placeholder="content/posts" value={extra} onChange={setExtra} /></div>
           <button type="button" className="button" disabled={!plainPath(extra)} onClick={add}><Plus size={14} /> Add</button>
         </div>
-        {chosen.size === 0 && <p className="hint">Choose at least one folder to go on.</p>}
+        {!ready && <p className="hint">Choose at least one folder to go on.</p>}
       </section>
+      <Advise place={{ ...place, branch: info.branch }} subject={{ info, collections, sources, first: true }} onChosen={setAdvice} />
       <section className="sheet entry stack" aria-label="Your images">
         <div><h3>Your images</h3><p className="hint">Pictures you add to a page are saved in this folder. {!own && images.path && framework && `This is the usual one for ${titleOf(framework)}.`}</p></div>
         <div className="pair"><PathText label="Folder with images" options={info.directories} value={images.path} onChange={(path) => setOwn({ ...images, path })} /></div>
@@ -128,7 +135,7 @@ function Plan({ info, collections, place, onDone }: { info: SettingsInfo; collec
       {error && <p className="notice bad" role="alert">{error}</p>}
       {!info.canPush && <p className="notice bad">You have no write access to this repository, so you can’t save this.</p>}
       <div className="row">
-        <button className="button primary" disabled={busy || chosen.size === 0 || !info.canPush}>{busy ? 'Saving…' : local ? 'Looks good, start writing' : `Save frontmatter.json to ${info.branch}`}</button>
+        <button className="button primary" disabled={busy || !ready || !info.canPush}>{busy ? 'Saving…' : local ? 'Looks good, start writing' : `Save frontmatter.json to ${info.branch}`}</button>
       </div>
     </form>
     </PickContext>

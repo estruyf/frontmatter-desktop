@@ -3,10 +3,11 @@
 
 import { Check, Send, Sparkles, Square, X } from 'lucide-react';
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { readSuggestions, type SuggestInput, suggestPrompt } from '../core/ai';
+import { isBold, readSuggestions, type SuggestInput, suggestPrompt } from '../core/ai';
 import { changedLines } from '../core/settings';
 import type { Site } from '../core/types';
-import { type AiChoices, type AiDiff, type AiEvent, type AiState, type ApiError, askAi, chat, chooseAi, getAi } from './api';
+import { AiPicker, AiSelect, listOf, useOffers } from './AiPicker';
+import { type AiDiff, type AiEvent, type AiKind, type AiOffers, type AiState, type ApiError, askAi, chat, chooseAi, getAi, getOffers } from './api';
 import { Diff } from './Form';
 
 interface Ai {
@@ -14,8 +15,15 @@ interface Ai {
   /** A tool is installed, so asking makes sense. */
   ready: boolean;
   reload: (again?: boolean) => void;
+  /** What the tool lets someone choose, or why that is not known. null: not asked, or not known yet. */
+  offers: { found?: AiOffers; problem?: string } | null;
+  /** Ask for it, for the tool and model that are chosen now. */
+  load: () => void;
+  choose: (choice: Partial<Record<AiKind | 'tool', string>>) => void;
+  /** Why a choice could not be kept. */
+  problem: string;
 }
-const AiContext = createContext<Ai>({ state: null, ready: false, reload: () => {} });
+const AiContext = createContext<Ai>({ state: null, ready: false, reload: () => {}, offers: null, load: () => {}, choose: () => {}, problem: '' });
 export const useAi = () => useContext(AiContext);
 
 export function AiProvider({ on, children }: { on: boolean; children: ReactNode }) {
@@ -26,18 +34,44 @@ export function AiProvider({ on, children }: { on: boolean; children: ReactNode 
       reload();
     }
   }, [on, reload]);
-  return <AiContext value={{ state, ready: on && !!state?.tool, reload }}>{children}</AiContext>;
+  const [offers, setOffers] = useState<Ai['offers']>(null);
+  const [problem, setProblem] = useState('');
+  const asked = useRef(0);
+  const chosen = useRef(0);
+  const keeping = useRef<Promise<unknown>>(Promise.resolve());
+  const load = useCallback(() => {
+    const mine = ++asked.current;
+    // Not before a choice is kept: it is about the tool and model that are chosen then.
+    keeping.current.then(getOffers).then((found) => mine === asked.current && setOffers({ found }), (e: ApiError) => mine === asked.current && setOffers({ problem: e.message }));
+  }, []);
+  const choose = useCallback((choice: Partial<Record<AiKind | 'tool', string>>) => {
+    setProblem('');
+    if (choice.tool) {
+      // Another tool has other models.
+      asked.current++;
+      setOffers(null);
+    }
+    const { tool, ...rest } = choice;
+    // Shown at once, while it is being kept. Only the last answer counts.
+    const mine = ++chosen.current;
+    setState((s) => s && { ...s, tool: tool ?? s.tool, chosen: { ...(tool ? {} : s.chosen), ...rest } });
+    const show = () => getAi().then((s) => void (mine === chosen.current && setState(s)));
+    const kept = keeping.current.then(() => chooseAi(choice));
+    keeping.current = kept.catch(() => {});
+    kept.then(show).catch((e: ApiError) => (setProblem(e.message), show().catch(() => {})));
+  }, []);
+  return <AiContext value={{ state, ready: on && !!state?.tool, reload, offers, load, choose, problem }}>{children}</AiContext>;
 }
 
 /** Ask for suggestions for one field, and let the person take one. */
-export function Suggest({ site, input, onPick, disabled }: { site: Site; input: () => SuggestInput; onPick: (value: string) => void; disabled?: boolean }) {
+export function Suggest({ site, what, own, input, onPick, disabled }: { site: Site; /** What it gives, as in “Suggest titles”. */ what: string; /** The site's own buttons for this field, on the same row. */ own?: ReactNode; input: () => SuggestInput; onPick: (value: string) => void; disabled?: boolean }) {
   const { ready } = useAi();
   const [busy, setBusy] = useState(false);
   const [found, setFound] = useState<string[] | null>(null);
   const [problem, setProblem] = useState('');
   const asked = useRef(0);
   if (!ready) {
-    return null;
+    return own ? <div className="row wrap field-actions">{own}</div> : null;
   }
   const ask = async () => {
     const mine = ++asked.current;
@@ -63,7 +97,10 @@ export function Suggest({ site, input, onPick, disabled }: { site: Site; input: 
   };
   return (
     <>
-      <button type="button" className="ghost hint suggest" disabled={disabled || busy} onClick={() => void ask()}><Sparkles size={14} /> {busy ? 'Thinking…' : 'Suggest'}</button>
+      <div className="row wrap field-actions">
+        <button type="button" className="ghost hint suggest" title="Shows a few to choose from. Nothing changes until you pick one." disabled={disabled || busy} onClick={() => void ask()}><Sparkles size={14} aria-hidden /> {busy ? 'Thinking…' : `Suggest ${what} with AI`}</button>
+        {own}
+      </div>
       {(found?.length || problem) && (
         <div className="suggestions" role="group" aria-label="Suggestions">
           {problem && <p className="hint bad" role="alert">{problem}</p>}
@@ -104,7 +141,13 @@ interface ChatProps {
 export function ChatPanel({ site, path, text, quotes, onQuotes, onApply, onChanged }: ChatProps) {
   const [id, setId] = useState('');
   const [tool, setTool] = useState('');
-  const [models, setModels] = useState<AiChoices | undefined>();
+  /** What can be chosen in the chat that runs. Before that, it is what the tool offers. */
+  const [live, setLive] = useState<AiOffers | null>(null);
+  /** For the next chat, when it is not the usual one. */
+  const [bold, setBold] = useState('');
+  const { state, offers, choose: keep, problem: notKept } = useAi();
+  const toolId = useRef('');
+  useOffers();
   const [turns, setTurns] = useState<Turn[]>([]);
   const [busy, setBusy] = useState(false);
   const [typed, setTyped] = useState('');
@@ -179,13 +222,14 @@ export function ChatPanel({ site, path, text, quotes, onQuotes, onApply, onChang
         }
         after.current = got.next;
         take(got.events);
-        setModels(got.models);
+        setLive({ models: got.models, modes: got.modes, levels: got.levels });
         changed ||= got.events.some((e) => e.type === 'write' && e.applied);
         if (!got.busy || got.closed) {
           if (got.closed) {
             // The next message starts another one.
             session.current = '';
             setId('');
+            setLive(null);
           }
           break;
         }
@@ -197,7 +241,8 @@ export function ChatPanel({ site, path, text, quotes, onQuotes, onApply, onChang
       setId('');
     } finally {
       setBusy(false);
-      if (changed) {
+      // In such a mode it can have changed files without telling the app.
+      if (changed || mayChange.current) {
         onChanged();
       }
     }
@@ -205,6 +250,7 @@ export function ChatPanel({ site, path, text, quotes, onQuotes, onApply, onChang
   /** How far this chat was read, over all its answers. */
   const after = useRef(0);
   const cursor = useRef(0);
+  const mayChange = useRef(false);
   const send = async () => {
     const prompt = typed.trim();
     if (!prompt || busy) {
@@ -220,13 +266,14 @@ export function ChatPanel({ site, path, text, quotes, onQuotes, onApply, onChang
     const ask = async () => {
       let chatId = session.current;
       if (!chatId) {
-        const opened = await chat.open(site);
+        const opened = await chat.open(site, bold || undefined);
         chatId = session.current = opened.id;
         cursor.current = 0;
         after.current = 0;
         setId(opened.id);
         setTool(opened.tool);
-        setModels(opened.models);
+        toolId.current = opened.toolId;
+        setLive(opened);
       }
       // The first message says which page this is about; the tool reads it through the app.
       const first = cursor.current++ === 0;
@@ -253,6 +300,27 @@ export function ChatPanel({ site, path, text, quotes, onQuotes, onApply, onChang
       setBusy(false);
     }
   };
+  const has = live ?? offers?.found;
+  const toolName = (id && tool) || state?.tools.find((t) => t.id === state.tool)?.name || 'AI';
+  const valueOf = (kind: AiKind) => (live ? undefined : kind === 'mode' ? bold || state?.chosen.mode : kind === 'model' ? state?.chosen.model : state?.chosen.level);
+  const choose = (kind: AiKind, value: string) => {
+    const option = has?.[listOf(kind)]?.options.find((o) => o.id === value);
+    const daring = kind === 'mode' && !!option && isBold(option);
+    setProblem('');
+    if (kind === 'mode') {
+      setBold(daring ? value : '');
+    }
+    if (session.current) {
+      chat.choose(session.current, kind, value).then(setLive, (e: ApiError) => setProblem(e.message));
+    }
+    // Also for the next chat, but not to do things without asking.
+    if (!daring && (!session.current || toolId.current === state?.tool)) {
+      keep({ [kind]: value });
+    }
+  };
+  const modeNow = has?.modes?.options.find((o) => o.id === (valueOf('mode') || has.modes!.current));
+  const daring = !!modeNow && isBold(modeNow);
+  mayChange.current = daring;
   const answer = (requestId: string, optionId: string | null, name: string) => {
     setTurns((all) => all.map((t) => (t.kind === 'permission' && t.requestId === requestId ? { ...t, answered: name } : t)));
     void chat.answer(session.current, requestId, optionId).catch((e: ApiError) => setProblem(e.message));
@@ -307,17 +375,17 @@ export function ChatPanel({ site, path, text, quotes, onQuotes, onApply, onChang
             {quotes.map((q) => <li key={q}><span title={q}>{q}</span><button type="button" className="ghost" aria-label="Leave this out" onClick={() => onQuotes(quotes.filter((x) => x !== q))}><X size={14} /></button></li>)}
           </ul>
         )}
-        <textarea ref={input} aria-label="Message" rows={2} value={typed} placeholder={quotes.length > 0 ? 'What should happen with this?' : 'Ask for a change…'} onChange={(e) => setTyped(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), void send())} />
-        <div className="row">
-          <span className="hint grow" title={tool}>{tool}</span>
-          {id && models && models.options.length > 1 && (
-            <select aria-label="Model" value={models.current ?? ''} disabled={busy} onChange={(e) => void chat.model(id, e.target.value).then(() => setModels({ ...models, current: e.target.value }), () => {})}>
-              {models.options.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-            </select>
-          )}
-          {busy
-            ? <button type="button" className="button" onClick={() => void chat.cancel(session.current).catch(() => {})}><Square size={14} /> Stop</button>
-            : <button className="button primary" disabled={!typed.trim()}><Send size={14} /> Send</button>}
+        {daring && <p className="notice" role="note">In “{modeNow.name}” the tool can change files and run commands without asking you first. This is only for this chat.</p>}
+        {(notKept || (!id && offers?.problem)) && <p className="hint bad" role="alert">{notKept || offers?.problem}</p>}
+        <div className="chat-box">
+          <textarea ref={input} aria-label="Message" rows={2} value={typed} placeholder={quotes.length > 0 ? 'What should happen with this?' : `Ask ${toolName} for a change…`} onChange={(e) => setTyped(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), void send())} />
+          <div className="chat-bar">
+            {!has && !offers?.problem && <span className="hint">Looking for models…</span>}
+            {(['model', 'level', 'mode'] as const).map((kind) => <AiSelect key={kind} plain kind={kind} choices={has?.[listOf(kind)]} value={valueOf(kind)} disabled={busy} onChoose={(v) => choose(kind, v)} />)}
+            {busy
+              ? <button type="button" className="button" aria-label="Stop" title="Stop" onClick={() => void chat.cancel(session.current).catch(() => {})}><Square size={15} /></button>
+              : <button className="button primary" aria-label="Send" title="Send (Enter)" disabled={!typed.trim()}><Send size={16} /></button>}
+          </div>
         </div>
       </form>
     </div>
@@ -331,36 +399,33 @@ function Proposal({ diff }: { diff: AiDiff }) {
 
 /** Which tool does the work. Kept for this computer, not in the site's settings. */
 export function AiSettings() {
-  const { state, reload } = useAi();
-  // Shown at once, while the choice is being kept.
-  const [picked, setPicked] = useState('');
-  const [problem, setProblem] = useState('');
+  const { state, reload, choose } = useAi();
   if (!state) {
     return <p className="hint" role="status">Looking for AI tools…</p>;
   }
-  const tool = picked || state.tool;
-  const choose = (id: string, model: string) => {
-    setPicked(id);
-    setProblem('');
-    chooseAi(id, model).then(() => reload(), (e: ApiError) => (setPicked(''), setProblem(e.message)));
-  };
   return (
     <section className="sheet entry stack" aria-label="AI assistant">
       <p className="hint">Suggestions and the chat next to a page use an AI tool that is installed on this computer, with the account you are signed in to there. This app holds no key, and this choice is kept on this computer only.</p>
       <div className="options" role="radiogroup" aria-label="Tool">
         {state.tools.map((t) => (
           <label key={t.id}>
-            <input type="radio" name="ai-tool" checked={tool === t.id} disabled={!t.found} onChange={() => choose(t.id, '')} />
+            <input type="radio" name="ai-tool" checked={state.tool === t.id} disabled={!t.found} onChange={() => choose({ tool: t.id })} />
             <strong>{t.name}</strong>
             <span className="hint">{t.found ? (t.version ? `Version ${t.version}` : 'Installed') : 'Not installed'}</span>
           </label>
         ))}
       </div>
-      {problem && <p className="notice bad" role="alert">{problem}</p>}
-      {tool && (
-        <label className="field">Model<input key={`${tool} ${state.model}`} defaultValue={state.model} placeholder="The tool’s own choice" onBlur={(e) => e.target.value !== state.model && choose(tool, e.target.value.trim())} /><span className="hint">Leave empty unless you want a certain one. The chat lets you pick from what the tool offers.</span></label>
+      {state.tool && (
+        <>
+          <AiPicker tools={false} mode />
+          <p className="hint">This is what suggestions and new chats start with. The mode is for the chat: a suggestion only ever answers. You can change all of it in the chat too.</p>
+          <details>
+            <summary>A model that is not in the list</summary>
+            <label className="field">Name of the model<input key={`${state.tool} ${state.chosen.model}`} defaultValue={state.chosen.model} placeholder="The tool’s own choice" onBlur={(e) => e.target.value.trim() !== (state.chosen.model ?? '') && choose({ model: e.target.value.trim() })} /><span className="hint">As the tool writes it. Empty is the tool’s own choice.</span></label>
+          </details>
+        </>
       )}
-      {!tool && <p className="notice">No tool was found. Install Claude Code, GitHub Copilot CLI, Gemini CLI or Antigravity, sign in to it in a terminal once, and look again.</p>}
+      {!state.tool && <p className="notice">No tool was found. Install Claude Code, GitHub Copilot CLI, Gemini CLI or Antigravity, sign in to it in a terminal once, and look again.</p>}
       <div className="row"><button type="button" className="button" onClick={() => reload(true)}>Look again</button></div>
     </section>
   );

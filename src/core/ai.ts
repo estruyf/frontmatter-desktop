@@ -91,3 +91,7 @@ export function readChange(answer: string): string | null {
   const found = /<new>([\s\S]*)<\/new>/.exec(answer)?.[1];
   return found === undefined ? null : found.replace(/<\/?change>/g, '').replace(/\r\n/g, '\n').trim();
 }
+
+/** A mode in which a tool changes files or runs commands without asking first. Each tool has its
+ *  own names for it: `yolo`, `auto-edit`, `Autopilot`, `Accept edits`. */
+export const isBold = ({ id, name }: { id: string; name: string }): boolean => /auto|yolo|accept|bypass|dont.?ask|allow/i.test(`${id.split('#').pop()} ${name}`);

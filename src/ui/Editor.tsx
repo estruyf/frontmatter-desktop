@@ -29,6 +29,7 @@ import { show } from './found';
 import { MarkdownEditor } from './MarkdownEditor';
 import { MediaDialog } from './MediaDialog';
 import { MovePage } from './PageActions';
+import { replaceText, restore, TEXT, usePageHistory } from './pageHistory';
 import { usePreferences } from './preferences';
 import { afterSave, combine, dataOf, dropDraft, filesFor, NAME_TAKEN } from './publish';
 import { type Draft, freshDraft as fresh, imageUrl, isDirty, isUnsaved, openPage, type SetDraft, type Saved, store, stored, draftText, withText } from './site';
@@ -174,6 +175,95 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
   const canRun = workspace.available;
   const fieldSite = useMemo(() => ({ site, path, body: () => bodyNow.current, onAction: canRun ? (script: Script, field: string) => runNow.current(script, field) : undefined }), [site, path, canRun]);
   const saveNow = useRef<() => Promise<void>>(async () => {});
+  /** Fields that keep something of their own while they are filled in start again after an undo. */
+  const [turn, setTurn] = useState(0);
+  const dates = useMemo(() => [...new Set(config.contentTypes.flatMap((t) => t.fields).filter((f) => f.isModifiedDate).map((f) => f.name))], [config]);
+  const past = usePageHistory(site, draft, dates, (to, names) => {
+    setSaved('');
+    setError(null);
+    const dom = panes.current?.querySelector<HTMLElement>('.cm-editor');
+    const text = dom && EditorView.findFromDOM(dom);
+    if (text) {
+      replaceText(text, to.body);
+    }
+    setDraft(path, (d) => d && restore(d, to, dates.filter((n) => !names.includes(n)), (p) => site.media.some((m) => m.path === p)));
+    const fields = names.filter((n) => n !== TEXT);
+    if (fields.length === 0) {
+      return;
+    }
+    const all = config.contentTypes.flatMap((t) => t.fields);
+    if (fields.some((n) => all.some((f) => f.name === n && /^(json|customField|block|fields)$/.test(f.type)))) {
+      setTurn((n) => n + 1);
+    }
+    // It can be somewhere else than where someone looks.
+    if (fields.some((n) => !panes.current?.querySelector(`.page-heading [data-field="${CSS.escape(n)}"]`))) {
+      setSide('fields');
+    }
+    requestAnimationFrame(() => requestAnimationFrame(() => fields.forEach((n, i) => {
+      const el = panes.current?.querySelector<HTMLElement>(`[data-field="${CSS.escape(n)}"]`);
+      if (i === 0) {
+        el?.scrollIntoView({ block: 'nearest' });
+      }
+      el?.animate([{ backgroundColor: 'var(--accent-soft)' }, { backgroundColor: 'transparent' }], 1200);
+    })));
+  });
+  const history = useRef(past);
+  history.current = past;
+  useEffect(() => {
+    /** Whether an undo there is about the page. A box for something else, such as the chat, has its own. */
+    const about = (e: Event) => {
+      const el = e.target instanceof Element ? e.target : null;
+      if (!panes.current?.checkVisibility() || panes.current.inert || document.querySelector('dialog[open]')) {
+        return false;
+      }
+      if (!el?.closest('input:not([type="checkbox"], [type="radio"]), textarea, [contenteditable="true"]')) {
+        return true;
+      }
+      // What is typed there is not in the page yet.
+      const waits = el.closest('textarea.code') || (el.closest('.tags') && (el as HTMLInputElement).value);
+      return panes.current.contains(el) && !waits && !!el.closest('.cm-content, [data-field]') && !el.closest('.ai-inline');
+    };
+    const onKey = (e: KeyboardEvent) => {
+      const key = e.key.toLowerCase();
+      const redo = (key === 'z' && e.shiftKey) || (key === 'y' && e.ctrlKey && !/Mac/.test(navigator.platform));
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && (key === 'z' || redo) && about(e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        history.current[redo ? 'redo' : 'undo']();
+      }
+    };
+    // From the menu of the app or of the browser.
+    const onInput = (e: InputEvent) => {
+      if (/^history(Undo|Redo)$/.test(e.inputType) && about(e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        history.current[e.inputType === 'historyRedo' ? 'redo' : 'undo']();
+      }
+    };
+    document.addEventListener('keydown', onKey, true);
+    document.addEventListener('beforeinput', onInput, true);
+    return () => {
+      document.removeEventListener('keydown', onKey, true);
+      document.removeEventListener('beforeinput', onInput, true);
+    };
+  }, []);
+  /** What was saved last, to know that a save worked. */
+  const written = useRef<Draft | null>(null);
+  /** A save by the person, and not by itself: the place to go back to. */
+  const saveHere = useRef(async () => {});
+  saveHere.current = async () => {
+    const at = draftNow.current;
+    if (!at) {
+      return;
+    }
+    if (isDirty(at)) {
+      await saveNow.current();
+      if (written.current !== at) {
+        return;
+      }
+    }
+    history.current.setMark(at);
+  };
   const auto = usePreferences().autosave === 'on' && !!site.local && site.canPush;
   /** The page is on its way out, so nothing of it is to be saved any more. */
   const gone = useRef(false);
@@ -185,7 +275,7 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
       // Of the tabs, only the one that is shown.
       if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 's' && panes.current?.checkVisibility()) {
         e.preventDefault();
-        void saveNow.current();
+        void saveHere.current();
       }
     };
     addEventListener('keydown', onKey);
@@ -366,6 +456,7 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
   const publish = async (files: FileChange[], text: string, note: string, merged: boolean) => {
     const result = await saveFiles(site, files, note);
     onSaved(files, result.shas);
+    written.current = draft;
     const left = draft.stored && (await forget(draft.stored.commit));
     const mine = merged ? filesFor(site, path, draft, true).text : null;
     const now = draftNow.current;
@@ -483,8 +574,9 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
   const seldom = type.fields.filter((f) => f !== titleField && !f.required && (f.type === 'slug' || (f.type === 'string' && f.name === 'slug') || f.isModifiedDate));
   const usual = type.fields.filter((f) => f !== titleField && !seldom.includes(f));
   const fieldsOf = (fields: typeof type.fields) => (
-    <Fields key={draft.revision} fields={fields} among={type.fields} data={data} config={config} disabled={!site.canPush || still || !parsed.editable} onChange={setField} onGenerateSlug={slugTitle ? generateSlug : undefined} />
+    <Fields key={`${draft.revision} ${turn}`} fields={fields} among={type.fields} data={data} config={config} disabled={!site.canPush || still || !parsed.editable} onChange={setField} onGenerateSlug={slugTitle ? generateSlug : undefined} />
   );
+  const named = (names: string[] = []) => (names.length > 2 ? `${names.length} changes` : names.map((n) => (n === TEXT ? 'the text' : type.fields.find((f) => f.name === n)?.title || n)).join(' and '));
   const summary = pages.find((p) => p.path === path && p.sha);
   const isNew = draft.sha === null && !draft.stored;
   const discard = () => {
@@ -533,7 +625,8 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
               )}
               {config.websiteHost && draft.sha !== null && <a href={config.websiteHost.replace(/\/$/, '') + livePath} target="_blank" rel="noreferrer"><ExternalLink size={16} aria-hidden /> Open on the website</a>}
               <hr />
-              {(isNew || (unsaved && !auto)) && !saving && <button onClick={discard}><Undo2 size={16} aria-hidden /> {isNew ? 'Throw away this page…' : 'Discard changes…'}</button>}
+              {(isNew || (unsaved && !auto)) && !saving && <button onClick={discard}><Undo2 size={16} aria-hidden /> {isNew ? 'Throw away this page…' : site.local ? 'Go back to your last save…' : 'Discard changes…'}</button>}
+              {auto && past.mark && <button disabled={past.isAtMark()} onClick={past.toMark}><Undo2 size={16} aria-hidden /> {past.mark.saved ? 'Go back to your last save' : 'Go back to how you opened it'} ({past.mark.at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})</button>}
               {site.local && online === false && !neverOnline && draft.sha !== null && !dirty && <button onClick={() => setUndoing(true)}><Undo2 size={16} aria-hidden /> Go back to the published version…</button>}
               {draft.stored && !unsaved && site.canPush && <button disabled={!!saving} onClick={() => setDeleting('draft')}><Trash2 size={16} aria-hidden /> Delete draft…</button>}
               {draft.sha !== null && site.canPush && <button className="danger" disabled={!!saving} onClick={() => setDeleting('page')}><Trash2 size={16} aria-hidden /> Delete page…</button>}
@@ -543,7 +636,7 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
           {site.local ? (
             <>
               {/* In a folder, saving writes the file. Publishing is a step of its own. */}
-              {!auto && <button className="button primary" disabled={!dirty || locked || !!clash} onClick={() => void save('')}>Save</button>}
+              {!auto && <button className="button primary" disabled={!dirty || locked || !!clash} onClick={() => void saveHere.current()}>Save</button>}
               {online === false && (auto || !dirty) && <button className={auto ? 'button primary' : 'button'} disabled={!!clash} onClick={onPublish}>Publish this page</button>}
               {online && !dirty && <span className="state online is-online"><Check size={15} aria-hidden /> Online</span>}
             </>
@@ -594,7 +687,7 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
         {/* Typing while a save to GitHub runs would be lost when the saved version comes back. */}
         <div ref={panes} className="panes" style={paneStyle(layout[width])} inert={still}>
           <section className="sheet" aria-label="Text">
-            <MarkdownEditor key={draft.revision} site={site} path={path} above={titleField && <div className="page-heading">{fieldsOf([titleField])}</div>} focus={view === 'focus'} onFocus={() => (view === 'focus' ? leaveFocus.current() : setView('focus'))} typing={layout.typewriter} onTyping={(typewriter) => setLayout({ typewriter })} value={draft.body} readOnly={!site.canPush} nonce={nonce} onChange={(body) => update((d) => ({ ...d, body }))} onMedia={(picked, insert) => {
+            <MarkdownEditor key={draft.revision} site={site} path={path} steps={{ Undo: { what: named(past.undoes), run: past.undoes && past.undo }, Redo: { what: named(past.redoes), run: past.redoes && past.redo } }} above={titleField && <div className="page-heading">{fieldsOf([titleField])}</div>} focus={view === 'focus'} onFocus={() => (view === 'focus' ? leaveFocus.current() : setView('focus'))} typing={layout.typewriter} onTyping={(typewriter) => setLayout({ typewriter })} formatted={layout.formatted} onFormatted={(formatted) => setLayout({ formatted })} value={draft.body} readOnly={!site.canPush} nonce={nonce} onChange={(body) => update((d) => ({ ...d, body }))} onMedia={(picked, insert) => {
               if (mediaSnippets.length > 0) {
                 setAdding((list) => [...list, { picked, insert }]);
               } else {

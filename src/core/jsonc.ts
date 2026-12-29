@@ -73,6 +73,25 @@ export function addTo(text: string, path: JSONPath, value: unknown): string {
   return list?.type === 'array' ? append(text, list, value) : setAt(text, path, [value]);
 }
 
+/** Change a value into another one, and only where they differ, so that comments and the way
+ *  it was written stay. An object whose keys get another order is written anew. */
+export function patchAt(text: string, path: JSONPath, before: unknown, after: unknown): string {
+  if (JSON.stringify(before) === JSON.stringify(after)) {
+    return text;
+  }
+  const plain = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+  if (!plain(before) || !plain(after)) {
+    return setAt(text, path, after);
+  }
+  const [old, next] = [Object.keys(before), Object.keys(after)];
+  const kept = old.filter((k) => k in after);
+  if (kept.length === 0 || kept.some((k, i) => next[i] !== k)) {
+    return setAt(text, path, after);
+  }
+  const without = old.filter((k) => !(k in after)).reduce((t, k) => setAt(t, [...path, k], undefined), text);
+  return next.reduce((t, k) => (k in before ? patchAt(t, [...path, k], before[k], after[k]) : setAt(t, [...path, k], after[k])), without);
+}
+
 /** Let an item of a list change places with the next one. Comments stay where they are. */
 export function swapWithNext(text: string, path: JSONPath, index: number): string {
   const root = tree(text);

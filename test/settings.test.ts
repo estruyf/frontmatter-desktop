@@ -171,7 +171,7 @@ describe('a new site', () => {
   const info: SettingsInfo = {
     branch: 'main', canPush: true, path: 'frontmatter.json', sha: null, text: '',
     folders: contentFolders(paths).map(({ path, pages, likely }) => ({ path, likely, count: pages.length, heads: ['---\ntitle: A\nhot: true\n---'] })),
-    scripts: [], directories: ['src', 'src/assets', 'src/content'], framework: { id: 'astro', folder: '' }, astro: null,
+    scripts: [], data: [], directories: ['src', 'src/assets', 'src/content'], framework: { id: 'astro', folder: '' }, astro: null,
   };
   it('finds the framework, also in a folder', () => {
     expect(detectFramework(paths, '{ "devDependencies": { "astro": "7" } }')).toMatchObject({ framework: { id: 'astro' }, folder: '' });

@@ -1,9 +1,11 @@
 // What the settings editor and the setup screen need to know about a site, worked out from
 // its list of files. The backend says how a file is read.
 
+import { aboutFiles, readAbout } from './about';
+import { looksLikeData } from './dataForm';
 import { astroConfig, contentFolders, detectFramework, localImports } from './frameworks';
 import { frontMatterHead } from './frontmatter';
-import { dirname, isInside, isScriptPath } from './paths';
+import { dirname, isInside, isScriptPath, join } from './paths';
 import type { SettingsInfo } from './types';
 
 /** Pages per folder that are read to see which fields they use. */
@@ -18,12 +20,19 @@ export interface Source {
   configPath: string | undefined;
 }
 
-export async function gatherSettings({ paths, texts, read, configPath }: Source): Promise<Pick<SettingsInfo, 'path' | 'text' | 'folders' | 'directories' | 'framework' | 'astro' | 'scripts'>> {
+export async function gatherSettings({ paths, texts, read, configPath }: Source): Promise<Pick<SettingsInfo, 'path' | 'text' | 'folders' | 'directories' | 'framework' | 'about' | 'astro' | 'scripts' | 'data'>> {
   const root = configPath ? dirname(configPath) : '';
   const below = (p: string) => isInside(root, p);
-  const folders = contentFolders(paths.filter(below)).slice(0, MAX_FOLDERS);
+  await read(['package.json']);
+  const found = detectFramework(paths, texts['package.json']);
+  const files = found ? aboutFiles(paths, found.framework, found.folder) : [];
+  await read(files);
+  const about = found ? readAbout(files, texts, found.framework, found.folder) : undefined;
+  // A theme comes with pages of its own, to show what it looks like, and archetypes are templates.
+  const aside = found?.framework.id === 'hugo' ? ['themes', 'archetypes'].map((d) => join(found.folder, d)!) : [];
+  const folders = contentFolders(paths.filter((p) => below(p) && !aside.some((d) => isInside(d, p))), about?.content).slice(0, MAX_FOLDERS);
   const collections = astroConfig(paths.filter(below));
-  await read(['package.json', ...(collections ? [collections] : []), ...folders.flatMap((f) => spread(f.pages, SAMPLE))]);
+  await read([...(collections ? [collections] : []), ...folders.flatMap((f) => spread(f.pages, SAMPLE))]);
 
   // The collections file can take choices and schemas from files next to it.
   const astro: Record<string, string> = {};
@@ -34,7 +43,6 @@ export async function gatherSettings({ paths, texts, read, configPath }: Source)
     next = [...new Set(next.flatMap((p) => Object.values(localImports(p, astro[p], (x) => paths.includes(x)))))].filter((p) => astro[p] === undefined);
   }
 
-  const found = detectFramework(paths, texts['package.json']);
   return {
     path: configPath ?? 'frontmatter.json',
     text: configPath ? texts[configPath] : '',
@@ -42,7 +50,9 @@ export async function gatherSettings({ paths, texts, read, configPath }: Source)
     directories: [...new Set(paths.flatMap(parents))].filter((p) => p && !p.split('/').some((s) => s.startsWith('.git') || s === 'node_modules')).sort((a, b) => a.localeCompare(b)).slice(0, 5000),
     // The ones in a folder for scripts first; a site has many other files that end the same.
     scripts: paths.filter((p) => below(p) && isScriptPath(p)).sort((a, b) => Number(/(^|\/)scripts?\//.test(b)) - Number(/(^|\/)scripts?\//.test(a)) || a.localeCompare(b)).slice(0, 500),
+    data: paths.filter((p) => below(p) && looksLikeData(p)).sort((a, b) => a.localeCompare(b)).slice(0, 200),
     framework: found && { id: found.framework.id, folder: found.folder },
+    about,
     astro: collections ? { path: collections, files: astro } : null,
   };
 }

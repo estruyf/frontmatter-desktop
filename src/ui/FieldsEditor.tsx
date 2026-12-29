@@ -3,6 +3,7 @@
 import type { JSONPath } from 'jsonc-parser';
 import { ChevronDown, ChevronRight, Plus } from 'lucide-react';
 import { useState } from 'react';
+import { camel } from '../core/dataForm';
 import { isImageName } from '../core/infer';
 import { addTo, setAt, swapWithNext } from '../core/jsonc';
 import type { Choice, Field, FieldType, WhenClause } from '../core/types';
@@ -235,8 +236,3 @@ function Condition({ when, siblings, disabled, onChange }: { when?: WhenClause; 
     </div>
   );
 }
-
-/** `Reading time` → `readingTime`. */
-const camel = (title: string) =>
-  title.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z\d]+/g, ' ').trim().split(' ').map((w, i) => (i === 0 ? w.toLowerCase() : w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())).join('');
-

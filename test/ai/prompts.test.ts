@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { changePrompt, readChange, readSuggestions, suggestPrompt } from '../../src/core/ai';
+import { changePrompt, isBold, readChange, readSuggestions, suggestPrompt } from '../../src/core/ai';
+
+it('knows the modes in which a tool does not ask', () => {
+  const copilot = (id: string, name: string) => ({ id: `https://agentclientprotocol.com/protocol/session-modes#${id}`, name });
+  const bold = [copilot('autopilot', 'Autopilot'), { id: 'accept-edits', name: 'Accept edits' }, { id: 'yolo', name: 'YOLO' }, { id: 'auto', name: 'Auto' }, { id: 'autoEdit', name: 'Auto Edit' }];
+  const calm = [copilot('agent', 'Agent'), copilot('plan', 'Plan'), { id: 'default', name: 'Default' }, { id: 'edit', name: 'Edit' }];
+  expect(bold.filter((m) => !isBold(m))).toEqual([]);
+  expect(calm.filter(isBold)).toEqual([]);
+});
 
 describe('readSuggestions', () => {
   it('reads a JSON array, also with words around it', () => {

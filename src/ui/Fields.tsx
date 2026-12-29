@@ -2,7 +2,7 @@ import { Suggest } from './ai';
 import { CustomField } from './extensibility';
 import { BlockField, DataFileField, FieldSiteContext, FileField, JsonField, RelationshipField } from './MoreFields';
 import { ImageOff, ImagePlus, Play, RefreshCw, X } from 'lucide-react';
-import { type ReactNode, useContext, useId, useState } from 'react';
+import { type ReactNode, useContext, useId, useLayoutEffect, useRef, useState } from 'react';
 import { stringify } from 'yaml';
 import { expandFields, fieldActions, groupFields } from '../core/config';
 import { formatDate, fromInput, isDateOnly, parseDate, toInput } from '../core/dates';
@@ -49,11 +49,15 @@ function FieldRow(props: RowProps) {
   const id = useId();
   const label = field.title || field.name;
   const at = useContext(FieldSiteContext);
+  /** To find it again on the screen. */
+  const known = depth === 0 ? field.name : undefined;
   /** A button that asks the person's AI tool for values for this field. */
-  const suggest = (kind: SuggestInput['kind'], onPick: (value: string) => void, more: Partial<SuggestInput> = {}) =>
+  const suggest = (kind: SuggestInput['kind'], what: string, onPick: (value: string) => void, more: Partial<SuggestInput> = {}) =>
     at && props.page && (
       <Suggest
         site={at.site}
+        what={what}
+        own={buttons}
         disabled={disabled}
         onPick={onPick}
         input={() => ({ kind, title: String(props.page?.[config.seo.titleField] ?? props.page?.title ?? ''), description: typeof props.page?.[config.seo.descriptionField] === 'string' ? String(props.page[config.seo.descriptionField]) : undefined, body: at.body?.() ?? '', ...more })}
@@ -71,22 +75,20 @@ function FieldRow(props: RowProps) {
   const hint = field.description && <p className="hint">{field.description}</p>;
   /** The site's own scripts for this field. They get the whole page, so only at the top. */
   const own = props.page && at?.onAction ? fieldActions(field) : [];
-  const actions = own.length > 0 && (
-    <div className="row wrap field-actions">
-      {own.map((s, i) => <button key={`${s.title} ${i}`} type="button" className="ghost hint" disabled={disabled} onClick={() => at!.onAction!(s, field.name)}><Play size={13} aria-hidden /> {s.title}</button>)}
-    </div>
-  );
-  const frame = (control: ReactNode, extra?: ReactNode) => (
-    <div className="field">
+  const buttons = own.length > 0 && own.map((s, i) => <button key={`${s.title} ${i}`} type="button" className="ghost hint" disabled={disabled} onClick={() => at!.onAction!(s, field.name)}><Play size={13} aria-hidden /> {s.title}</button>);
+  const actions = buttons && <div className="row wrap field-actions">{buttons}</div>;
+  /** `below`: what comes under the control, when that is more than these buttons. */
+  const frame = (control: ReactNode, extra?: ReactNode, below: ReactNode = actions) => (
+    <div className="field" data-field={known}>
       <div className="row"><label htmlFor={id} className="grow">{name}</label>{extra}</div>
       {control}
-      {actions}
+      {below}
       {hint}
     </div>
   );
   // A <label> would replace the name of the button inside, or point at nothing.
   const group = (control: ReactNode) => (
-    <div className="field" role="group" aria-labelledby={id}>
+    <div className="field" role="group" aria-labelledby={id} data-field={known}>
       <span id={id} className="label">{name}</span>
       {control}
       {actions}
@@ -112,7 +114,7 @@ function FieldRow(props: RowProps) {
       }
       const object = (value as FrontMatterData) ?? {};
       return (
-        <fieldset>
+        <fieldset data-field={known}>
           <legend>{label}</legend>
           {field.description && <p className="hint">{field.description}</p>}
           <Fields
@@ -153,7 +155,7 @@ function FieldRow(props: RowProps) {
         return choice();
       }
       return (
-        <div className="field">
+        <div className="field" data-field={known}>
           <label className="switch">
             <input type="checkbox" role="switch" checked={value === true || value === 'true'} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
             <span>{label}</span>
@@ -183,10 +185,9 @@ function FieldRow(props: RowProps) {
     case 'categories':
     case 'taxonomy':
       return frame(
-        <>
-          <TagInput {...props} id={id} options={optionsOf(field, config)} free={config.freeform} limit={field.taxonomyLimit} />
-          {depth === 0 && suggest(field.type, (v) => !asList(value).includes(v) && onChange([...asList(value), v]), { known: optionsOf(field, config), current: asList(value), name: label })}
-        </>,
+        <TagInput {...props} id={id} options={optionsOf(field, config)} free={config.freeform} limit={field.taxonomyLimit} />,
+        undefined,
+        (depth === 0 && suggest(field.type, field.type === 'taxonomy' ? label : field.type, (v) => !asList(value).includes(v) && onChange([...asList(value), v]), { known: optionsOf(field, config), current: asList(value), name: label })) || actions,
       );
     case 'list':
       return frame(<TagInput {...props} id={id} options={[]} free />);
@@ -200,22 +201,39 @@ function FieldRow(props: RowProps) {
       const counter = limit > 0 && text && <span className={text.length > limit ? 'count over' : 'count'} title={`Search engines show about ${limit} characters`}>{text.length}/{limit}</span>;
       const asks = depth > 0 ? null : field.name === config.seo.titleField ? 'title' : field.name === config.seo.descriptionField ? 'description' : null;
       return frame(
-        <>
-          {field.single || field.type === 'slug' || ((slug || field.name === config.seo.titleField) && !text.includes('\n')) ? (
-            <input id={id} value={text} disabled={disabled} onChange={(e) => change(e.target.value)} />
-          ) : (
-            <textarea id={id} rows={2} value={text} disabled={disabled} onChange={(e) => change(e.target.value)} />
-          )}
-          {asks && suggest(asks, change, { limit: limit || undefined })}
-        </>,
+        depth === 0 && field.name === config.seo.titleField ? (
+          <TitleInput id={id} value={text} disabled={disabled} onChange={change} />
+        ) : field.single || field.type === 'slug' || (slug && !text.includes('\n')) ? (
+          <input id={id} value={text} disabled={disabled} onChange={(e) => change(e.target.value)} />
+        ) : (
+          <textarea id={id} rows={2} value={text} disabled={disabled} onChange={(e) => change(e.target.value)} />
+        ),
         slug && depth === 0 ? (
           <button type="button" className="ghost hint" disabled={disabled || !props.onGenerateSlug} onClick={() => props.onGenerateSlug?.(field.name)}>
             <RefreshCw size={14} /> {text ? 'Update slug' : 'Generate slug'}
           </button>
         ) : counter,
+        (asks && suggest(asks, `${asks}s`, change, { limit: limit || undefined })) || actions,
       );
     }
   }
+}
+
+/** A title is one line in the file, but can need more on the screen. */
+function TitleInput({ id, value, disabled, onChange }: { id: string; value: string; disabled: boolean; onChange: (value: string) => void }) {
+  const input = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    // Not every browser lets the box follow its text by itself.
+    const el = input.current;
+    if (el && !CSS.supports('field-sizing', 'content')) {
+      el.style.height = 'auto';
+      el.style.height = `${el.scrollHeight}px`;
+    }
+  }, [value]);
+  const oneLine = !value.includes('\n');
+  return (
+    <textarea ref={input} id={id} className="title-input" rows={1} value={value} disabled={disabled} onKeyDown={(e) => oneLine && e.key === 'Enter' && e.preventDefault()} onChange={(e) => onChange(oneLine ? e.target.value.replace(/\s*\n\s*/g, ' ') : e.target.value)} />
+  );
 }
 
 /** A value the control can't show faithfully. Editing it would destroy something. */

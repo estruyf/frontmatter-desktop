@@ -5,7 +5,7 @@
 import { randomBytes } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
-import { AcpConnection, AcpError, type AcpHandlers, AcpRefusal, type AiConnection, AUTH_REQUIRED, refusal, sessionChoices, type SpawnFn } from './acpConnection';
+import { AcpConnection, AcpError, type AcpHandlers, AcpRefusal, type AiConnection, AUTH_REQUIRED, type ChoiceKind, refusal, sessionChoices, type SpawnFn } from './acpConnection';
 import type { AcpPermissionOutcome, AcpPermissionRequest, AcpSessionResponse, AcpSessionUpdate, AcpToolCall } from './acpTypes';
 import { ClaudeConnection } from './claude';
 import { findOnPath, toolEnv, type AiToolSpec } from './tools';
@@ -80,6 +80,7 @@ export interface AskOptions {
   cwd: string;
   prompt: string;
   model?: string;
+  level?: string;
   timeoutMs?: number;
   signal?: AbortSignal;
 }
@@ -92,12 +93,17 @@ export interface OpenOptions {
   readFile(path: string): Promise<string | null>;
   model?: string;
   mode?: string;
+  level?: string;
 }
 
-export interface OpenResult {
-  id: string;
+/** What a tool lets someone choose. */
+export interface AiOffers {
   models?: AiChoices;
   modes?: AiChoices;
+  levels?: AiChoices;
+}
+export interface OpenResult extends AiOffers {
+  id: string;
 }
 
 export interface EventsResult {
@@ -218,6 +224,23 @@ const chunk = (update: AcpSessionUpdate): string => {
   return typeof content === 'object' && content !== null && (content as { type?: unknown }).type === 'text' ? text((content as { text?: unknown }).text) : '';
 };
 
+/** A tool says what can be chosen now, such as after another model was. */
+function keepOptions(session: AcpSessionResponse | null, update: AcpSessionUpdate): void {
+  const options = update.sessionUpdate === 'config_option_update' && (update as { configOptions?: unknown }).configOptions;
+  if (session && Array.isArray(options)) {
+    session.configOptions = options as AcpSessionResponse['configOptions'];
+  }
+}
+
+function offersOf(session: AcpSessionResponse): AiOffers {
+  const pick = (kind: ChoiceKind) => {
+    const found = sessionChoices(session, kind);
+    return found && { current: found.current, options: found.options };
+  };
+  const [models, modes, levels] = [pick('model'), pick('mode'), pick('level')];
+  return { ...(models ? { models } : {}), ...(modes ? { modes } : {}), ...(levels ? { levels } : {}) };
+}
+
 export class AiSessions {
   private chats = new Map<string, Chat>();
   /** Chats that are starting: they count for the limit. */
@@ -294,6 +317,9 @@ export class AiSessions {
           // A model the tool doesn't know is no reason to fail: it answers with its own.
           await active.setModel(session, opts.model).catch(() => false);
         }
+        if (opts.level) {
+          await active.setLevel(session, opts.level).catch(() => false);
+        }
         await active.prompt(sessionId, opts.prompt);
         // Done: nothing left to stop.
         sessionId = '';
@@ -334,9 +360,12 @@ export class AiSessions {
     try {
       // The handlers run only once the session exists: `chat` is set by then.
       let chat: Chat | null = null;
+      let starting: AcpSessionResponse | null = null;
       const made = await this.connect(tool, opts.cwd, {
         update: (sessionId, update) => {
-          if (chat && sessionId === chat.session.sessionId) {
+          if (!chat) {
+            keepOptions(starting, update);
+          } else if (sessionId === chat.session.sessionId) {
             this.enqueue(chat, () => this.onUpdate(chat!, update));
           }
         },
@@ -370,8 +399,13 @@ export class AiSessions {
       connection = made;
       await made.start();
       const session = await made.newSession(opts.cwd);
+      starting = session;
       if (opts.model) {
         await made.setModel(session, opts.model).catch(() => false);
+      }
+      // After the model, which decides the levels there are.
+      if (opts.level) {
+        await made.setLevel(session, opts.level).catch(() => false);
       }
       if (opts.mode) {
         await made.setMode(session, opts.mode).catch(() => false);
@@ -408,13 +442,7 @@ export class AiSessions {
       });
       this.chats.set(created.id, created);
       this.touch(created);
-      const models = sessionChoices(session, 'model');
-      const modes = sessionChoices(session, 'mode');
-      return {
-        id: created.id,
-        ...(models ? { models: { current: opts.model && models.options.some((o) => o.id === opts.model) ? opts.model : models.current, options: models.options } } : {}),
-        ...(modes ? { modes: { current: opts.mode && modes.options.some((o) => o.id === opts.mode) ? opts.mode : modes.current, options: modes.options } } : {}),
-      };
+      return { id: created.id, ...offersOf(session) };
     } catch (error) {
       if (connection) {
         await this.track(connection.close());
@@ -485,19 +513,39 @@ export class AiSessions {
     }, this.options.cancelGraceMs ?? CANCEL_GRACE_MS);
   }
 
-  /** Changes the model of a chat. False when the tool offers no choice. */
-  async setModel(id: string, modelId: string): Promise<boolean> {
-    const chat = this.live(id);
-    return chat.connection.setModel(chat.session, modelId).catch((error: unknown) => {
-      throw explain(error, chat.tool);
+  /** Changes the model, mode or thinking level of a chat. False when the tool offers no choice. */
+  async choose(id: string, kind: ChoiceKind, value: string): Promise<boolean> {
+    const { connection, session, tool } = this.live(id);
+    return (kind === 'model' ? connection.setModel(session, value) : kind === 'mode' ? connection.setMode(session, value) : connection.setLevel(session, value)).catch((error: unknown) => {
+      throw explain(error, tool);
     });
   }
 
-  async setMode(id: string, modeId: string): Promise<boolean> {
-    const chat = this.live(id);
-    return chat.connection.setMode(chat.session, modeId).catch((error: unknown) => {
-      throw explain(error, chat.tool);
-    });
+  /** What a tool lets someone choose, with this model. It is started for it, and asked nothing. */
+  async offers({ tool, cwd, model }: Pick<OpenOptions, 'tool' | 'cwd' | 'model'>): Promise<AiOffers> {
+    let connection: AiConnection | null = null;
+    let starting: AcpSessionResponse | null = null;
+    this.opening++;
+    try {
+      const refuse = async () => {
+        throw new AcpRefusal('Not now.');
+      };
+      connection = await this.connect(tool, cwd, { update: (_session, update) => keepOptions(starting, update), permission: async (request) => refusal(request), readTextFile: refuse, writeTextFile: refuse }, false);
+      await connection.start();
+      const session = await connection.newSession(cwd);
+      starting = session;
+      if (model) {
+        await connection.setModel(session, model).catch(() => false);
+      }
+      return offersOf(session);
+    } catch (error) {
+      throw explain(error, tool);
+    } finally {
+      if (connection) {
+        await this.track(connection.close());
+      }
+      this.opening--;
+    }
   }
 
   /** Ends a chat and its tool. Fine to call for one that is gone already. */
@@ -526,19 +574,10 @@ export class AiSessions {
     }
   }
 
-  /** The models and modes of a chat as they are now: a tool may change them on its own. */
-  choices(id: string): { models?: AiChoices; modes?: AiChoices } {
+  /** What can be chosen in a chat, and is now: a tool may change that on its own. */
+  choices(id: string): AiOffers {
     const chat = this.known(id);
-    if (chat.closed) {
-      return {};
-    }
-    const pick = (kind: 'model' | 'mode') => {
-      const found = sessionChoices(chat.session, kind);
-      return found ? { current: found.current, options: found.options } : undefined;
-    };
-    const models = pick('model');
-    const modes = pick('mode');
-    return { ...(models ? { models } : {}), ...(modes ? { modes } : {}) };
+    return chat.closed ? {} : offersOf(chat.session);
   }
 
   /** How many chats have a tool running. */
@@ -696,10 +735,7 @@ export class AiSessions {
       }
     } else if (kind === 'config_option_update') {
       // The tool's settings changed: the next switch of model or mode goes by the new ones.
-      const options = (update as { configOptions?: unknown }).configOptions;
-      if (Array.isArray(options)) {
-        chat.session.configOptions = options;
-      }
+      keepOptions(chat.session, update);
     } else if (kind === 'current_mode_update') {
       const current = text((update as { currentModeId?: unknown }).currentModeId);
       if (current && chat.session.modes) {

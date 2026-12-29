@@ -69,7 +69,7 @@ function fieldsFromData(pages: Array<Record<string, unknown>>, depth: number): F
     });
 }
 
-const isDate = (v: unknown) => v instanceof Date || (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}.*)?$/.test(v));
+export const isDate = (v: unknown) => v instanceof Date || (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}.*)?$/.test(v));
 
 function fieldFor(name: string, values: unknown[], depth: number): (Partial<Field> & { type: FieldType }) | null {
   const all = (test: (v: unknown) => boolean) => values.length > 0 && values.every(test);

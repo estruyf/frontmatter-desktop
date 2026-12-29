@@ -13,17 +13,20 @@ interface Props {
   path: string;
   headings: Heading[];
   selection: string;
+  /** Where it goes now, to change a link that is there. */
+  address?: string;
   onClose: (markdown?: string) => void;
 }
 
-export function LinkDialog({ site, path, headings, selection, onClose }: Props) {
+export function LinkDialog({ site, path, headings, selection, address, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [query, setQuery] = useState('');
   const [target, setTarget] = useState<PageFile | null>(null);
   const [sections, setSections] = useState<Heading[]>([]);
   const [error, setError] = useState('');
   const [label, setLabel] = useState(selection);
-  const [url, setUrl] = useState('');
+  const [url, setUrl] = useState(address ?? '');
+  const name = address === undefined ? 'Insert link' : 'Change link';
   const [anchor, setAnchor] = useState('');
   const matches = useMemo(() => {
     const term = query.trim().toLowerCase();
@@ -53,7 +56,7 @@ export function LinkDialog({ site, path, headings, selection, onClose }: Props) 
   };
   const href = url.trim() + anchor;
   return (
-    <dialog ref={dialog} aria-label="Insert link" onCancel={() => onClose()}>
+    <dialog ref={dialog} aria-label={name} onCancel={() => onClose()}>
       <form onSubmit={(e) => {
         e.preventDefault();
         if (!href) return;
@@ -61,7 +64,7 @@ export function LinkDialog({ site, path, headings, selection, onClose }: Props) 
         const destination = href.replace(/[\s()<>]/g, (c) => encodeURIComponent(c).replace('(', '%28').replace(')', '%29'));
         onClose(`[${text}](${destination})`);
       }}>
-        <h2>Insert link</h2>
+        <h2>{name}</h2>
         <input aria-label="URL" placeholder="Paste a URL or choose a page below" value={url} onChange={(e) => {
           setUrl(e.target.value);
           setTarget(null);
@@ -90,7 +93,7 @@ export function LinkDialog({ site, path, headings, selection, onClose }: Props) 
           </select>
         )}
         <div className="row">
-          <button className="button primary" disabled={!href}>Insert link</button>
+          <button className="button primary" disabled={!href}>{name}</button>
           <button type="button" className="button" onClick={() => onClose()}>Cancel</button>
         </div>
       </form>

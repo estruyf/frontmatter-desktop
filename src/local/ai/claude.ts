@@ -22,7 +22,12 @@ const KILL_GRACE_MS = 3000;
 const MAX_BODY = 20_000_000;
 /** The names Claude Code has for its newest models. */
 const MODELS = [['default', 'Default'], ['fable', 'Fable'], ['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku']].map(([modelId, name]) => ({ modelId, name }));
+/** How long it thinks: its own names for it. */
+const EFFORTS = [['default', 'Default'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['xhigh', 'Extra high'], ['max', 'Max']].map(([value, name]) => ({ value, name }));
+/** Of ours: with `plan` it does not get the tools to propose a change with. */
+const MODES = [{ id: 'edit', name: 'Edit', description: 'Answers, and proposes changes to your pages.' }, { id: 'plan', name: 'Plan', description: 'Thinks along and answers, without proposing changes.' }];
 const INSTRUCTIONS = `You help a blogger inside Front Matter, an app to write and manage the content of a website. Read files with the ${SERVER} read_file tool: it has the text that is in the editor now. Change files with its edit_file or write_file tool: the change is shown to the person as a proposal, and they decide. You can not run commands. Keep answers short and free of technical terms.`;
+const PLAN = 'You are in plan mode now: do not propose changes to files. Say what you would change and why, so that the person can decide.';
 
 const path = { type: 'string', description: 'The file, from the folder of the website.' };
 const TOOLS = [
@@ -59,6 +64,8 @@ export class ClaudeConnection implements AiConnection {
   /** The conversation as Claude Code knows it; empty until it has said something. */
   private conversation = '';
   private model = '';
+  private effort = '';
+  private plan = false;
   private closed = false;
   private cancelled = false;
   private server: Server | null = null;
@@ -80,7 +87,7 @@ export class ClaudeConnection implements AiConnection {
     if (this.options.fs !== false) {
       await this.serve();
     }
-    return { sessionId: this.sessionId, models: { availableModels: [...MODELS], currentModelId: 'default' } };
+    return { sessionId: this.sessionId, models: { availableModels: [...MODELS], currentModelId: 'default' }, modes: { availableModes: MODES, currentModeId: 'edit' }, configOptions: [{ id: 'effort', category: 'thought_level', type: 'select', currentValue: 'default', options: EFFORTS }] };
   }
 
   /** From the next message on. A name that isn't in the list is passed on as it is. */
@@ -95,8 +102,24 @@ export class ClaudeConnection implements AiConnection {
     return true;
   }
 
-  async setMode(): Promise<boolean> {
-    return false;
+  async setMode(session: AcpSessionResponse, modeId: string): Promise<boolean> {
+    if (!MODES.some((m) => m.id === modeId)) {
+      return false;
+    }
+    this.plan = modeId === 'plan';
+    if (session.modes) {
+      session.modes.currentModeId = modeId;
+    }
+    return true;
+  }
+
+  async setLevel(session: AcpSessionResponse, level: string): Promise<boolean> {
+    if (!EFFORTS.some((e) => e.value === level)) {
+      return false;
+    }
+    this.effort = level === 'default' ? '' : level;
+    session.configOptions?.forEach((o) => (o.currentValue = level));
+    return true;
   }
 
   private args(next: string): string[] {
@@ -107,8 +130,9 @@ export class ClaudeConnection implements AiConnection {
       // No command, no web page, no settings or hooks of the folder, and nobody to ask for more.
       '--restricted', '--strict-mcp-config', '--permission-prompts=none',
       ...(this.model ? [`--model=${this.model}`] : []),
+      ...(this.effort ? [`--effort=${this.effort}`] : []),
       ...(chat
-        ? ['--tools=Glob,Grep', `--allowedTools=mcp__${SERVER}`, `--mcp-config=${join(this.folder, 'mcp.json')}`, `--append-system-prompt=${INSTRUCTIONS}`, this.conversation ? `--resume=${this.conversation}` : `--session-id=${next}`]
+        ? ['--tools=Glob,Grep', `--allowedTools=mcp__${SERVER}${this.plan ? '__read_file' : ''}`, `--mcp-config=${join(this.folder, 'mcp.json')}`, `--append-system-prompt=${INSTRUCTIONS}${this.plan ? ` ${PLAN}` : ''}`, this.conversation ? `--resume=${this.conversation}` : `--session-id=${next}`]
         : ['--tools=', '--no-session-persistence']),
     ];
   }
@@ -299,7 +323,7 @@ export class ClaudeConnection implements AiConnection {
       return {};
     }
     if (method === 'tools/list') {
-      return { tools: TOOLS };
+      return { tools: this.plan ? TOOLS.slice(0, 1) : TOOLS };
     }
     if (method !== 'tools/call') {
       return null;
@@ -317,6 +341,9 @@ export class ClaudeConnection implements AiConnection {
     const file = str(input.path);
     if (!file || !readTextFile || !writeTextFile) {
       throw new Error('Say which file, with its path.');
+    }
+    if (this.plan && name !== 'read_file') {
+      throw new Error('Changes are not possible in plan mode. Say what you would change.');
     }
     const signal = new AbortController().signal;
     const request = { sessionId: this.sessionId, path: file };

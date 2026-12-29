@@ -1146,7 +1146,7 @@ const scenarios = {
     await page.getByLabel('Role').selectOption('Shop');
     await page.getByRole('button', { name: 'Add' }).first().click();
     await page.getByLabel('Name').fill('Sam');
-    await page.getByRole('button', { name: 'Move up' }).click();
+    await page.getByRole('button', { name: 'Move entry up' }).click();
     await page.getByRole('button', { name: 'Commit to main' }).click();
     await saved(t);
     assert.equal(String(github.read('data/team/bakers.yml')), '# Newest first\n- name: Ada\n  role: Baker # nights\n- name: Sam\n- name: Noor\n  role: Shop\n');

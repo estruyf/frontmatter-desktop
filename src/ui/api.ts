@@ -225,7 +225,14 @@ export interface AiState {
   tools: Array<{ id: string; name: string; found: boolean; version?: string; reason?: string }>;
   /** The tool in use; null when none is installed. */
   tool: string | null;
-  model: string;
+  /** What was chosen for that tool. */
+  chosen: Partial<Record<AiKind, string>>;
+}
+export type AiKind = 'model' | 'mode' | 'level';
+export interface AiOffers {
+  models?: AiChoices;
+  modes?: AiChoices;
+  levels?: AiChoices;
 }
 export interface AiChoices {
   current?: string;
@@ -246,15 +253,18 @@ export type AiEvent = { n: number } & (
   | { type: 'error'; message: string }
 );
 export const getAi = (again = false) => call<AiState>(`/api/ai${again ? '?again=1' : ''}`);
-export const chooseAi = (tool: string, model: string) => post('/api/ai/prefs', { tool, model });
-export const askAi = (ref: Ref, prompt: string) => post<{ text: string }>('/api/ai/ask', { ...place(ref), prompt });
+export const getOffers = () => call<AiOffers & { tool: string }>('/api/ai/offers');
+/** Without `tool`, it is for the one in use. */
+export const chooseAi = (choice: Partial<Record<AiKind | 'tool', string>>) => post('/api/ai/prefs', choice);
+/** `long`: a question that takes a tool more time than a title does. */
+export const askAi = (ref: Ref, prompt: string, long = false) => post<{ text: string }>('/api/ai/ask', { ...place(ref), prompt, long });
 export const chat = {
-  open: (ref: Ref) => post<{ id: string; tool: string; models?: AiChoices }>('/api/ai/chat/open', place(ref)),
+  open: (ref: Ref, mode?: string) => post<{ id: string; tool: string; toolId: string } & AiOffers>('/api/ai/chat/open', { ...place(ref), mode }),
   send: (id: string, prompt: string, path: string, text: string) => post('/api/ai/chat/send', { id, prompt, path, text }),
-  events: (id: string, after: number) => call<{ events: AiEvent[]; next: number; busy: boolean; closed: boolean; models?: AiChoices }>(`/api/ai/chat/events?${new URLSearchParams({ id, after: String(after) })}`),
+  events: (id: string, after: number) => call<{ events: AiEvent[]; next: number; busy: boolean; closed: boolean } & AiOffers>(`/api/ai/chat/events?${new URLSearchParams({ id, after: String(after) })}`),
   answer: (id: string, requestId: string, optionId: string | null) => post('/api/ai/chat/answer', { id, requestId, optionId }),
   cancel: (id: string) => post('/api/ai/chat/cancel', { id }),
-  model: (id: string, model: string) => post('/api/ai/chat/model', { id, model }),
+  choose: (id: string, kind: AiKind, value: string) => post<AiOffers>('/api/ai/chat/choose', { id, kind, value }),
   close: (id: string) => post('/api/ai/chat/close', { id }),
 };
 

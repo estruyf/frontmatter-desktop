@@ -16,7 +16,7 @@ export interface Suggestion {
   /** null when it is not known. */
   count: number | null;
   likely: boolean;
-  from: 'astro' | 'pages' | 'standard';
+  from: 'astro' | 'pages' | 'archetype' | 'standard';
   fields: Field[];
   skipped: string[];
   /** Where its pages are on the site, when that can be told. */
@@ -24,6 +24,8 @@ export interface Suggestion {
 }
 
 const fromRoot = (root: string, path: string) => (root ? relative(root, path) : path);
+/** What Hugo and its themes know besides what an archetype usually has. */
+const USUAL = ['description', 'tags', 'categories'];
 const overlap = (a: string, b: string) => a === b || isInside(a, b) || isInside(b, a);
 
 /** Folders to offer. `root` is the folder with the settings; `taken` are paths that are already set up. */
@@ -32,12 +34,28 @@ export function suggestFolders(info: SettingsInfo, collections: Collection[], ro
   const all = [
     ...known.map((c): Suggestion => {
       const count = info.folders.find((f) => f.path === c.folder)?.count ?? null;
-      return { path: fromRoot(root, c.folder!), title: titleFor(c.name), count, likely: true, from: 'astro', fields: c.fields, skipped: c.skipped, previewPath: previewFor(c.folder!) };
+      return { path: fromRoot(root, c.folder!), title: titleFor(c.name), count, likely: true, from: 'astro', fields: c.fields, skipped: c.skipped, previewPath: previewFor(c.folder!, info) };
     }),
     ...info.folders
       .filter((f) => isInside(root, f.path) && !known.some((c) => overlap(c.folder!, f.path)))
-      .map((f): Suggestion => ({ ...suggestionFor(fromRoot(root, f.path), f.heads), count: f.count, likely: f.likely, previewPath: previewFor(f.path) })),
+      .map((f): Suggestion => ({ ...suggestionFor(fromRoot(root, f.path), f.heads), count: f.count, likely: f.likely, previewPath: previewFor(f.path, info) })),
   ];
+  // For a site without settings, also the kinds of pages Hugo knows and that have no page yet.
+  if (!info.text && info.about?.content) {
+    const { content, archetypes } = info.about;
+    const usual = archetypes.find((a) => a.name === 'default');
+    const more = archetypes.filter((a) => a !== usual).map((a) => ({ name: a.name, fields: fieldsFromPages([a.head]) }));
+    if (all.length + more.length === 0) {
+      const own = usual ? fieldsFromPages([usual.head]) : [];
+      more.push({ name: 'posts', fields: own.length > 0 ? [...own, ...DEFAULT_CONTENT_TYPE.fields.filter((f) => USUAL.includes(f.name) && !own.some((o) => o.name === f.name))] : [] });
+    }
+    for (const { name, fields } of more) {
+      const folder = join(content, name)!;
+      if (fields.length > 0 && isInside(root, folder) && !all.some((s) => overlap(join(root, s.path)!, folder))) {
+        all.push({ path: fromRoot(root, folder), title: titleFor(name), count: 0, likely: true, from: 'archetype', fields, skipped: [], previewPath: previewFor(folder, info) });
+      }
+    }
+  }
   return all.filter((s) => s.path && !taken.some((t) => overlap(t, s.path)));
 }
 
@@ -50,7 +68,13 @@ export function suggestionFor(path: string, heads: string[]): Suggestion {
 }
 
 /** `src/content/blog` is usually `/blog` on the site. Starlight's `docs` are at the top. */
-function previewFor(path: string): string | undefined {
+function previewFor(path: string, { about }: SettingsInfo): string | undefined {
+  if (about?.content && isInside(about.content, path)) {
+    const section = relative(about.content, path);
+    const link = about.permalinks?.[section];
+    // One with a date in it can't be told from the folder.
+    return link ? /^\/?([^:]+)\/:(?:slug|title|filename|contentbasename|slugorcontentbasename|slugorfilename)\/?$/.exec(link)?.[1] : section || undefined;
+  }
   const inside = /(?:^|\/)(?:src\/content|content|src\/pages)\/(.+)$/.exec(path)?.[1];
   return !inside || path.endsWith('src/content/docs') ? undefined : inside;
 }
