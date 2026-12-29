@@ -6,7 +6,7 @@
 import { isTimeZone } from './dates';
 import { parse as parseJsonc, type ParseError } from 'jsonc-parser';
 import { languageName } from './languages';
-import type { ContentType, DataFile, DataFolder, Field, PageFolder, Platform, Schema, Script, SiteConfig, Snippet } from './types';
+import type { ContentType, DataFile, DataFolder, Field, MediaType, PageFolder, Platform, Schema, Script, SiteConfig, Snippet } from './types';
 import { basename, dirname, globToRegExp, isInside, join } from './paths';
 
 const KEY = 'frontMatter.';
@@ -122,6 +122,9 @@ export function extensibilityScripts(raw: Raw): string[] {
 
 /** Whether a new page can start with something a script of the site makes. */
 export const placeholderScripts = (raw: Raw): boolean => array(raw[`${KEY}content.placeholders`]).some((p) => typeof p?.script === 'string' && p.script !== '');
+
+/** Whether a page type runs a script for each new page. */
+export const runsAfterCreating = (raw: Raw): boolean => array(raw[`${KEY}taxonomy.contentTypes`]).some((t) => typeof t?.postScript === 'string' && t.postScript !== '');
 
 /** The file with the site's own function over its settings, when it has one. */
 export function dynamicConfigPath(configPath: string, raw: Raw): string | undefined {
@@ -241,8 +244,12 @@ export function buildConfig(configPath: string, files: Record<string, string>, d
       },
     },
     snippets: snippets(get('content.snippets')),
+    wrapSnippets: get<boolean>('snippets.wrapper.enabled'),
     ...dataFiles(array(get('data.files')), array(get('data.folders')), array(get('data.types')), root),
     scripts: scripts(array(get('custom.scripts'))),
+    postScripts: scripts(array(get('custom.scripts')), true).filter((s) => s.id && s.type === 'content'),
+    templatesFolder: get<boolean>('templates.enabled') === false ? '' : join(root, stripWorkspace(get<string>('templates.folder') || '.frontmatter/templates')) ?? '',
+    mediaTypes: mediaTypes(array(get('media.contentTypes'))),
     notices,
   };
 }
@@ -260,6 +267,14 @@ function filters(value: unknown): SiteConfig['filters'] {
   return { folders: list.includes('contentFolders'), tags: list.includes('tags'), categories: list.includes('categories'), own };
 }
 
+function mediaTypes(list: Raw[]): MediaType[] {
+  return list.filter((t) => Array.isArray(t?.fields)).map((t) => ({
+    name: String(t.name ?? ''),
+    fileTypes: Array.isArray(t.fileTypes) && t.fileTypes.length > 0 ? t.fileTypes.map((f) => String(f).replace(/^\./, '').toLowerCase()) : null,
+    fields: array<Raw>(t.fields).filter((f) => typeof f?.name === 'string' && f.name && f.name !== '__proto__').map((f) => ({ name: f.name as string, title: String(f.title || f.name), single: !!f.single })),
+  }));
+}
+
 /** The scripts that have a button at a field. */
 export const fieldActions = (field: Field): Script[] => scripts(array(field.actions)).map((s) => ({ ...s, type: 'content', bulk: false }));
 
@@ -267,6 +282,7 @@ function snippets(value: unknown): Snippet[] {
   return Object.entries((value as Record<string, Raw>) ?? {})
     .filter(([, s]) => typeof s?.body === 'string' || Array.isArray(s?.body))
     .map(([name, s]) => ({
+      id: name,
       title: (s.title as string) || name,
       description: (s.description as string) || undefined,
       body: Array.isArray(s.body) ? s.body.join('\n') : (s.body as string),
@@ -298,12 +314,13 @@ function dataFiles(files: Raw[], folders: Raw[], types: Raw[], root: string): { 
   };
 }
 
-function scripts(list: Raw[]): Script[] {
+function scripts(list: Raw[], hidden = false): Script[] {
   return list
-    .filter((s) => typeof s?.script === 'string' && s.script && !s.hidden)
+    .filter((s) => typeof s?.script === 'string' && s.script && (hidden || !s.hidden))
     .map((s) => {
       const environments = array<{ type?: string; script?: string; command?: string }>(s.environments).filter((e): e is NonNullable<Script['environments']>[number] => ['windows', 'macos', 'linux'].includes(e.type ?? '') && !!e.script && !!e.command);
       return {
+        ...(typeof s.id === 'string' && s.id ? { id: s.id } : {}),
         title: String(s.title || s.script),
         script: s.script as string,
         command: (s.command || s.nodeBin) as string | undefined,

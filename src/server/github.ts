@@ -9,7 +9,7 @@ import { allDataFiles, buildConfig, configFiles, findConfigFile, folderFor, loca
 import { frontMatterHead } from '../core/frontmatter';
 import { mediaMeta } from '../core/media';
 import { dirname, isInside } from '../core/paths';
-import { isSiteMedia, MAX_PAGES, mediaDatabase, pagesOf } from '../core/site';
+import { isSiteMedia, MAX_PAGES, mediaDatabase, pagesOf, templatesOf } from '../core/site';
 import type { DraftFile, FileChange, Mount, SiteAnswer, SiteConfig } from '../core/types';
 import { listDrafts } from './drafts';
 
@@ -259,6 +259,7 @@ export async function loadSite(token: string, owner: string, repo: string, branc
       .map(({ path, sha }) => ({ path, sha, meta: meta(path) })),
     data: all.filter((f) => data.has(f.path)).map(({ path, sha }) => ({ path, sha })),
     drafts,
+    templates: templatesOf(all.map((f) => f.path), config),
   };
 }
 

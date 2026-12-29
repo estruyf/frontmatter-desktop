@@ -12,7 +12,8 @@ export interface Passage {
   parts: Array<{ sign: Sign; text: string }>;
 }
 
-function said(value: unknown): string {
+/** A value as text to read. */
+export function said(value: unknown): string {
   if (value === undefined || value === null) {
     return '';
   }

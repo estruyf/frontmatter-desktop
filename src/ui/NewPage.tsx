@@ -1,10 +1,14 @@
+import { Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { expandFields } from '../core/config';
-import { newFields, newFile, newPath, readPlaceholder, scriptsNeeded, typesFor } from '../core/create';
+import { expandFields, folderFor } from '../core/config';
+import { fieldsFromTemplate, foldersInside, newFields, newFile, newPath, readPlaceholder, scriptsInTemplate, scriptsNeeded, typesFor } from '../core/create';
 import { parseFile } from '../core/frontmatter';
-import { join } from '../core/paths';
-import type { Site } from '../core/types';
-import { getPage } from './api';
+import { dirname, extname, join } from '../core/paths';
+import type { Script, Site } from '../core/types';
+import { getPage, saveFiles } from './api';
+import { summarise } from './ContentList';
+import { Switch } from './Form';
+import { templateName } from './TemplateDialog';
 import type { Workspace } from './workspace';
 
 interface Props {
@@ -15,11 +19,14 @@ interface Props {
   /** The code of the language of the list, when it shows only that. */
   language: string;
   onClose: () => void;
-  onCreate: (path: string, text: string, made?: string[]) => void;
+  /** `after`: the script that its page type runs for a new page. */
+  onCreate: (path: string, text: string, made?: string[], after?: Script) => void;
+  /** A template was deleted. */
+  onTemplates: () => Promise<void>;
   workspace: Workspace;
 }
 
-export function NewPage({ site, paths, folder: wanted, language: spoken, workspace, onClose, onCreate }: Props) {
+export function NewPage({ site, paths, folder: wanted, language: spoken, workspace, onClose, onCreate, onTemplates }: Props) {
   const { config } = site;
   const all = config.folders.filter((f) => !f.disableCreation && !f.path.includes('*'));
   // A folder has a place for each language, which is a choice of its own. The main one is first.
@@ -51,21 +58,50 @@ export function NewPage({ site, paths, folder: wanted, language: spoken, workspa
 
   const languages = all.filter((f) => f.source !== undefined && f.source === folders[folderIndex]?.source).sort((a, b) => Number(!!a.translation) - Number(!!b.translation));
   const folder = languages.find((f) => f.language === language) ?? folders[folderIndex];
-  const types = folder ? typesFor(folder, config) : [];
-  const type = types.find((t) => t.name === typeName) ?? types[0];
+  const types = folder ? typesFor(folder, config, true) : [];
+  /** The template it starts with, once that is read. */
+  const [from, setFrom] = useState('');
+  const [read, setRead] = useState<{ path: string; sha: string; text: string } | null>(null);
+  useEffect(() => {
+    if (!from) {
+      return;
+    }
+    let current = true;
+    setError('');
+    getPage(site, from).then((p) => current && setRead({ path: from, sha: p.sha, text: p.text }), (e: Error) => current && (setFrom(''), setError(e.message)));
+    return () => {
+      current = false;
+    };
+  }, [from]); // eslint-disable-line react-hooks/exhaustive-deps
+  const start = from && read?.path === from ? parseFile(read.text) : null;
+  // What a template says about itself goes before the choice.
+  const fixed = start && config.contentTypes.find((t) => t.name === (start.data.fmContentType || start.data.type));
+  const type = fixed || (types.find((t) => t.name === typeName) ?? types[0]);
+  /** Inside the folder of another page. */
+  const [inside, setInside] = useState('');
+  const [bundle, setBundle] = useState(true);
+  const mayInside = !!type && !!(type.isSubContent || type.allowAsSubContent);
+  const places = mayInside && folder ? foldersInside(folder, paths) : [];
+  const place = places.includes(inside) ? inside : type?.isSubContent ? places[0] ?? '' : '';
   let path = '';
   let problem = '';
   if (folder && type && title.trim()) {
     try {
-      path = newPath(title.trim(), folder, type, config, paths);
-      problem = paths.includes(path) ? 'There already is a page with this name.' : '';
+      path = newPath(title.trim(), place ? { ...folder, path: place } : folder, { ...type, ...(place && { pageBundle: type.pageBundle && bundle }), ...(from && { fileType: extname(from) }) }, config, paths);
+      problem = paths.includes(path) ? 'There already is a page with this name.'
+        : place && !folderFor(path, config) ? `“${folder.title}” is set to leave out the pages in the folders below it, so this page would not be shown.` : '';
     } catch (e) {
       problem = (e as Error).message;
     }
   }
 
-  const needed = type ? scriptsNeeded(expandFields(type.fields, config), config) : [];
+  if (type?.isSubContent && places.length === 0) {
+    problem = `A page of the type “${type.name}” goes in the folder of another page, and “${folder?.title}” has no such folder yet.`;
+  }
+  const needed = start ? scriptsInTemplate(start.data, config) : type ? scriptsNeeded(expandFields(type.fields, config), config) : [];
+  const after = type?.postScript ? config.postScripts.find((s) => s.id === type.postScript) : undefined;
   const mayRun = !!site.local?.trusted && workspace.available;
+  const runsAfter = workspace.available && (!site.local || site.local.trusted);
   const create = async (without = false) => {
     if (running) {
       return;
@@ -98,9 +134,33 @@ export function NewPage({ site, paths, folder: wanted, language: spoken, workspa
           return;
         }
       }
+      if (start) {
+        const fields = fieldsFromTemplate(title.trim(), start.data, { ...type, fields: expandFields(type.fields, config) }, path, config, printed);
+        onCreate(path, newFile(fields, start.body.trimStart(), config), made, runsAfter ? after : undefined);
+        return;
+      }
       const template = type.template ? parseFile((await getPage(site, join(config.root, type.template.replace('[[workspace]]', '')) ?? '')).text) : null;
       const fields = newFields(title.trim(), { ...type, fields: expandFields(type.fields, config) }, path, config, template?.data, printed);
-      onCreate(path, newFile(fields, template?.body.trimStart() ?? '', config), made);
+      onCreate(path, newFile(fields, template?.body.trimStart() ?? '', config), made, runsAfter ? after : undefined);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
+  /** A page in a folder goes by its title, which says more than the name of the folder. */
+  const placeTitle = (p: string) => {
+    const page = site.pages.find((x) => dirname(x.path) === p && /(^|\/)_?index\.[^/]+$/i.test(x.path));
+    const own = p.slice(folder!.path ? folder!.path.length + 1 : 0);
+    return page ? `${summarise(page, site).title} (${own})` : own;
+  };
+  const removeTemplate = async () => {
+    if (!read || !confirm(`Delete the template “${templateName(from)}”? The pages that were made with it stay as they are.`)) {
+      return;
+    }
+    try {
+      await saveFiles(site, [{ path: from, baseSha: read.sha, remove: true }], `Delete the template ${templateName(from)}`);
+      setFrom('');
+      await onTemplates();
     } catch (e) {
       setError((e as Error).message);
     }
@@ -132,9 +192,32 @@ export function NewPage({ site, paths, folder: wanted, language: spoken, workspa
             <label className="field first">What is it called?<input value={title} disabled={!!running} onChange={(e) => (setTitle(e.target.value), setFailed(null))} autoFocus /></label>
             {choice('Where does it go?', folders.map((f) => f.title), folderIndex, setFolderIndex)}
             {choice('In which language?', languages.map((f) => f.locale!), languages.indexOf(folder), (i) => setLanguage(languages[i].language!))}
-            {choice('What kind of page is it?', types.map((t) => t.name), types.indexOf(type), (i) => setTypeName(types[i].name))}
+            {!fixed && choice('What kind of page is it?', types.map((t) => t.name), types.indexOf(type), (i) => setTypeName(types[i].name))}
+            {places.length > 0 && (
+              <label className="field">Inside which page?
+                <select value={place} disabled={!!running} onChange={(e) => setInside(e.target.value)}>
+                  {!type.isSubContent && <option value="">None: directly in {folder.title}</option>}
+                  {places.map((p) => <option key={p} value={p}>{placeTitle(p)}</option>)}
+                </select>
+              </label>
+            )}
+            {place && type.pageBundle && <Switch label="In a folder of its own" hint="So images can be next to it." checked={bundle} disabled={!!running} onChange={setBundle} />}
+            {site.templates.length > 0 && (
+              <div className="field">
+                <label htmlFor="new-page-start">Start with</label>
+                <div className="row">
+                  <select id="new-page-start" className="grow" value={from} disabled={!!running} onChange={(e) => (setFrom(e.target.value), setFailed(null))}>
+                    <option value="">An empty page</option>
+                    {site.templates.map((t) => <option key={t} value={t}>{templateName(t)}</option>)}
+                  </select>
+                  {start && site.canPush && <button type="button" className="ghost" disabled={!!running} title="Delete this template" aria-label={`Delete the template ${templateName(from)}`} onClick={() => void removeTemplate()}><Trash2 size={16} /></button>}
+                </div>
+                {start && <p className="hint">A copy of this template{fixed ? `, of the type “${fixed.name}”` : ''}, with its own title, address and dates.</p>}
+              </div>
+            )}
             {(problem || error) ? <p className="hint bad" role="alert">{problem || error}</p> : <p className="hint">{path ? <>The file will be <code>{path}</code></> : 'You can change the title later.'}</p>}
             {needed.length > 0 && !mayRun && <p className="hint">{needed.map((p) => `{{${p.id}}}`).join(', ')} {needed.length === 1 ? 'needs a script' : 'need scripts'} of the site, so what {needed.length === 1 ? 'it fills' : 'they fill'} in starts empty. {site.local ? 'Trust this folder to let that run.' : 'That works in the desktop app.'}</p>}
+            {after && <p className="hint">{runsAfter ? `Then “${after.title}” runs for it.` : `“${after.title}” would run for it, but ${site.local ? 'this folder is not trusted yet' : 'scripts can’t run here'}.`}</p>}
             {running && <p role="status">Running the site’s script for “{running}”…</p>}
             {failed && <div className="notice bad" role="alert"><p>The script for “{failed.id}” did not work, so the page is not made yet.</p><pre className="result">{failed.why}</pre></div>}
           </>
@@ -142,7 +225,7 @@ export function NewPage({ site, paths, folder: wanted, language: spoken, workspa
         <div className="row end">
           <button type="button" className="button" onClick={() => ref.current?.close()}>Cancel</button>
           {failed && <button type="button" className="button" disabled={!path || !!problem} onClick={() => void create(true)}>Create without it</button>}
-          {folder && <button className="button primary" disabled={!path || !!problem || !!running}>{failed ? 'Try again' : 'Start writing'}</button>}
+          {folder && <button className="button primary" disabled={!path || !!problem || !!running || (!!from && !start)}>{failed ? 'Try again' : 'Start writing'}</button>}
         </div>
       </form>
     </dialog>

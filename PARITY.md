@@ -114,7 +114,7 @@ Local mode changes three concepts:
 | `searchable`, `encodeEmoji`, `editable` on slug | Missing | `translate` works: “Translated with the page” on a field |
 | Defaults with `{{fm.x}}`, `{{date\|…}}` and custom placeholders | Missing | Only `{{title}}`, `{{slug}}` and the time ones resolve |
 | Custom placeholders (`content.placeholders`, value or script) | Partly | In defaults of a new page; texts also in file names and preview paths. A script runs once the folder is trusted. Not in commit messages |
-| Content type mismatch hint: create a type from this page, add missing fields, change type | Partly | The settings editor can make a type from existing pages. Add the hint and the per-page actions |
+| Content type mismatch hint: create a type from this page, add missing fields, change type | Have. The Check tab says which values do not fit and offers the likely right one, which fields are not on the page, and which have no field; those can be added to the page type, and the type can be changed | Making a new type from one page is under Site settings |
 | Schema validation of front matter (`validation.enabled`) | Missing | The generator and Ajv check are plain logic to port |
 | `clearEmpty`, `commaSeparatedFields`, `singleValueAsString`, `taxonomyLimit` | Have | |
 
@@ -165,9 +165,9 @@ Local mode changes three concepts:
 | Feature | Here | To build |
 | --- | --- | --- |
 | By content type, page bundles, file prefix, slug template | Have | |
-| Templates (`templates.enabled`, `templates.folder`), create a template from a page | Partly | Only a content type's own `template` |
-| Sub-content (`allowAsSubContent`, `isSubContent`) | Missing | |
-| `postScript` after creation | Missing | |
+| Templates (`templates.enabled`, `templates.folder`), create a template from a page | Have, and a content type's own `template` | Shown unless `templates.enabled` is `false`. A template is changed by making it again from a page |
+| Sub-content (`allowAsSubContent`, `isSubContent`) | Have. New page asks inside which page, from the folders that have pages | |
+| `postScript` after creation | Have, once the folder is trusted | |
 | AI title suggestions | Missing | See AI below |
 | Page folders with wildcards or `{{placeholders}}`, creation in them | Missing | Skipped with a notice today |
 | Register and unregister a folder, missing-folder notice | Partly | Through the settings editor |
@@ -189,7 +189,7 @@ Local mode changes three concepts:
 | --- | --- | --- |
 | Browse, search, upload, create folder, delete, dimensions, copy path, video | Have | |
 | Edit title, alt and caption | Missing | Writes `mediaDb.json` |
-| Media content types (`media.contentTypes`) with custom fields | Missing | |
+| Media content types (`media.contentTypes`) with custom fields | Have, with a settings screen, and as blanks in media snippets | Changing details is only in the desktop app. Audio and other files are not listed |
 | Rename a file, rename and delete a folder, metadata follows | Missing | |
 | Remap metadata of a file that moved outside the app | Missing | |
 | `media.supportedMimeTypes`, audio, PDF and other files | Missing | Fixed list of image and video types |
@@ -206,7 +206,7 @@ Local mode changes three concepts:
 | --- | --- | --- |
 | List, fill in, insert, media snippets, custom delimiters | Have | |
 | Create and edit | Have, on the Snippets screen: with buttons and a preview, or from the text selected in a page | |
-| Wrapper comments and editing an inserted snippet again | Missing | `snippets.wrapper.enabled`. Today an inserted snippet cannot be reopened |
+| Wrapper comments and editing an inserted snippet again | Have. A snippet is recognised by its text; the comments are only added when that is not possible, or when `snippets.wrapper.enabled` is `true` | |
 | Field types beyond text and choice, placeholders in defaults | Missing | |
 | Snippets in split config files | Have. Deleting one is deleting its file | |
 
@@ -255,7 +255,7 @@ Local mode changes three concepts:
 | Commit message with placeholders, `requiresCommitMessage`, `disableOnBranches` | Missing | |
 | Submodules: pull, push, branch, folder | Partly | Hosted mode commits into submodules through the API |
 | Branch name and branch picker | Missing | |
-| Uncommitted changes and pull conflicts | Missing | The extension has no interface for these either. A local app needs one |
+| Uncommitted changes and pull conflicts | Have. A screen puts the two versions together, per field and per part of the text | Needs Git 2.38 or later |
 
 ### Preview and local server
 
@@ -433,12 +433,12 @@ On the `desktop-app` branch. `npm run desktop` opens the app; `npm run local -- 
 | Phase | Done and tested | Not done yet |
 |---|---|---|
 | 1. Local app | First screen: start a new site (an Astro blog, or only pages), open a folder, get a site from an address. Four-step setup for a folder without settings, and a “Getting started” list. Read, edit, save with Cmd/Ctrl+S, conflict check against the file on disk, new page, delete, images, settings, scripts and the site preview running in the folder itself, works without Git. Electron window on the loopback server. | Git shipped in the app (the first time, it checks for Git, a name, a sign-in at GitHub and Node, and helps to get them; signing in goes through GitHub's own `gh`), a file watcher (the folder is read again when the window gets focus or a page is opened), small versions of images for lists, toasts. |
-| 2. Publish | Publish screen: what changed, in words and as lines of the file, one page or several, what others published, commit message rules (`git.commitMessage`, `requiresCommitMessage`, `disableOnBranches`), commit, pull with rebase, push; the content submodule first, then the site (`git.submodule.*`, or the branch in `.gitmodules`); a clash is undone and explained; without a remote a version is kept locally. The app looks for changes from others at the start and every 15 minutes, which can be turned off. “Get latest” brings in what others published without committing or sending anything; when the same file changed here, nothing is touched and it says which. The dialog shows what changed in each file, word by word; a file can be left out or put back as it was. Each page has a history: what changed in every version, compared with now, and going back to one. | A branch picker, combining a clash inside the app. |
+| 2. Publish | Publish screen: what changed, in words and as lines of the file, one page or several, what others published, commit message rules (`git.commitMessage`, `requiresCommitMessage`, `disableOnBranches`), commit, pull with rebase, push; the content submodule first, then the site (`git.submodule.*`, or the branch in `.gitmodules`); a clash is undone and explained; without a remote a version is kept locally. The app looks for changes from others at the start and every 15 minutes, which can be turned off. “Get latest” brings in what others published without committing or sending anything; when the same file changed here, nothing is touched and it says which. The dialog shows what changed in each file, word by word; a file can be left out or put back as it was. Each page has a history: what changed in every version, compared with now, and going back to one. A clash is combined in the app. | A branch picker. |
 | 3. Settings | Reads `extends` (files and addresses), `.frontmatter/config`, and `frontmatter.config.js` once the folder is trusted. Settings screen works over every file the settings are in, and writes a change to the file it came from. “All settings”: the 98 settings of extension 10.14.0 from its own schema (`scripts/settings-schema.mjs`), unknown ones kept and shown. Scripts: add, change, remove, and edit the code of the script itself. | Hand-made editors only for content types, folders, snippets, scripts and general; the other structured settings (data files, taxonomy, modes, placeholders) are edited as JSON. Files under `.frontmatter/config` are read but not edited. |
 | 4. AI over ACP | `src/local/ai`: driver for Copilot CLI, Gemini CLI, Antigravity, and Claude Code through its own command line (`claude.ts`). Tool choice under Site settings. Suggest on title, description, tags, categories, taxonomy. Change a line or selection in the text itself, with the differences marked, to keep or undo. Chat beside the page: reads the unsaved text, proposes changes as a diff to take or leave, asks before the tool runs something. Checked with a real one-word question through Copilot; everything else with a stand-in tool. | `promptCopilot` for scripts. Changes to other files than the open page are shown but not applied. Not tried with a real tool: a whole chat with file changes, Gemini (not signed in here), Antigravity, the Claude adapter. |
-| 5. Extensibility and scripts | Trust step per folder. `extensibility.scripts` load in the window after trust (wider content policy only for that site): card image, title, description, tags, date, status, footer; panel view; custom fields. VS Code colour names are mapped. Script commands per operating system (`environments`). | `output`, `postScript`. Not yet looked at with the real blog trusted, only with a test script. |
+| 5. Extensibility and scripts | Trust step per folder. `extensibility.scripts` load in the window after trust (wider content policy only for that site): card image, title, description, tags, date, status, footer; panel view; custom fields. VS Code colour names are mapped. Script commands per operating system (`environments`). | `output`. Not yet looked at with the real blog trusted, only with a test script. |
 | 6. Fields and panel | Editors for `block`, `json`, `file`, `dataFile`, `contentRelationship`, `customField`: no field type is read-only any more. Draft default respects `invert`. Check tab: required fields, SEO lengths, readability, keywords, broken links and images, and how a page looks in a search engine and when shared. A “/” menu and more formatting buttons. | Rich text, TOML and JSON front matter, placeholders beyond the existing ones. |
-| 7. Dashboards | The site's own sort orders (`content.sorting`). Select several pages or images to run a script on them or delete them, or change the tags and status of several pages. Search in the text of pages. Media: alt text, caption and title, rename and move to another folder (pages follow), drop files from outside, crop, and where an image is used. Tags and categories: rename, merge, delete, add to the list. Calendar. Insights: posts per year and month, tags, categories, and the posts of a year. | Structure view, grouping, snippet wrapper. |
+| 7. Dashboards | The site's own sort orders (`content.sorting`). Select several pages or images to run a script on them or delete them, or change the tags and status of several pages. Search in the text of pages. Media: alt text, caption and title, rename and move to another folder (pages follow), drop files from outside, crop, and where an image is used. Tags and categories: rename, merge, delete, add to the list. Calendar. Insights: posts per year and month, tags, categories, and the posts of a year. | Structure view, grouping. |
 
 ## Order of work
 

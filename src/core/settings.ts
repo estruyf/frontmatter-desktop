@@ -14,6 +14,7 @@ export const TYPES = 'frontMatter.taxonomy.contentTypes';
 export const FOLDERS = 'frontMatter.content.pageFolders';
 export const SNIPPETS = 'frontMatter.content.snippets';
 export const SCRIPTS = 'frontMatter.custom.scripts';
+export const MEDIA_TYPES = 'frontMatter.media.contentTypes';
 export const SCHEMA = 'https://frontmatter.codes/frontmatter.schema.json';
 
 /** null when the text is not a JSON object. */
@@ -152,6 +153,13 @@ export function findProblems(raw: Raw, known: string[], exists: (folder: string)
       add(true, `The text of the snippet “${name}” has a placeholder that is not closed.`);
     }
   }
+  for (const t of list<Raw>(raw[MEDIA_TYPES])) {
+    const fields = list<Field>(t?.fields);
+    if (fields.some((f) => !f?.name?.trim())) {
+      missing(`“${String(t.name || 'Media')}” has a detail without a name.`);
+    }
+    twice(fields.map((f) => f?.name)).forEach((n) => add(true, `“${String(t.name || 'Media')}” has two details named “${n}”.`));
+  }
   ownScripts(raw).forEach((s) => {
     const [title, script] = [String(s.title ?? '').trim(), String(s.script ?? '').trim()];
     if (!title && !script) {
@@ -181,7 +189,7 @@ export const workspacePath = (path: string) => `[[workspace]]/${plainPath(path)}
 
 /** The settings that can be changed here. */
 const CHANGEABLE = new Set([
-  '$schema', TYPES, FOLDERS, SNIPPETS,
+  '$schema', TYPES, FOLDERS, SNIPPETS, MEDIA_TYPES,
   ...['content.i18n', 'content.publicFolder', 'content.autoUpdateDate', 'content.defaultFileType', 'content.draftField', 'framework.id', 'framework.startCommand', 'preview.host', 'preview.pathName',
     'preview.trailingSlash', 'website.host', 'global.timezone', 'taxonomy.dateFormat', 'taxonomy.seoTitleLength', 'taxonomy.seoDescriptionLength', 'templates.prefix'].map((k) => `frontMatter.${k}`),
 ]);

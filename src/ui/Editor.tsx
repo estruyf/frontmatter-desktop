@@ -1,6 +1,6 @@
 import { EditorView } from '@codemirror/view';
 import { type ReactNode, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Check, ChevronDown, Languages, Minimize2, ExternalLink, FolderOpen, FolderInput, History, MoreHorizontal, MoveHorizontal, Pencil, Play, Sparkles, Trash2, Undo2 } from 'lucide-react';
+import { BookOpen, Check, ChevronDown, CopyPlus, ExternalLink, FolderInput, FolderOpen, History, Languages, Minimize2, MoreHorizontal, MoveHorizontal, Pencil, Play, Sparkles, Trash2, Undo2 } from 'lucide-react';
 import { folderFor } from '../core/config';
 import { createSlug, previewPath } from '../core/create';
 import { contentTypeFor, draftState, missingRequired } from '../core/fields';
@@ -10,6 +10,7 @@ import { translationsOf } from '../core/move';
 import { basename, isUploadable, isVideo } from '../core/paths';
 import { rebase } from '../core/rebase';
 import { scriptsFor } from '../core/scripts';
+import { type FoundSnippet, forPage } from '../core/snippetFind';
 import { ChatPanel, useAi } from './ai';
 import { Divider, paneStyle, PREVIEW, sideOf, useLayout, type View, ViewSwitch, VIEWS } from './panes';
 import { PanelView } from './extensibility';
@@ -20,6 +21,10 @@ import type { PendingRun } from './App';
 import { follow, useAutosave } from './autosave';
 import { checkPage } from './check';
 import { CheckPanel } from './CheckPanel';
+import { fitOf, usualValues } from '../core/fits';
+import { AddToType, TypeHints } from './TypeHints';
+import { TemplateDialog } from './TemplateDialog';
+import { CombineDialog, planFor } from './CombineView';
 import { Confirm } from './Confirm';
 import { summarise } from './ContentList';
 import { Fields } from './Fields';
@@ -27,7 +32,7 @@ import { filesIn } from './FolderMenu';
 import { HistoryDialog } from './HistoryDialog';
 import { checkUpload, type Images, ImagesContext, type Picked, toBase64 } from './images';
 import { show } from './found';
-import { MarkdownEditor, RawToggle, Steps } from './MarkdownEditor';
+import { type InsertText, MarkdownEditor, RawToggle, Steps } from './MarkdownEditor';
 import { MediaDialog } from './MediaDialog';
 import { type Move, MovePage } from './PageActions';
 import { HEAD, replaceText, restore, TEXT, usePageHistory } from './pageHistory';
@@ -37,7 +42,7 @@ import { asChanges, baseOf, brokenIn, type Draft, freshDraft as fresh, imageUrl,
 import { RawEditor } from './RawEditor';
 import { foldersKey } from './remember';
 import { SiteFrame } from './SiteFrame';
-import { MediaInsert, SnippetDialog } from './SnippetsView';
+import { MediaInsert, SnippetDialog, type UseSnippet } from './SnippetsView';
 import type { Workspace } from './workspace';
 import { WritingPreview } from './WritingPreview';
 
@@ -98,9 +103,13 @@ interface Props {
   /** There is no version of it online yet to go back to. */
   neverOnline: boolean;
   onPublish: () => void;
+  /** The settings of the site changed. */
+  onSettings: (path: string, text: string) => Promise<void>;
+  /** There are changes in them that are not saved. */
+  settingsWait: boolean;
 }
 
-export function Editor({ site, page, checked, draft, localSaved, setDraft, setStored, onSaved, nonce, workspace, onRun, onGone, onReload, beside, onSnippet, onChooseBeside, onCloseBeside, pages, onMoved, unsavedPages, onOpen, onBeside, onTranslate, onBack, back, online, neverOnline, onPublish }: Props) {
+export function Editor({ site, page, checked, draft, localSaved, setDraft, setStored, onSaved, nonce, workspace, onRun, onGone, onReload, beside, onSnippet, onChooseBeside, onCloseBeside, pages, onMoved, unsavedPages, onOpen, onBeside, onTranslate, onBack, back, online, neverOnline, onPublish, onSettings, settingsWait }: Props) {
   const { config } = site;
   const { path } = page;
   const [error, setError] = useState<ApiError | null>(null);
@@ -109,14 +118,19 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
   const [newer, setNewer] = useState('');
   const [saved, setSaved] = useState('');
   const [clash, setClash] = useState<Clash | null>(null);
+  /** The two versions are looked at side by side. */
+  const [combining, setCombining] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [choosing, setChoosing] = useState<{ done: (picked: Picked) => void; videos: boolean } | null>(null);
   // Several images dropped at once are asked about one after the other.
-  const [adding, setAdding] = useState<Array<{ picked: Picked; insert: (text: string) => void; preferred?: Snippet; selection?: string }>>([]);
-  const [snippet, setSnippet] = useState<{ selection: string; insert: (text: string) => void } | null>(null);
+  const [adding, setAdding] = useState<Array<{ picked: Picked; insert: InsertText; preferred?: Snippet; selection?: string }>>([]);
+  const [snippet, setSnippet] = useState<{ selection: string; insert: InsertText; /** One that is in the text already. */ change?: FoundSnippet } | null>(null);
   const [looking, setLooking] = useState(false);
   const [moving, setMoving] = useState<'rename' | 'move' | null>(null);
   const [undoing, setUndoing] = useState(false);
+  /** Fields only this page has are added to its page type. */
+  const [widening, setWidening] = useState(false);
+  const [templating, setTemplating] = useState(false);
   const [deleting, setDeleting] = useState<'page' | 'draft' | null>(null);
   const [side, setSide] = useState<'fields' | 'check' | 'chat'>('fields');
   const ai = useAi();
@@ -404,12 +418,17 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
     add: addUpload,
   };
 
+  /** Put a snippet in the text, so that its form can be opened again. */
+  const using = (insert: InsertText, wrapped = config.wrapSnippets): UseSnippet => (given, made) => {
+    const next = made ? forPage(made.snippet, made.values, given, path, { ...config, wrapSnippets: wrapped }) : { text: given, wrapped: undefined };
+    insert(next.text, next.wrapped);
+  };
   const scripts = scriptsFor(config.scripts, type);
   runNow.current = (script, field) => onRun({ script, field, targets: [{ path, data }] });
   const livePath = previewPath(path, data, type, folderFor(path, config), config);
   const state = draftState(data, config);
   const missing = missingRequired(type.fields, data);
-  const extra = Object.keys(data).filter((k) => !type.fields.some((f) => f.name === k));
+  const fit = fitOf(data, path, config);
 
   /** Publish with a commit message, or save as a draft without one. */
   const save = async (note?: string) => {
@@ -445,10 +464,17 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
           // Someone else published this file. Edits to different things can simply be combined.
           const { draft: combined, theirs, clashes } = await combine(site, path, next);
           if (clashes.length > 0) {
-            setClash({ theirs, fields: clashes });
-            return;
+            // Both changed the text, which often is another paragraph of it.
+            const mine = draftText(next, site);
+            const plan = mine === null ? null : planFor(site, path, { before: next.original, mine, theirs: theirs.text });
+            if (!plan || plan.clashes.length > 0) {
+              setClash({ theirs, fields: clashes });
+              return;
+            }
+            next = { ...withText(fresh(theirs.sha, theirs.text, next.revision), plan.build({})), uploads: next.uploads, stored: next.stored };
+          } else {
+            next = combined;
           }
-          next = combined;
           merged = true;
         }
       }
@@ -574,6 +600,26 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
       }
     });
   };
+  /** Show a field, wherever it is. */
+  const toField = (name: string) => {
+    if (layout.raw) {
+      setLayout({ raw: false });
+    }
+    const inHeading = name === titleField?.name;
+    if (!inHeading) {
+      setSide('fields');
+    }
+    setTimeout(() => {
+      const el = panes.current?.querySelector<HTMLElement>(`[data-field="${CSS.escape(name)}"]`);
+      const folded = el?.closest('details');
+      if (folded) {
+        folded.open = true;
+      }
+      el?.scrollIntoView({ block: 'center' });
+      el?.animate([{ backgroundColor: 'var(--accent-soft)' }, { backgroundColor: 'transparent' }], 1200);
+      el?.querySelector<HTMLElement>('input, textarea, select, button')?.focus({ preventScroll: true });
+    }, 60);
+  };
   const problems = check?.findings.filter((f) => f.level !== 'info').length ?? 0;
   const pictures = type.fields.filter((f) => f.type === 'image');
   const picture = pictures.find((f) => f.isPreviewImage) ?? pictures.find((f) => f.name === 'preview') ?? pictures[0];
@@ -635,6 +681,7 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
               {draft.sha !== null && site.local && <button disabled={!!saving} onClick={() => setLooking(true)}><History size={16} aria-hidden /> Earlier versions</button>}
               <button onClick={onChooseBeside}><BookOpen size={16} aria-hidden /> Read another page beside it</button>
               {(view === 'standard' || view === 'focus') && <button aria-pressed={layout.wide} disabled={view === 'focus'} onClick={() => setLayout({ wide: !layout.wide })}><MoveHorizontal size={16} aria-hidden /> {layout.wide ? 'Use a column in the middle' : 'Use the full width'}</button>}
+              {site.canPush && config.templatesFolder && !parsed.problem && <button onClick={() => setTemplating(true)}><CopyPlus size={16} aria-hidden /> Make a template of it…</button>}
               {scripts.length > 0 && workspace.available && <hr />}
               {workspace.available && scripts.map((s) => <button key={s.title} disabled={locked} onClick={() => onRun({ script: s, targets: [{ path, data }] })}><Play size={16} aria-hidden /> {s.title}</button>)}
               {site.local && summary && (
@@ -687,12 +734,19 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
           <div className="notice bad" role="alert">
             <p><strong>Someone else also changed {clash.fields.map((f) => (f === null ? 'the text' : `“${type.fields.find((x) => x.name === f)?.title || f}”`)).join(' and ')}.</strong> Which version do you want to keep?</p>
             <div className="row">
+              {draftText(draft, site) !== null && <button className="button primary" onClick={() => setCombining(true)}>Combine the two…</button>}
               <button className="button" onClick={() => settle(true)}>Keep mine</button>
               <button className="button" onClick={() => settle(false)}>Use theirs and drop my changes</button>
             </div>
           </div>
         )}
 
+        {clash && combining && draftText(draft, site) !== null && (
+          <CombineDialog site={site} path={path} sides={{ before: draft.original, mine: draftText(draft, site)!, theirs: clash.theirs.text }} onClose={() => setCombining(false)} onUse={(text) => {
+            update((d) => ({ ...withText(fresh(clash.theirs.sha, clash.theirs.text, d.revision), text), uploads: d.uploads, stored: d.stored }));
+            setClash(null);
+          }} />
+        )}
         {newer && (
           <div className="notice bad" role="alert">
             <p><strong>A newer draft of this page was saved in the meantime,</strong> by someone else or in another tab. Which one do you want to keep?</p>
@@ -723,7 +777,11 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
                 const alt = picked.meta?.alt || picked.meta?.caption;
                 insert(isVideo(picked.path) ? `[${alt || basename(picked.path)}](${picked.value.replace(/ /g, '%20')})` : imageMarkdown(picked.value, alt));
               }
-            }} onMakeSnippet={onSnippet} onSnippet={config.snippets.length > 0 || onSnippet ? (selection, insert) => setSnippet({ selection, insert }) : undefined} onAsk={ai.ready ? askAbout : undefined} title={share.title} onError={(m) => setError({ message: m, status: 0 } as ApiError)} />}
+            }} onMakeSnippet={onSnippet} onSnippet={config.snippets.length > 0 || onSnippet ? (selection, insert) => setSnippet({ selection, insert }) : undefined} onChangeSnippet={(found, replace) => setSnippet({ selection: '', change: found, insert: (text, wrapped) => {
+              if (!replace(wrapped ?? text)) {
+                setError(new ApiError('The text changed in the meantime, so the snippet is left as it is.', 0));
+              }
+            } })} onAsk={ai.ready ? askAbout : undefined} title={share.title} onError={(m) => setError({ message: m, status: 0 } as ApiError)} />}
           </section>
 
           <Divider key={width} panes={panes} side={layout[width]} onChange={(side) => setLayout({ [width]: side })} />
@@ -744,7 +802,9 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
             {panel === 'beside' && beside}
             {/* Kept while looking at the fields, so that the conversation is not lost. */}
             {ai.ready && <div className="side-body" hidden={panel !== 'chat'}><ChatPanel key={path} site={site} path={path} text={() => draftText(draft, site)} quotes={quotes} onQuotes={setQuotes} onApply={takeProposal} onChanged={() => onReload?.()} /></div>}
-            {panel === 'check' && <div className="side-body"><CheckPanel site={site} check={check} share={share} onJump={jump} /></div>}
+            {panel === 'check' && <div className="side-body"><CheckPanel site={site} check={check} share={share} onJump={jump} onField={toField} onFix={locked || !parsed.editable ? undefined : setField}>
+              <TypeHints site={site} fit={fit} disabled={locked || !parsed.editable} usual={usualValues(fit, title, data, path, config)} onField={toField} onFill={(values) => Object.entries(values).forEach(([n, v]) => setField(n, v))} onType={(name) => setField('fmContentType', name)} onAdd={site.canPush ? () => setWidening(true) : undefined} />
+            </CheckPanel></div>}
             {panel === 'site' && <SiteFrame workspace={workspace} path={livePath} local={!!site.local} unsaved={unsaved} />}
             {panel === 'preview' && <WritingPreview text={draft.body} mdx={/\.mdx$/i.test(path)} images={images} beside={panes} />}
             {/* Kept as well, so that it is still where it was scrolled to. */}
@@ -762,11 +822,13 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
               </>
             )}
             <PanelView data={{ ...data, filePath: site.local ? `${site.local.folder}/${path}` : path }} />
-            {extra.length > 0 && <p className="hint">Also in this file, and left as is: {extra.join(', ')}.</p>}
+            {fit.extra.length > 0 && <p className="hint">Also in this file, and left as is: {fit.extra.join(', ')}.{site.canPush && <> <button className="link" onClick={() => setWidening(true)}>Add {fit.extra.length === 1 ? 'it' : 'them'} to the page type…</button></>}</p>}
             </div>
           </aside>
         </div>
 
+        {templating && <TemplateDialog site={site} path={path} type={type} data={data} body={draft.body} onSaved={(name) => (setSaved(`“${name}” is a template now.`), onReload?.())} onClose={() => setTemplating(false)} />}
+        {widening && <AddToType site={site} fit={fit} data={data} onSettings={onSettings} waiting={settingsWait} onClose={() => setWidening(false)} />}
         <dialog ref={messageDialog} className="save" aria-label="Publish">
           <form
             onSubmit={(e) => {
@@ -787,13 +849,13 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
         </dialog>
 
         {snippet && (
-          <SnippetDialog snippets={config.snippets} config={config} selection={snippet.selection} action="Insert" onUse={snippet.insert} onClose={() => setSnippet(null)} onNew={onSnippet && (() => onSnippet(snippet.selection.trim()))} onMedia={(preferred) => {
+          <SnippetDialog snippets={snippet.change ? [snippet.change.snippet] : config.snippets} filled={snippet.change?.values} config={config} selection={snippet.selection} action={snippet.change ? 'Change' : 'Insert'} onUse={using(snippet.insert, snippet.change?.wrapped || undefined)} onClose={() => setSnippet(null)} onNew={snippet.change ? undefined : onSnippet && (() => onSnippet(snippet.selection.trim()))} onMedia={(preferred) => {
             const { insert, selection } = snippet;
             images.choose((picked) => setAdding((list) => [...list, { picked, insert, preferred, selection }]), true);
           }} />
         )}
         {adding.length > 0 && (
-          <MediaInsert key={adding[0].picked.path} {...adding[0]} snippets={mediaSnippets} config={config} action="Insert" onUse={adding[0].insert} onClose={() => setAdding((list) => list.slice(1))} />
+          <MediaInsert key={adding[0].picked.path} {...adding[0]} snippets={mediaSnippets} config={config} action="Insert" onUse={using(adding[0].insert)} onClose={() => setAdding((list) => list.slice(1))} />
         )}
         {looking && (
           <HistoryDialog site={site} path={path} now={draftText(draft, site) ?? draft.original} unsaved={unsaved} onUse={(text) => setDraft(path, (d) => d && withText(d, text))} onClose={() => setLooking(false)} />

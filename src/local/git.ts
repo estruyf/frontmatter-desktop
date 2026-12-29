@@ -11,12 +11,13 @@ import { decode, gitBinary, readBytes, repositories } from './files';
 
 /** Publishing could not be done. The message is for the person. */
 export class GitError extends Error {
-  constructor(message: string, readonly paths: string[] = []) {
+  /** `clash`: both sides changed these files, which can be settled in the app. */
+  constructor(message: string, readonly paths: string[] = [], readonly clash = false) {
     super(message);
   }
 }
 
-interface Ran {
+export interface Ran {
   ok: boolean;
   out: string;
   err: string;
@@ -25,11 +26,11 @@ interface Ran {
 }
 
 const LOCAL = 60_000;
-const NETWORK = 180_000;
+export const NETWORK = 180_000;
 /** Keeping a version can run the site's own checks, or wait for someone to unlock their key. */
-const COMMIT = 10 * 60_000;
+export const COMMIT = 10 * 60_000;
 
-function run(cwd: string, args: string[], timeout = LOCAL): Promise<Ran> {
+export function run(cwd: string, args: string[], timeout = LOCAL): Promise<Ran> {
   return new Promise((resolve) => {
     execFile(
       gitBinary(),
@@ -79,7 +80,7 @@ export function parseStatus(out: string): Pick<GitRepoState, 'branch' | 'upstrea
 }
 
 /** A renamed file is one that is gone and one that is new, so that either can be left out. */
-async function repoState(root: string, path: string): Promise<GitRepoState | null> {
+export async function repoState(root: string, path: string): Promise<GitRepoState | null> {
   const cwd = join(root, path);
   const status = await run(cwd, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all', '--no-renames']);
   if (!status.ok) {
@@ -109,7 +110,7 @@ export async function gitState(root: string, { fetch = false } = {}): Promise<Gi
 }
 
 /** Say what went wrong in words that don't need Git to understand. */
-function explain(what: string, r: Ran): string {
+export function explain(what: string, r: Ran): string {
   if (r.late) {
     return `${what}: it took too long and was stopped. Perhaps Git waits for something, such as the password of a key. Try it once in a terminal.`;
   }
@@ -148,7 +149,7 @@ async function submoduleBranch(root: string, path: string, rules: GitRules): Pro
 }
 
 /** Put a repository on a branch. A submodule is often on none; a version saved there would be lost. */
-async function onBranch(root: string, now: GitRepoState, rules: GitRules): Promise<GitRepoState> {
+export async function onBranch(root: string, now: GitRepoState, rules: GitRules): Promise<GitRepoState> {
   if (now.branch) {
     return now;
   }
@@ -172,7 +173,7 @@ async function onBranch(root: string, now: GitRepoState, rules: GitRules): Promi
 }
 
 /** The files others changed since, as far as the last fetch knows. */
-async function incomingFiles(cwd: string, name: string): Promise<string[]> {
+export async function incomingFiles(cwd: string, name: string): Promise<string[]> {
   const diff = await run(cwd, ['diff', '--raw', '--no-renames', '--abbrev=1', '-z', 'HEAD...@{upstream}']);
   if (!diff.ok) {
     throw new GitError(explain(`${name} could not be compared with what is published`, diff));
@@ -186,6 +187,19 @@ async function incomingFiles(cwd: string, name: string): Promise<string[]> {
     }
   }
   return files;
+}
+
+/** Whether versions were combined here that are not sent yet. Putting those on top of something
+ *  newer one by one would ask everything again that was answered already. */
+const hasCombined = async (cwd: string) => Number((await run(cwd, ['rev-list', '--merges', '--count', '@{upstream}..HEAD'])).out.trim()) > 0;
+const onTop = async (cwd: string) => [...((await hasCombined(cwd)) ? ['merge', '--no-edit'] : ['rebase']), '--autostash', '@{upstream}'];
+
+/** Back to how it was: the person's version is kept, nothing is half combined. */
+async function letGo(root: string, path: string): Promise<void> {
+  const busy = (await repoState(root, path))?.busy;
+  if (busy) {
+    await run(join(root, path), [busy, '--abort']);
+  }
 }
 
 /** Bring in what others published, and nothing else: no version is made of the person's own
@@ -229,8 +243,9 @@ export async function pull(root: string, rules: GitRules): Promise<{ files: numb
     const both = files.filter((f) => mine.has(f));
     if (both.length > 0) {
       throw new GitError(
-        `${both.length === 1 ? 'A file' : 'Some files'} you changed and did not publish yet also changed elsewhere. Nothing was brought in, and your version is untouched. Undo your change to ${both.length === 1 ? 'it' : 'them'}, or combine the two in a Git program.`,
+        `${both.length === 1 ? 'A file' : 'Some files'} you changed and did not publish yet also changed elsewhere. Nothing was brought in, and your version is untouched. Combine the two to go on.`,
         both.map((f) => (path ? `${path}/${f}` : f)),
+        true,
       );
     }
     plan.push({ repo, files });
@@ -242,14 +257,12 @@ export async function pull(root: string, rules: GitRules): Promise<{ files: numb
     }
     const cwd = join(root, repo.path);
     // With versions of its own on this computer, those go on top of what came in.
-    const done = await run(cwd, repo.ahead === 0 ? ['merge', '--ff-only', '@{upstream}'] : ['rebase', '--autostash', '@{upstream}'], COMMIT);
+    const done = await run(cwd, repo.ahead === 0 ? ['merge', '--ff-only', '@{upstream}'] : await onTop(cwd), COMMIT);
     if (!done.ok) {
       const clash = (await run(cwd, ['diff', '--name-only', '--diff-filter=U', '-z'])).out.split('\0').filter(Boolean);
-      if ((await repoState(root, repo.path))?.busy === 'rebase') {
-        await run(cwd, ['rebase', '--abort']);
-      }
+      await letGo(root, repo.path);
       if (clash.length > 0) {
-        throw new GitError('A version you kept on this computer and a published one change the same text. Yours is untouched. Combine them in a Git program first.', clash.map((c) => (repo.path ? `${repo.path}/${c}` : c)));
+        throw new GitError('A version you kept on this computer and a published one change the same text. Yours is untouched. Combine the two to go on.', clash.map((c) => (repo.path ? `${repo.path}/${c}` : c)), true);
       }
       throw new GitError(explain(`${repo.path ? `“${repo.path}”` : 'The site'} could not take in the latest changes`, done));
     }
@@ -287,7 +300,7 @@ async function checkLeftOut(root: string, repos: GitRepoState[], rules: GitRules
     clash.push(...(await incomingFiles(cwd, name)).filter((f) => left.has(f)).map((f) => (repo.path ? `${repo.path}/${f}` : f)));
   }
   if (clash.length > 0) {
-    throw new GitError(`Someone else changed ${clash.length === 1 ? 'a file' : 'files'} that you leave out. Nothing was published. Include ${clash.length === 1 ? 'it' : 'them'}, or undo your change to ${clash.length === 1 ? 'it' : 'them'} first.`, clash);
+    throw new GitError(`Someone else changed ${clash.length === 1 ? 'a file' : 'files'} that you leave out. Nothing was published. Include ${clash.length === 1 ? 'it' : 'them'}, or combine the two versions first.`, clash, true);
   }
 }
 
@@ -348,18 +361,15 @@ export async function sync(root: string, rules: GitRules, message: string, chose
     if (now.remote && now.upstream && pull) {
       const head = (await run(cwd, ['rev-parse', 'HEAD'])).out.trim();
       // What stays behind was compared with the last fetch, so it goes on with that one.
-      const pulled = await run(cwd, left.length > unsent.length ? ['rebase', '--autostash', '@{upstream}'] : ['pull', '--rebase', '--no-tags'], COMMIT);
+      const pulled = await run(cwd, left.length > unsent.length ? await onTop(cwd) : (await hasCombined(cwd)) ? ['pull', '--no-rebase', '--ff', '--no-edit', '--no-tags'] : ['pull', '--rebase', '--no-tags'], COMMIT);
       if (!pulled.ok) {
         const clash = (await run(cwd, ['diff', '--name-only', '--diff-filter=U', '-z'])).out.split('\0').filter(Boolean);
-        const rebasing = (await repoState(root, path))?.busy === 'rebase';
-        if (rebasing) {
-          // Back to how it was: the person's version is kept, nothing is half combined.
-          await run(cwd, ['rebase', '--abort']);
-        }
+        await letGo(root, path);
         if (clash.length > 0) {
           throw new GitError(
-            `Someone else changed the same ${clash.length === 1 ? 'file' : 'files'} in ${path ? `“${path}”` : 'the site'}. Your version is kept on this computer; nothing was published. Combine them in a Git program, then publish again.`,
+            `Someone else changed the same ${clash.length === 1 ? 'file' : 'files'} in ${path ? `“${path}”` : 'the site'}. Your version is kept on this computer; nothing was published. Combine the two, and then publish again.`,
             clash.map((c) => (path ? `${path}/${c}` : c)),
+            true,
           );
         }
         throw new GitError(explain(`${name} could not get the latest changes`, pulled));

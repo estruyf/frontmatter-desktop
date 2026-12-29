@@ -1,7 +1,7 @@
 // One site in a folder on this computer: the same answers the GitHub backend gives, read
 // from and written to disk.
 
-import { allDataFiles, buildConfig, configFiles, dynamicConfigPath, extensibilityScripts, placeholderScripts, findConfigFile, localExtends, NoConfigError, rawConfig, remoteExtends, stripWorkspace } from '../core/config';
+import { allDataFiles, buildConfig, configFiles, dynamicConfigPath, extensibilityScripts, placeholderScripts, runsAfterCreating, findConfigFile, localExtends, NoConfigError, rawConfig, remoteExtends, stripWorkspace } from '../core/config';
 import { isChangeList } from '../core/changes';
 import { frontMatterHead } from '../core/frontmatter';
 import { setAt } from '../core/jsonc';
@@ -11,7 +11,7 @@ import { basename, dirname, extname, isInside, isMedia, isSafePath, isScriptPath
 import { mentions, repoint } from '../core/references';
 import { readSettings } from '../core/settings';
 import { gatherSettings } from '../core/settingsInfo';
-import { isSiteMedia, mediaDatabase, pagesOf } from '../core/site';
+import { isSiteMedia, mediaDatabase, pagesOf, templatesOf } from '../core/site';
 import { swapTerms } from '../core/terms';
 import type { FileChange, MediaMeta, SettingsInfo, SiteAnswer, SiteConfig } from '../core/types';
 import { existsSync } from 'node:fs';
@@ -88,7 +88,7 @@ export class Project {
     Object.assign(texts, await fetchExtends(remoteExtends(configPath, texts[configPath] ?? '')));
     const { raw } = rawConfig(configPath, texts);
     const code = dynamicConfigPath(configPath, raw);
-    this.asksTrust = [...(code ? [`its settings are changed by “${code}”`] : []), ...(extensibilityScripts(raw).length > 0 ? ['it adds its own fields and views to this app'] : []), ...(placeholderScripts(raw) ? ['it runs a script to fill in new pages'] : [])];
+    this.asksTrust = [...(code ? [`its settings are changed by “${code}”`] : []), ...(extensibilityScripts(raw).length > 0 ? ['it adds its own fields and views to this app'] : []), ...(placeholderScripts(raw) ? ['it runs a script to fill in new pages'] : runsAfterCreating(raw) ? ['it runs a script for new pages'] : [])];
     this.extensions = extensibilityScripts(raw).map((e) => (/^https:\/\//i.test(e) ? e : stripWorkspace(e).replace(/^\.\//, ''))).filter((e) => /^https:/i.test(e) || (isSafePath(e) && /\.m?js$/i.test(e)));
     let dynamic: Parameters<typeof buildConfig>[2];
     if (code) {
@@ -143,6 +143,7 @@ export class Project {
       media: opened.entries.filter((e) => isSiteMedia(e.path, config)).map((e) => ({ path: e.path, sha: statSha(e), meta: meta(e.path) })),
       data: dataFiles.filter((d): d is { path: string; sha: string } => !!d.sha),
       drafts: [],
+      templates: templatesOf(opened.entries.map((e) => e.path), config),
       pins: (await this.pinned(config)).pins,
     };
   }

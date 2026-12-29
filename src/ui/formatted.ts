@@ -6,6 +6,8 @@ import { deleteCharBackward } from '@codemirror/commands';
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
 import { EditorSelection, EditorState, type Extension, Prec, type Range, RangeSet, StateEffect, StateField } from '@codemirror/state';
 import { Decoration, type DecorationSet, EditorView, keymap, showTooltip, type Tooltip, WidgetType } from '@codemirror/view';
+import { wrappedSnippets } from '../core/snippetFind';
+import type { Snippet } from '../core/types';
 import { LINE_MARK } from './formatting';
 import type { Images } from './images';
 
@@ -15,6 +17,9 @@ export interface FormattedHost {
   images: () => Images;
   /** Change the link that the cursor is in. */
   onLink: (view: EditorView) => void;
+  /** The snippets of the site, and opening the form of the one at a place. */
+  snippets: () => Snippet[];
+  onSnippet: (view: EditorView, pos: number) => boolean;
 }
 
 const PAIRS: Record<string, string> = { '**': 'StrongEmphasis', _: 'Emphasis', '~~': 'Strikethrough', '`': 'InlineCode' };
@@ -237,7 +242,13 @@ class Card extends WidgetType {
     }
     if (!view.state.readOnly) {
       if (this.name) {
-        bar.append(button('Edit', () => showRaw(view, card)));
+        bar.append(button('Edit', () => {
+          const item = itemOf(view, card);
+          // Without a form for it, it is changed as it is written.
+          if (item && !this.host.onSnippet(view, item.from + 1)) {
+            showRaw(view, card);
+          }
+        }));
       } else {
         bar.append(button('Replace', () => this.host.images().choose((picked) => {
           const at = itemOf(view, card)?.url;
@@ -401,13 +412,28 @@ function draw(state: EditorState, host: FormattedHost, raw: Drawn['raw']): Drawn
 
   // First the blocks of the site itself: what is in them is no Markdown.
   const blocks: Array<{ from: number; to: number }> = [];
+  const inCode = (from: number) => {
+    for (let n: SyntaxNode | null = tree.resolveInner(from, 1); n; n = n.parent) {
+      if (/Code/.test(n.name)) {
+        return true;
+      }
+    }
+    return false;
+  };
+  for (const { from, to, name, found } of text.includes('FM:Snippet:Start') ? wrappedSnippets(text, host.snippets()) : []) {
+    if (inCode(from)) {
+      continue;
+    }
+    blocks.push({ from, to });
+    if (!isRaw(from, to)) {
+      const said = Object.values(found?.values ?? {}).filter((v) => v.trim());
+      const image = said.find((v) => IMAGE.test(v));
+      card({ from, to }, new Card(host, name, image ? host.images().urlFor(image) : null, said.join(' · ').replace(/\s+/g, ' '), null, isAlone(from, to)));
+    }
+  }
   for (const m of text.matchAll(BLOCK)) {
     const [from, to] = [m.index, m.index + m[0].length];
-    let code = false;
-    for (let n: SyntaxNode | null = tree.resolveInner(from, 1); n; n = n.parent) {
-      code ||= /Code/.test(n.name);
-    }
-    if (code) {
+    if (inCode(from) || blocks.some((b) => b.from <= from && b.to >= to)) {
       continue;
     }
     blocks.push({ from, to });

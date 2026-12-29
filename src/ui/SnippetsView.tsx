@@ -80,12 +80,17 @@ function Body({ snippet }: { snippet: Snippet }) {
   return <code>{piecesOf(form.body).map((p, i) => (p.name === undefined ? p.text : p.part ? null : <span key={i} className="blank">{sayOf(p, label)}</span>))}</code>;
 }
 
+/** `made`: what the text was made of, when that was a snippet. */
+export type UseSnippet = (text: string, made?: { snippet: Snippet; values: Record<string, string> }) => void;
+
 interface DialogProps {
   snippets: Snippet[];
   config: SiteConfig;
   selection: string;
   action: string;
-  onUse: (text: string) => void;
+  onUse: UseSnippet;
+  /** What was filled in before, to change that. */
+  filled?: Record<string, string>;
   onClose: () => void;
   /** Choose an image first, for a snippet that is about one. */
   onMedia?: (snippet: Snippet) => void;
@@ -94,10 +99,10 @@ interface DialogProps {
 }
 
 /** Choose a snippet, unless there is only one to choose from, and fill it in. */
-export function SnippetDialog({ snippets, config, selection, action, onUse, onClose, onMedia, onNew }: DialogProps) {
+export function SnippetDialog({ snippets, config, selection, action, filled, onUse, onClose, onMedia, onNew }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const [snippet, setSnippet] = useState<Snippet | null>(snippets.length === 1 ? snippets[0] : null);
-  const [values, setValues] = useState<Record<string, string>>(() => (snippet ? snippetDefaults(snippet, selection) : {}));
+  const [values, setValues] = useState<Record<string, string>>(() => filled ?? (snippet ? snippetDefaults(snippet, selection) : {}));
   const [search, setSearch] = useState('');
   useEffect(() => ref.current?.showModal(), []);
   const pick = (s: Snippet) => {
@@ -136,7 +141,7 @@ export function SnippetDialog({ snippets, config, selection, action, onUse, onCl
           onSubmit={(e) => {
             e.preventDefault();
             if (text !== null) {
-              onUse(text);
+              onUse(text, { snippet, values });
               ref.current?.close();
             }
           }}
@@ -168,6 +173,7 @@ export function SnippetInputs({ snippet, config, values, skip = [], onChange }: 
         <select value={values[f.name]} onChange={(e) => onChange(f.name, e.target.value)}>
           <option value="">None</option>
           {choicesOf(f, config).map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
+          {values[f.name] && !choicesOf(f, config).some((c) => c.id === values[f.name]) && <option value={values[f.name]}>{values[f.name]}</option>}
         </select>
       ) : f.single ? (
         <span className="row">
@@ -190,7 +196,7 @@ interface MediaInsertProps {
   preferred?: Snippet;
   selection?: string;
   action: string;
-  onUse: (text: string) => void;
+  onUse: UseSnippet;
   onClose: () => void;
 }
 
@@ -198,13 +204,14 @@ interface MediaInsertProps {
 export function MediaInsert({ picked, snippets, config, preferred, selection = '', action, onUse, onClose }: MediaInsertProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const video = isVideo(picked.path);
-  const { title = '', alt = '', caption = '' } = picked.meta ?? {};
+  // Everything the site keeps about it, for the blanks with the same name.
+  const { title = '', alt = '', caption = '', ...own } = picked.meta ?? {};
   const [snippet, setSnippet] = useState<Snippet | null>(() => preferred ?? mediaSnippetFor(snippets, video) ?? null);
   // Shared by all formats, so that switching keeps what was typed.
   const [given, setGiven] = useState<Record<string, string>>({});
   const [size, setSize] = useState({ mediaWidth: '', mediaHeight: '' });
   useEffect(() => ref.current?.showModal(), []);
-  const known: Record<string, string> = { mediaUrl: picked.value.replace(/ /g, '%20'), filename: basename(picked.path), ...size, title, alt, caption };
+  const known: Record<string, string> = { ...(own as Record<string, string>), mediaUrl: picked.value.replace(/ /g, '%20'), filename: basename(picked.path), ...size, title, alt, caption };
   const values: Record<string, string> = { ...(snippet ? snippetDefaults(snippet, selection) : { alt }), ...Object.fromEntries(Object.entries(known).filter(([, v]) => v)), ...given };
   const text = snippet ? tryRender(snippet, values) : video ? `[${values.alt || known.filename}](${known.mediaUrl})` : imageMarkdown(picked.value, values.alt);
   const set = (name: string, value: string) => setGiven((g) => ({ ...g, [name]: value }));
@@ -224,7 +231,7 @@ export function MediaInsert({ picked, snippets, config, preferred, selection = '
         onSubmit={(e) => {
           e.preventDefault();
           if (text !== null) {
-            onUse(text);
+            onUse(text, snippet ? { snippet, values } : undefined);
             ref.current?.close();
           }
         }}

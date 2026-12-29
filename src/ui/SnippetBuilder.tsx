@@ -92,6 +92,8 @@ export function SnippetBuilder({ site, nonce, draft, setDraft, onSettings, toSet
   const place = useMemo(() => (info && snippet ? placeOfSnippet(sourcesOf(info), snippet.title) : null), [info, snippet]);
   const taken = site.config.snippets.map((s) => s.title).filter((t) => t !== snippet?.title);
   const problems = problemsIn(form, taken);
+  /** What this site keeps about an image or a video, next to the usual. */
+  const ownDetails = site.config.mediaTypes.flatMap((t) => t.fields).filter((f, i, all) => !MEDIA_BLANKS[f.name] && f.name !== 'filename' && all.findIndex((x) => x.name === f.name) === i);
   const blanks = blanksOf(form);
   const labels = (name: string) => labelOf(blanks.find((b) => b.name === name), name);
   const known = (name: string) => form.blanks.some((b) => b.name === name);
@@ -203,6 +205,7 @@ export function SnippetBuilder({ site, nonce, draft, setDraft, onSettings, toSet
               {KINDS.map(({ kind, label, icon: Icon, hint }) => <button key={kind} type="button" className="button" title={hint} disabled={busy} onMouseDown={(e) => e.preventDefault()} onClick={() => put(kind)}><Icon size={15} aria-hidden /> {label}</button>)}
               {form.media && <span className="hint">From the image or video</span>}
               {form.media && MEDIA.map(({ name, icon: Icon }) => <button key={name} type="button" className="button" disabled={busy} onMouseDown={(e) => e.preventDefault()} onClick={() => put('media', name)}><Icon size={15} aria-hidden /> {MEDIA_BLANKS[name]}</button>)}
+              {form.media && ownDetails.map(({ name, title }) => <button key={name} type="button" className="button" disabled={busy} onMouseDown={(e) => e.preventDefault()} onClick={() => (!known(name) && set({ blanks: [...form.blanks, { ...newBlank('text', form, '', name), title }] }), put('media', name))}><Type size={15} aria-hidden /> {title}</button>)}
             </div>
           </section>
           <Switch label="For images and videos" hint="Offered when you add one to a page, with its address and caption filled in." checked={form.media} disabled={busy} onChange={(media) => set({ media })} />

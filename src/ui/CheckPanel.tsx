@@ -1,5 +1,5 @@
 import { AlertTriangle, CircleCheck, CircleX, Info } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import type { Site } from '../core/types';
 import { checkLinks } from './api';
 import type { Finding, PageCheck } from './check';
@@ -10,6 +10,12 @@ interface Props {
   /** How the page is shown elsewhere. */
   share: { title: string; description: string; path: string; image: string | null };
   onJump: (at: NonNullable<Finding['at']>) => void;
+  /** Show a field. */
+  onField: (name: string) => void;
+  /** Correct one. Absent when the page can't be changed. */
+  onFix?: (name: string, value: unknown) => void;
+  /** How the page and its page type differ. */
+  children?: ReactNode;
 }
 
 const ICONS = { bad: CircleX, warn: AlertTriangle, info: Info };
@@ -17,7 +23,7 @@ const NAMES = { bad: 'Problem', warn: 'Worth a look', info: 'Good to know' };
 type State = 'ok' | 'gone' | 'unsure';
 
 /** What could be better about the page, and how others will see it. */
-export function CheckPanel({ site, check, share, onJump }: Props) {
+export function CheckPanel({ site, check, share, onJump, onField, onFix, children }: Props) {
   const [links, setLinks] = useState<Record<string, State>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -63,10 +69,13 @@ export function CheckPanel({ site, check, share, onJump }: Props) {
             const Icon = ICONS[f.level];
             const inside = <><Icon size={16} role="img" aria-label={NAMES[f.level]} /><span>{f.text}</span></>;
             const key = `${i} ${f.text}`;
-            return <li key={key} className={f.level}>{f.at ? <button title="Show it in the text" aria-current={shown === key || undefined} onClick={() => (setShown(key), onJump(f.at!))}>{inside}</button> : <div>{inside}</div>}</li>;
+            return <li key={key} className={f.level}>{f.at || f.field ? <button title={f.at ? 'Show it in the text' : 'Go to this field'} aria-current={shown === key || undefined} onClick={() => (setShown(key), f.at ? onJump(f.at) : onField(f.field!))}>{inside}</button> : <div>{inside}</div>}
+              {f.fix && f.field && onFix && <p className="fix"><button className="button" onClick={() => onFix(f.field!, f.fix!.value)}>{f.fix.label}</button></p>}
+            </li>;
           })}
         </ul>
       </section>
+      {children}
       {site.local && urls.length > 0 && (
         <section className="stack tight" aria-label="Links to other sites">
           <h3>Links to other sites</h3>

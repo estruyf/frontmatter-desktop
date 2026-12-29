@@ -22,6 +22,7 @@ const OWN: Record<string, string> = {
   'frontMatter.content.pageFolders': 'Folders',
   'frontMatter.content.snippets': 'Snippets',
   'frontMatter.content.i18n': 'Languages',
+  'frontMatter.media.contentTypes': 'Image details',
 };
 const GROUPS: Record<string, string> = { 'Site preview': 'Preview', ContentHealth: 'Content health', Global: 'General', File: 'Files' };
 /** `frontMatter.content.autoUpdateDate` → "Content: auto update date". */

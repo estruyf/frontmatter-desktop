@@ -7,6 +7,7 @@ import { stringify } from 'yaml';
 import { expandFields, fieldActions, groupFields } from '../core/config';
 import { formatDate, fromInput, isDateOnly, parseDate, toInput } from '../core/dates';
 import { asList, choicesOf, isEditableType, isEmpty, isVisible, optionsOf } from '../core/fields';
+import { misfitOf } from '../core/fits';
 import type { SuggestInput } from '../core/ai';
 import type { Field, FrontMatterData, SiteConfig } from '../core/types';
 import { useImages } from './images';
@@ -72,7 +73,11 @@ function FieldRow(props: RowProps) {
   }
 
   const name = <>{label}{field.required && <span className="required" title="Required"> *</span>}</>;
-  const hint = field.description && <p className="hint">{field.description}</p>;
+  const misfit = misfitOf(field, value, config);
+  const wrong = misfit && (
+    <p className="misfit"><span>{misfit.text}</span>{misfit.fix && !disabled && <button type="button" className="link" onClick={() => onChange(misfit.fix!.value)}>{misfit.fix.label}</button>}</p>
+  );
+  const hint = <>{wrong}{field.description && <p className="hint">{field.description}</p>}</>;
   /** The site's own scripts for this field. They get the whole page, so only at the top. */
   const own = props.page && at?.onAction ? fieldActions(field) : [];
   const buttons = own.length > 0 && own.map((s, i) => <button key={`${s.title} ${i}`} type="button" className="ghost hint" disabled={disabled} onClick={() => at!.onAction!(s, field.name)}><Play size={13} aria-hidden /> {s.title}</button>);
@@ -101,7 +106,7 @@ function FieldRow(props: RowProps) {
     return group(
       <div className="locked">
         {isEmpty(value) ? <span className="muted">Empty</span> : <pre>{typeof value === 'string' ? value : stringify(value).trim()}</pre>}
-        <p className="hint">This field can only be edited in VS Code for now.</p>
+        <p className="hint">{!isEditableType(field) ? 'This field can only be edited in VS Code for now.' : 'It is left as it is. To change it, use the raw view of the page.'}</p>
       </div>,
     );
   }
@@ -161,7 +166,7 @@ function FieldRow(props: RowProps) {
             <span>{label}</span>
           </label>
           {actions}
-          {field.description && <p className="hint">{field.description}</p>}
+          {hint}
         </div>
       );
     case 'number':

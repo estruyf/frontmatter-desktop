@@ -22,7 +22,7 @@ export const typesFor = (sources: SettingsSource[], title: string): TaxonomyType
   placesOf(sources).map(({ name, fields }) => ({ name, taken: fields.some((f) => f?.name === fieldName(title)) }));
 
 /** Each page type once, in the file that counts: the main one, then the last one it extends. */
-function placesOf(sources: SettingsSource[]) {
+export function placesOf(sources: SettingsSource[]) {
   const [main, ...extended] = sources.filter((s) => !s.split);
   const all = [
     ...[main, ...extended.reverse()].flatMap((s) => ownTypes(s.raw).map((t, i) => ({ path: s.path, at: [TYPES, i] as Array<string | number>, name: t?.name, fields: t?.fields ?? [] }))),

@@ -25,6 +25,8 @@ export interface SyncProps {
   choice: Choice;
   onChoice: (change: (now: Choice) => Choice) => void;
   onDone: (state: GitState, steps: SyncStep[]) => void;
+  /** Two versions of a file have to be made into one first. */
+  onCombine: () => void;
   /** A file in the folder went back to how it was. */
   onUndone: (state: GitState) => void;
 }
@@ -54,7 +56,7 @@ export function told(steps: SyncStep[], state: GitState): string {
 }
 
 /** `onLost`: it went wrong after the screen it was started from was left. */
-export function useSync({ site, choice, onChoice, onDone, onUndone, onLost }: SyncProps & { onLost?: (error: ApiError) => void }) {
+export function useSync({ site, choice, onChoice, onDone, onUndone, onCombine, onLost }: SyncProps & { onLost?: (error: ApiError) => void }) {
   const [state, setState] = useState<GitState | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
@@ -88,7 +90,7 @@ export function useSync({ site, choice, onChoice, onDone, onUndone, onLost }: Sy
   const page = (path: string) => site.pages.find((p) => p.path === path);
   const working = useRef(false);
   return {
-    state, setState, busy, error, undoing, setUndoing, changes, chosen, left, message, behind, ahead, remote, main, working,
+    state, setState, busy, error, undoing, setUndoing, changes, chosen, left, message, behind, ahead, remote, main, working, combine: onCombine,
     blocked: !!main && git.disabledBranches.includes(main.branch),
     needsMessage: !!main && git.requiresCommitMessage.includes(main.branch),
     usualMessage: git.commitMessage,
@@ -270,11 +272,12 @@ export function Describe({ sync }: { sync: Sync }) {
   );
 }
 
-export function SyncError({ sync: { error } }: { sync: Sync }) {
+export function SyncError({ sync: { error, combine } }: { sync: Sync }) {
   return error && (
     <div className="notice bad" role="alert">
       {error.message}
       {error.conflicts.length > 0 && <ul>{error.conflicts.slice(0, SHOWN).map((p) => <li key={p} className="page-path">{p}</li>)}</ul>}
+      {error.clash && <p><button type="button" className="button" onClick={combine}>Combine the two versions</button></p>}
     </div>
   );
 }

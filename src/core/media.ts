@@ -1,8 +1,8 @@
 // Image paths: from what's written in a file to the file in the repo, and back.
 
 import { readJsonc, setAt } from './jsonc';
-import type { ContentType, MediaMeta, SiteConfig } from './types';
-import { basename, dirname, extname, isInside, isMedia, isSafePath, join, relative } from './paths';
+import type { ContentType, MediaField, MediaMeta, SiteConfig } from './types';
+import { basename, dirname, extname, isInside, isMedia, isSafePath, isVideo, join, relative } from './paths';
 
 /** The repo path an image value points at, or null when it's a URL or doesn't exist. */
 export function resolveImage(value: string, filePath: string, config: SiteConfig, exists: (path: string) => boolean): string | null {
@@ -148,9 +148,24 @@ export function mediaMeta(text: string | undefined, root: string): (path: string
     if (!node || typeof node !== 'object') {
       return undefined;
     }
-    const found = Object.fromEntries(['title', 'alt', 'caption'].flatMap((k) => (typeof (node as MediaMeta)[k as keyof MediaMeta] === 'string' ? [[k, (node as MediaMeta)[k as keyof MediaMeta]]] : [])));
+    const found = Object.fromEntries(Object.entries(node).filter(([, v]) => typeof v === 'string')) as MediaMeta;
     return Object.keys(found).length > 0 ? found : undefined;
   };
+}
+
+/** What every file has when the site says nothing about it, in the order to fill it in. */
+const USUAL: MediaField[] = [
+  { name: 'alt', title: 'What is in the picture?', single: true },
+  { name: 'caption', title: 'Caption', single: true },
+  { name: 'title', title: 'Title', single: true },
+];
+
+/** The details to fill in for a file: those of the site for this kind of file, or the usual ones. */
+export function mediaFields(path: string, config: Pick<SiteConfig, 'mediaTypes'>): MediaField[] {
+  const ending = extname(path).toLowerCase();
+  const type = config.mediaTypes.find((t) => t.fileTypes?.includes(ending)) ?? config.mediaTypes.find((t) => !t.fileTypes);
+  // A description is for who can't see a picture. A video has no place for one.
+  return (type?.fields ?? USUAL).filter((f) => f.name !== 'alt' || !isVideo(path) || !!type?.fileTypes);
 }
 
 type Node = Record<string, unknown>;
@@ -188,7 +203,7 @@ export function setMediaMeta(text: string | undefined, root: string, path: strin
   const before = findIn(db, keys);
   // What else is known about the image stays.
   const next: Node = { ...(isNode(before) ? before : {}) };
-  for (const name of ['title', 'alt', 'caption'] as const) {
+  for (const name of new Set(['title', 'alt', 'caption', ...Object.keys(meta)])) {
     const value = meta[name]?.trim();
     if (value) {
       next[name] = value;
@@ -196,5 +211,5 @@ export function setMediaMeta(text: string | undefined, root: string, path: strin
       delete next[name];
     }
   }
-  return keys.includes('__proto__') ? null : setAt(text?.trim() || '{}', keys, next);
+  return keys.includes('__proto__') || Object.hasOwn(meta, '__proto__') ? null : setAt(text?.trim() || '{}', keys, next);
 }

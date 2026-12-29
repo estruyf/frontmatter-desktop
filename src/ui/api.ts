@@ -1,6 +1,6 @@
 import type { Preferences } from '../core/preferences';
 import { basename, isInside } from '../core/paths';
-import type { FileChange, FileComparison, FileVersion, GitState, MediaMeta, Need, PageFile, SettingsInfo, Site, SiteAnswer } from '../core/types';
+import type { CombineState, FileChange, FileComparison, FileVersion, GitState, MediaMeta, Need, PageFile, Settled, SettingsInfo, Site, SiteAnswer } from '../core/types';
 import { forgetAll } from './remember';
 
 export interface Repo {
@@ -25,7 +25,7 @@ export interface RepoList {
 }
 
 export class ApiError extends Error {
-  constructor(message: string, readonly status: number, readonly conflicts: string[] = [], readonly draft?: string, readonly setup = false) {
+  constructor(message: string, readonly status: number, readonly conflicts: string[] = [], readonly draft?: string, readonly setup = false, readonly clash = false) {
     super(message);
   }
 }
@@ -44,12 +44,12 @@ async function call<T>(url: string, init?: RequestInit, retried = false): Promis
   } catch {
     throw new ApiError('No connection. Your changes are still here; try again when you are back online.', 0);
   }
-  const body = (await res.json().catch(() => ({}))) as { error?: string; conflicts?: string[]; draft?: string; setup?: boolean; stale?: string };
+  const body = (await res.json().catch(() => ({}))) as { error?: string; conflicts?: string[]; draft?: string; setup?: boolean; stale?: string; clash?: boolean };
   if (res.status === 401 && !retried && (await refresh(body.stale).catch(() => false))) {
     return call(url, init, true);
   }
   if (!res.ok) {
-    throw new ApiError(body.error ?? `Something went wrong (${res.status}).`, res.status, body.conflicts, body.draft, body.setup);
+    throw new ApiError(body.error ?? `Something went wrong (${res.status}).`, res.status, body.conflicts, body.draft, body.setup, body.clash);
   }
   return body as T;
 }
@@ -136,6 +136,9 @@ export interface SyncStep {
 }
 /** Bring in what others published. Changes made here stay as they are, and are not sent. */
 export const pullGit = (ref: Ref) => post<{ files: number; state: GitState }>('/api/git/pull', place(ref));
+/** What was changed here and elsewhere, and settling that. */
+export const getClashes = (ref: Ref) => post<CombineState>('/api/git/clashes', place(ref));
+export const combineGit = (ref: Ref, key: string, files: Settled[]) => post<{ state: GitState }>('/api/git/combine', { ...place(ref), key, files });
 /** `only`: the files to publish. The others stay as they are in the folder. */
 export const syncGit = (ref: Ref, message: string, only?: string[]) => post<{ steps: SyncStep[]; state: GitState }>('/api/git/sync', { ...place(ref), message, only });
 export const getHistory = (ref: Ref, path: string) => call<{ git: boolean; versions: FileVersion[] }>(`/api/git/history?${query(ref, { path })}`);

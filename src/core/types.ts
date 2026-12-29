@@ -71,7 +71,12 @@ export interface ContentType {
   previewPath?: string | null;
   trailingSlash?: boolean;
   clearEmpty?: boolean;
+  /** Only for a page inside the folder of another one. */
   isSubContent?: boolean;
+  /** Such a page can be there, but does not have to. */
+  allowAsSubContent?: boolean;
+  /** The id of a script that runs for each new page. */
+  postScript?: string;
   /** Repo-relative path of a file whose text and fields a new page starts with. */
   template?: string;
 }
@@ -98,6 +103,8 @@ export interface PageFolder {
 }
 
 export interface Snippet {
+  /** What the settings call it. */
+  id?: string;
   title: string;
   description?: string;
   body: string;
@@ -137,6 +144,7 @@ export interface DataFolder extends Omit<DataFile, 'file' | 'fileType'> {
 }
 
 export interface Script {
+  id?: string;
   title: string;
   script: string;
   command?: string;
@@ -213,9 +221,17 @@ export interface SiteConfig {
   /** How changes go to the site's repository from a folder on this computer. */
   git: GitRules;
   snippets: Snippet[];
+  /** Whether a snippet in a text gets the extension's comments around it. Undefined: when it needs them. */
+  wrapSnippets?: boolean;
   dataFiles: DataFile[];
   dataFolders: DataFolder[];
   scripts: Script[];
+  /** The ones a page type can run for a new page, also those that are hidden. All have an id. */
+  postScripts: Script[];
+  /** Where the files are that a new page can start with. */
+  templatesFolder: string;
+  /** Empty for a site where every file has the usual title, caption and description. */
+  mediaTypes: MediaType[];
   /** Settings the site uses that only work in VS Code. Shown to the user. */
   notices: string[];
 }
@@ -265,6 +281,26 @@ export interface FileComparison {
   /** Why there is no text to compare. */
   unreadable?: 'binary' | 'large';
 }
+/** A file that both sides changed. Null: that side does not have it. */
+export interface CombineFile {
+  path: string;
+  before: string | null;
+  mine: string | null;
+  theirs: string | null;
+  /** One of the two has to be chosen as a whole. */
+  unreadable?: 'binary' | 'large';
+  /** Who changed it elsewhere, and when. */
+  by?: { name: string; at: string };
+}
+export interface CombineState {
+  /** What was looked at, so that nothing is combined that is another version by then. */
+  key: string;
+  files: CombineFile[];
+  /** Content folders that both moved to another version. Those need no answer. */
+  folders: string[];
+}
+/** What becomes of a file: a text, or one of the two as it is, also when that is no file. */
+export type Settled = { path: string } & ({ text: string } | { keep: 'mine' | 'theirs' });
 export interface GitState {
   git: boolean;
   /** The content folders first: the order they are published in. */
@@ -288,6 +324,21 @@ export interface MediaMeta {
   title?: string;
   alt?: string;
   caption?: string;
+  /** The site's own: `frontMatter.media.contentTypes`. */
+  [own: string]: string | undefined;
+}
+/** Which details a kind of file has. */
+export interface MediaType {
+  name: string;
+  /** Endings such as `png`. Null for every file without a type of its own. */
+  fileTypes: string[] | null;
+  fields: MediaField[];
+}
+export interface MediaField {
+  name: string;
+  title: string;
+  /** One line. */
+  single: boolean;
 }
 
 export interface MediaFile {
@@ -328,6 +379,8 @@ export interface Site {
   pages: PageFile[];
   media: MediaFile[];
   drafts: DraftFile[];
+  /** Files that a new page can start with. */
+  templates: string[];
   /** Pages that stay on top of the list. Only where they can be changed from here. */
   pins?: string[];
 }

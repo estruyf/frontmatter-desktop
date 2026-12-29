@@ -820,6 +820,81 @@ const scenarios = {
     await page.getByRole('button', { name: /From afar/ }).waitFor();
   },
 
+  async 'combine: two versions of a page are made into one, and published'(t) {
+    const { page } = t;
+    const remote = join(t.folder, '..', 'site.git');
+    const paragraph = read(t, LOAF).split('---\n').at(-1).trim().split('\n')[0];
+    elsewhere(remote, (copy) => {
+      writeFileSync(join(copy, LOAF), readFileSync(join(copy, LOAF), 'utf8').replace(/^title: .*$/m, 'title: The bakery loaf').replace(/^description: .*$/m, 'description: Told by them').replace(paragraph, `${paragraph} Theirs goes on.`));
+    });
+    await openLoaf(t);
+    await page.getByLabel('Title *').fill('My own loaf');
+    await append(t, '\n\nA last paragraph of mine.');
+    await save(t);
+    writeFileSync(join(t.folder, LOAF), read(t, LOAF).replace(paragraph, `${paragraph} Mine goes on.`));
+    const form = await publishing(t);
+    await form.getByRole('button', { name: /^Publish/ }).click();
+    await form.getByRole('button', { name: 'Combine the two versions' }).click();
+    await page.getByRole('heading', { name: 'Combine two versions' }).waitFor();
+    // The description was changed by one, so it is not asked.
+    await page.getByRole('group', { name: 'Title' }).waitFor();
+    assert.equal(await page.locator('.clash').count(), 2);
+    const combine = page.getByRole('button', { name: 'Combine', exact: true });
+    assert.equal(await combine.isDisabled(), true);
+    await page.getByRole('group', { name: 'Title' }).getByRole('radio', { name: /Theirs/ }).check();
+    await page.getByRole('radio', { name: 'Keep both' }).check();
+    await page.screenshot({ path: `${OUT}local-combine.png` });
+    await page.getByRole('radio', { name: 'Write it myself' }).last().check();
+    await page.getByRole('textbox', { name: /Your own version/ }).fill(`${paragraph} Both go on.`);
+    await combine.click();
+    await page.getByRole('status').filter({ hasText: 'Combined.' }).waitFor();
+    const text = read(t, LOAF);
+    assert.match(text, /^title: The bakery loaf$/m);
+    assert.match(text, /^description: Told by them$/m);
+    assert.ok(text.includes(`${paragraph} Both go on.`) && text.includes('A last paragraph of mine.') && !text.includes('Mine goes on'));
+    await page.getByRole('form', { name: 'Publish' }).getByRole('button', { name: /^Publish/ }).click();
+    await page.getByRole('status').filter({ hasText: /^Published/ }).waitFor();
+    assert.equal(git(remote, 'show', `main:${LOAF}`), text);
+    // The same when only getting the latest, and with a page that is gone there.
+    elsewhere(remote, (copy) => rmSync(join(copy, LOAF)));
+    writeFileSync(join(t.folder, LOAF), `${text}\nAnd more.\n`);
+    await page.getByRole('button', { name: /^(Get latest|Bring in)/ }).click();
+    await page.getByRole('alert').getByRole('button', { name: 'Combine the two versions' }).click();
+    await page.getByText('Someone else deleted this file, and you changed it.').waitFor();
+    await page.getByRole('radio', { name: 'Keep this file, as it was changed' }).check();
+    await page.setViewportSize({ width: 390, height: 800 });
+    await page.screenshot({ path: `${OUT}local-combine-small.png` });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    await combine.click();
+    await page.getByRole('status').filter({ hasText: 'Combined.' }).waitFor();
+    assert.match(read(t, LOAF), /And more\./);
+    assert.equal(git(t.folder, 'status', '--porcelain').trim(), `?? ${LOAF}`);
+    t.expected = /422/;
+  },
+
+  async 'combine: a page that changed on disk while I was writing'(t) {
+    const { page } = t;
+    const paragraph = read(t, LOAF).split('---\n').at(-1).trim().split('\n')[0];
+    await openLoaf(t);
+    // Another paragraph on each side: nothing to ask.
+    await append(t, '\n\nMine at the end.');
+    writeFileSync(join(t.folder, LOAF), read(t, LOAF).replace(paragraph, `Before. ${paragraph}`));
+    await save(t);
+    assert.ok(read(t, LOAF).includes(`Before. ${paragraph}`) && read(t, LOAF).includes('Mine at the end.'));
+    await page.locator('.cm-content').getByText('Before.').waitFor();
+    await append(t, ' And on.');
+    writeFileSync(join(t.folder, LOAF), read(t, LOAF).replace('Mine at the end.', 'Changed at the end.'));
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.getByRole('button', { name: 'Combine the two…' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Combine two versions' });
+    await dialog.getByRole('radio', { name: 'Keep both' }).check();
+    await page.screenshot({ path: `${OUT}local-combine-dialog.png` });
+    await dialog.getByRole('button', { name: 'Combine', exact: true }).click();
+    await page.locator('.cm-content').getByText('Changed at the end.').waitFor();
+    await save(t);
+    assert.match(read(t, LOAF), /Mine at the end\. And on\.\n\nChanged at the end\./);
+  },
+
   async 'publish: the same page changed elsewhere is not overwritten'(t) {
     const { page } = t;
     const remote = join(t.folder, '..', 'site.git');
@@ -2356,6 +2431,43 @@ const scenarios = {
     assert.deepEqual(all().Tip, before.Tip);
   },
 
+  async 'change snippets: one in the text opens its form again'(t) {
+    const { page } = t;
+    await openLoaf(t);
+    await append(t, '\n\n');
+    await page.getByRole('button', { name: 'Insert snippet' }).click();
+    await page.getByRole('button', { name: /^Tip/ }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByLabel('Kind').selectOption('Warning');
+    await dialog.getByLabel('Text').fill("It's hot");
+    await dialog.getByRole('button', { name: 'Insert', exact: true }).click();
+    // The cursor is at the end of it.
+    const box = page.getByRole('group', { name: 'Snippet' });
+    await box.getByText('Snippet: Tip').waitFor();
+    await page.screenshot({ path: `${OUT}local-snippet-change.png` });
+    await box.getByRole('button', { name: 'Change' }).click();
+    assert.equal(await dialog.getByLabel('Kind').inputValue(), 'Warning');
+    assert.equal(await dialog.getByLabel('Text').inputValue(), "It's hot");
+    await dialog.getByLabel('Text').fill('It is very hot');
+    await dialog.getByRole('button', { name: 'Change', exact: true }).click();
+    await save(t);
+    assert.match(read(t, LOAF), /\n> \*\*Warning:\*\* It is very hot\n?$/);
+    // One that the extension put in, with its comments: they stay, and are not shown as text.
+    writeFileSync(join(t.folder, LOAF), `${read(t, LOAF).trimEnd()}\n\n<!-- FM:Snippet:Start data:{"id":"Captioned image","fields":[{"name":"mediaUrl","value":"/images/loaf.svg"},{"name":"caption","value":"A loaf"}]} -->\n![](/images/loaf.svg)\n*A loaf*\n<!-- FM:Snippet:End -->\n`);
+    await page.reload();
+    await page.getByLabel('Title *').waitFor();
+    await page.getByRole('button', { name: 'Markdown', exact: true }).click();
+    const card = page.locator('.cm-card', { hasText: 'Captioned image' });
+    await card.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${OUT}local-snippet-card.png` });
+    assert.equal(await page.locator('.cm-content').getByText('FM:Snippet').count(), 0);
+    await card.getByRole('button', { name: 'Edit' }).click();
+    await dialog.getByLabel('Caption').fill('Our loaf');
+    await dialog.getByRole('button', { name: 'Change', exact: true }).click();
+    await save(t);
+    assert.match(read(t, LOAF), /"value":"Our loaf"\}\]\} -->\n!\[\]\(\/images\/loaf\.svg\)\n\*Our loaf\*\n<!-- FM:Snippet:End -->\n$/);
+  },
+
   async 'build snippets: of the words that are selected in a page'(t) {
     const { page } = t;
     await openLoaf(t);
@@ -2537,6 +2649,136 @@ const scenarios = {
     await panel.getByText('A loaf for everyone.').first().waitFor();
   },
 
+  async 'templates: made of a page, and a new page starts as a copy'(t) {
+    const { page } = t;
+    await openLoaf(t);
+    await more(t, 'Make a template of it…');
+    const make = page.getByRole('dialog', { name: 'Make a template of this page' });
+    await make.getByLabel('Name').fill('Our recipe');
+    await make.getByText('.frontmatter/templates/Our-recipe.md').waitFor();
+    await make.getByRole('button', { name: 'Make it' }).click();
+    await make.waitFor({ state: 'detached' });
+    const template = read(t, '.frontmatter/templates/Our-recipe.md');
+    assert.match(template, /title: "?\{\{title\}\}"?\n/);
+    assert.match(template, /date: "?\{\{now\}\}"?\n/);
+    assert.match(template, /draft: true/);
+    assert.match(template, /## The evening before/);
+    await page.getByRole('button', { name: 'New page' }).first().click();
+    const fresh = page.getByRole('dialog', { name: 'New page' });
+    await fresh.getByLabel('What is it called?').fill('Spelt loaf');
+    await fresh.getByLabel('Start with').selectOption('Our-recipe');
+    await fresh.getByText(/A copy of this template, of the type “post”/).waitFor();
+    await page.screenshot({ path: `${OUT}local-template-new.png` });
+    await fresh.getByRole('button', { name: 'Start writing' }).click();
+    await page.getByLabel('Title *').waitFor();
+    assert.equal(await page.getByLabel('Title *').inputValue(), 'Spelt loaf');
+    await save(t);
+    const made = read(t, 'content/journal/spelt-loaf.md');
+    assert.match(made, new RegExp(`date: "?${new Date().getUTCFullYear()}-`));
+    assert.match(made, /kind: Recipe/);
+    assert.match(made, /## The evening before/);
+    // And away with it.
+    await page.getByRole('button', { name: 'New page' }).first().click();
+    await fresh.getByLabel('Start with').selectOption('Our-recipe');
+    page.once('dialog', (d) => d.accept());
+    await fresh.getByRole('button', { name: 'Delete the template Our-recipe' }).click();
+    await fresh.getByLabel('Start with').waitFor({ state: 'detached' });
+    assert.ok(!existsSync(join(t.folder, '.frontmatter/templates/Our-recipe.md')));
+  },
+
+  async 'new page: inside another one, and a script runs after it is made'(t) {
+    const { page } = t;
+    await tab(t, 'Site settings');
+    await part(t, 'Page types');
+    await page.getByRole('button', { name: 'chapter', exact: true }).click();
+    await page.getByLabel('Inside the folder of another page').selectOption('Always');
+    await page.getByLabel('Run a script for each new page').selectOption('Stamp it');
+    await page.getByLabel('Run a script for each new page').scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${OUT}local-type-new-pages.png` });
+    await page.getByRole('button', { name: 'Save…' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: /^Save/ }).click();
+    await page.getByRole('status').filter({ hasText: 'Saved' }).waitFor();
+    const config = parseJsonc(read(t, 'frontmatter.json'), [], { allowTrailingComma: true });
+    assert.equal(config['frontMatter.custom.scripts'].at(-1).id, 'stamp-it');
+    const type = config['frontMatter.taxonomy.contentTypes'].find((c) => c.name === 'chapter');
+    assert.deepEqual([type.isSubContent, type.postScript], [true, 'stamp-it']);
+    const start = async (title) => {
+      await page.getByRole('button', { name: 'New page' }).first().click();
+      const fresh = page.getByRole('dialog', { name: 'New page' });
+      await fresh.getByLabel('What is it called?').fill(title);
+      await fresh.getByRole('radio', { name: 'Pages' }).check();
+      await fresh.getByRole('radio', { name: 'chapter' }).check();
+      return fresh;
+    };
+    let fresh = await start('Chapter one');
+    assert.deepEqual(await fresh.getByLabel('Inside which page?').locator('option').allInnerTexts(), ['The book (book)']);
+    await fresh.getByText('content/pages/book/chapter-one.md').waitFor();
+    await fresh.getByText(/“Stamp it” would run for it, but this folder is not trusted yet/).waitFor();
+    await page.screenshot({ path: `${OUT}local-new-inside.png` });
+    await fresh.getByRole('button', { name: 'Cancel' }).click();
+    await page.getByRole('button', { name: 'Trust this folder' }).click();
+    await page.getByRole('button', { name: 'Trust this folder' }).waitFor({ state: 'detached' });
+    await page.getByRole('heading', { level: 1 }).first().waitFor();
+    fresh = await start('Chapter two');
+    await fresh.getByText('Then “Stamp it” runs for it.').waitFor();
+    await fresh.getByRole('button', { name: 'Start writing' }).click();
+    await page.getByLabel('Title').first().waitFor();
+    const two = 'content/pages/book/chapter-two.md';
+    for (let i = 0; i < 50 && !(existsSync(join(t.folder, two)) && read(t, two).includes('stamped: yes')); i++) {
+      await page.waitForTimeout(100);
+    }
+    assert.match(read(t, two), /stamped: yes/);
+    // It had nothing to say, so nothing is in the way.
+    await page.getByRole('dialog', { name: 'Stamp it' }).waitFor({ state: 'detached' });
+    await page.getByText(/left as is: stamped/).waitFor();
+  },
+
+  async 'check: fields that are missing, do not fit, or have no place in the page type'(t) {
+    const { page } = t;
+    writeFileSync(join(t.folder, LOAF), `---\ntitle: Our loaf\ndescription: The bread we bake\ndate: soon\nkind: recipe\nminutes: "50"\ntags: [rye]\nauthor: Ann\nweight: 900\n---\n\nHello there.\n`);
+    const other = join(t.folder, LOAF, '..', 'weighed.md');
+    writeFileSync(other, '---\ntitle: Weighed\ndescription: x\ndate: 2026-11-18\nweight: 450\n---\n\nHi.\n');
+    await openLoaf(t);
+    // At the field itself.
+    const minutes = page.locator('[data-field="minutes"]');
+    assert.equal(await minutes.count(), 0, 'not shown while the kind is not one of the choices');
+    const kind = page.locator('[data-field="kind"]');
+    await kind.getByText(/“recipe” is not one of the choices/).waitFor();
+    await kind.getByRole('button', { name: 'Use Recipe' }).click();
+    await minutes.getByText('This should be a number.').waitFor();
+    const side = page.getByRole('group', { name: 'Side' });
+    await side.getByRole('button', { name: /^Check/ }).click();
+    const panel = page.locator('.check');
+    await panel.getByText(/Published on: “soon” is not a date/).waitFor();
+    await panel.getByRole('listitem').filter({ hasText: 'Baking time' }).getByRole('button', { name: 'Use 50' }).click();
+    await panel.getByText(/Baking time/).waitFor({ state: 'detached' });
+    const type = panel.getByRole('region', { name: 'Page type' });
+    await type.getByRole('group', { name: 'Not on this page yet' }).getByRole('button', { name: 'Cover' }).waitFor();
+    await type.getByText(/author, weight/).waitFor();
+    await page.screenshot({ path: `${OUT}local-check-type.png`, fullPage: true });
+    // To the field.
+    await panel.getByRole('button', { name: /“soon” is not a date/ }).click();
+    await page.getByLabel('Published on').waitFor();
+    await page.waitForFunction(() => document.activeElement?.closest('[data-field]')?.getAttribute('data-field') === 'date');
+    await page.getByLabel('Published on').fill('2026-11-18');
+    await save(t);
+    assert.match(read(t, LOAF), /date: 2026-11-18\nkind: Recipe\nminutes: 50\n/);
+    // The fields only this page has get a place.
+    await page.getByRole('button', { name: /Add them to the page type/ }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByText('Weight').waitFor();
+    await page.screenshot({ path: `${OUT}local-check-add.png` });
+    await dialog.getByRole('checkbox', { name: /Author/ }).uncheck();
+    await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+    await dialog.waitFor({ state: 'detached' });
+    await page.getByLabel('Weight').waitFor();
+    assert.equal(await page.getByLabel('Weight').inputValue(), '900');
+    await page.getByText(/left as is: author\./).waitFor();
+    const settings = read(t, 'frontmatter.json');
+    assert.match(settings, /"name": "weight", "type": "number"/);
+    assert.match(settings, /Shared with the VS Code extension/);
+  },
+
   async 'ask: the line or the selection under a right-click goes to the chat'(t) {
     const { page } = t;
     await openLoaf(t);
@@ -2668,6 +2910,55 @@ const scenarios = {
     await box.getByRole('button', { name: 'Keep' }).click();
     assert.match(await saveNow(), /Eat it warm\.\n+Something new\.\s*$/);
     assert.ok((await text.innerText()).includes(original));
+  },
+
+  async 'image: details of my own, and in a snippet'(t) {
+    const { page } = t;
+    await tab(t, 'Site settings');
+    await part(t, 'Image details');
+    await page.getByRole('button', { name: 'Own details for images' }).click();
+    const kind = page.getByRole('region', { name: 'Images' });
+    await kind.getByLabel('Title', { exact: true }).last().pressSequentially('Taken by');
+    assert.equal(await kind.getByLabel('Name', { exact: true }).last().inputValue(), 'takenBy');
+    await kind.getByRole('button', { name: 'Add a detail' }).click();
+    await kind.getByLabel('Title', { exact: true }).last().fill('Notes');
+    await kind.getByLabel('Size').last().selectOption('More lines');
+    await page.screenshot({ path: `${OUT}local-media-types.png` });
+    await page.getByRole('button', { name: 'Save…' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: /^Save/ }).click();
+    await page.getByRole('status').filter({ hasText: 'Saved' }).waitFor();
+    const settings = read(t, 'frontmatter.json');
+    assert.match(settings, /Shared with the VS Code extension/);
+    assert.match(settings, /"name": "takenBy"/);
+    // Under Media.
+    await tab(t, 'Media');
+    await openMedia(t, /^images/);
+    await page.getByRole('button', { name: 'loaf.svg' }).click();
+    const side = page.locator('.media-side');
+    await side.getByLabel('Taken by').fill('Ann');
+    await side.getByLabel('Notes').fill('One\nTwo');
+    await page.screenshot({ path: `${OUT}local-media-own.png` });
+    await side.getByRole('button', { name: 'Save details' }).click();
+    await side.getByText('Saved.').waitFor();
+    const saved = () => JSON.parse(read(t, '.frontmatter/database/mediaDb.json')).public.images;
+    assert.deepEqual(saved()['loaf.svg'], { takenBy: 'Ann', notes: 'One\nTwo' });
+    assert.equal(saved()['morning.svg'].alt, 'The sun coming up');
+    // A snippet with a blank of that name is filled in.
+    await tab(t, 'Snippets');
+    await page.getByRole('button', { name: 'Change Captioned image' }).click();
+    const text = page.locator('.cm-content');
+    await text.click();
+    await page.keyboard.press('ControlOrMeta+End');
+    await page.keyboard.type(' by ');
+    await page.getByRole('button', { name: 'Taken by' }).click();
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.getByText(/is saved\. It is under/).waitFor();
+    assert.match(read(t, 'frontmatter.json'), /\[\[&?takenBy\]\]/);
+    await tab(t, 'Media');
+    await openMedia(t, /^images/);
+    await page.getByRole('button', { name: 'loaf.svg' }).click();
+    await side.getByRole('button', { name: 'Copy as snippet' }).click();
+    await page.getByRole('dialog').locator('pre').getByText(/by Ann/).waitFor();
   },
 
   async 'image: details, where it is used, and another name'(t) {
@@ -3271,10 +3562,10 @@ const scenarios = {
     assert.ok(lines(before, after).gone.length <= 1);
     // A comment and a trailing comma are fine, also in the small box of one setting.
     await part(t, 'All settings');
-    await page.getByLabel('Search the settings').fill('frontMatter.media.contentTypes');
-    const one = page.getByRole('group', { name: 'frontMatter.media.contentTypes', exact: true });
+    await page.getByLabel('Search the settings').fill('frontMatter.content.placeholders');
+    const one = page.getByRole('group', { name: 'frontMatter.content.placeholders', exact: true });
     await one.locator('summary').click();
-    await one.getByRole('textbox').fill('[\n  // For photos\n  { "name": "default", "fileTypes": null, },\n]');
+    await one.getByRole('textbox').fill('[\n  // For photos\n  { "id": "photo", "value": "x", },\n]');
     assert.equal(await one.getByRole('alert').count(), 0);
     await mode.getByRole('button', { name: 'JSON' }).click();
     await page.locator('.cm-scroller').evaluate((e) => (e.scrollTop = e.scrollHeight));
@@ -3836,6 +4127,7 @@ const options = {
   'changes: all of them on a page, for when there are many': { remote: true },
   'publish: brings in what others published': { remote: true },
   'publish: the same page changed elsewhere is not overwritten': { remote: true },
+  'combine: two versions of a page are made into one, and published': { remote: true },
   'publish: content in a submodule goes first, then the site': { submodule: true },
   'review: a script in a folder without Git can be undone': { withGit: false }, 'review: the chat gives each answer once, and what I wrote since is kept': { ai: true },
   'without git: a plain folder works too': { withGit: false }, 'setup: a folder without settings gets the setup screen': { without: ['frontmatter.json'], setup: true } };
@@ -3912,6 +4204,18 @@ options['placeholders: a script fills in a new page once the folder is trusted']
     for (const type of config['frontMatter.taxonomy.contentTypes']) {
       type.fields.push({ name: 'card', title: 'Card', type: 'string', single: true, required: true, default: '{{card}}' }, { name: 'signed', title: 'Signed', type: 'string', single: true, default: '{{sign}}' });
     }
+    return JSON.stringify(config, null, 2);
+  },
+};
+options['new page: inside another one, and a script runs after it is made'] = {
+  more: {
+    'content/pages/book/index.md': '---\ntitle: The book\n---\n\nHi.\n',
+    'scripts/stamp.mjs': "import { readFileSync, writeFileSync } from 'node:fs';\nconst file = process.argv[3];\nwriteFileSync(file, readFileSync(file, 'utf8').replace('---\\n', '---\\nstamped: yes\\n'));\n",
+  },
+  patch: (text) => {
+    const config = parseJsonc(text, [], { allowTrailingComma: true });
+    config['frontMatter.taxonomy.contentTypes'].push({ name: 'chapter', fields: [{ name: 'title', title: 'Title', type: 'string', single: true }] });
+    config['frontMatter.custom.scripts'].push({ title: 'Stamp it', script: './scripts/stamp.mjs', command: 'node', hidden: true });
     return JSON.stringify(config, null, 2);
   },
 };

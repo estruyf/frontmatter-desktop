@@ -8,7 +8,8 @@ import { fieldsFromPages, missingFields } from '../core/infer';
 import { dirname, join } from '../core/paths';
 import { addTo, setAt } from '../core/jsonc';
 import { languagesOf } from '../core/languages';
-import { ownFolders, ownTypes, plainPath, type Raw, readSettings, removeType, renameType, TYPES, usesOfType } from '../core/settings';
+import { fileNameFor } from '../core/dataForm';
+import { ownFolders, ownScripts, ownTypes, plainPath, type Raw, readSettings, removeType, renameType, SCRIPTS, TYPES, usesOfType, workspacePath } from '../core/settings';
 import { type Suggestion, suggestFolders, typeFor } from '../core/setup';
 import type { ContentType, Field, FrontMatterData, SettingsInfo, Site } from '../core/types';
 import { Confirm } from './Confirm';
@@ -40,7 +41,7 @@ export interface Elsewhere {
   folders: Site['config']['folders'];
 }
 
-const KNOWN = ['name', 'fields', 'pageBundle', 'fileType', 'previewPath', 'filePrefix', 'slugTemplate', 'clearEmpty'];
+const KNOWN = ['name', 'fields', 'pageBundle', 'fileType', 'previewPath', 'filePrefix', 'slugTemplate', 'clearEmpty', 'template', 'isSubContent', 'allowAsSubContent'];
 type Selected = { own: number } | { other: number };
 
 export function TypesEditor(props: PanelProps) {
@@ -120,7 +121,7 @@ export function Origin({ suggestion: s }: { suggestion: Suggestion }) {
   );
 }
 
-function TypeForm({ site, info, raw, collections, elsewhere, disabled, onEdit, type, index, onGone }: PanelProps & { type: ContentType; index: number; onGone: () => void }) {
+function TypeForm({ site, info, raw, sources, collections, elsewhere, disabled, onEdit, type, index, onGone }: PanelProps & { type: ContentType; index: number; onGone: () => void }) {
   const [removing, setRemoving] = useState(false);
   /** The field next to the list. Without one, the form as writers see it is there. */
   const [at, setAtField] = useState<number | null>(null);
@@ -173,7 +174,19 @@ function TypeForm({ site, info, raw, collections, elsewhere, disabled, onEdit, t
           </div>
           <Switch label="Every page in its own folder" hint="With the text in index.md, so images can be next to it." checked={!!type.pageBundle} disabled={disabled} onChange={(on) => onEdit((t) => setAt(t, [...path, 'pageBundle'], on))} />
           <Switch label="Leave empty fields out of the page" checked={!!type.clearEmpty} disabled={disabled} onChange={(on) => onEdit((t) => setAt(t, [...path, 'clearEmpty'], on || undefined))} />
-          <Extras value={type} known={type.slugTemplate ? KNOWN.filter((k) => k !== 'slugTemplate') : KNOWN} />
+          <div className="pair">
+            <Select
+              label="Inside the folder of another page" value={type.isSubContent ? 'always' : type.allowAsSubContent ? 'may' : ''} disabled={disabled}
+              options={[['', 'No'], ['may', 'It can be, you choose for each page'], ['always', 'Always']]} hint="For a page that belongs to another one, such as a chapter."
+              onChange={(v) => onEdit((t) => setAt(setAt(t, [...path, 'isSubContent'], v === 'always' || undefined), [...path, 'allowAsSubContent'], v === 'may' || undefined))}
+            />
+            <Text
+              label="Start with the text of" code placeholder="Nothing" value={plainPath(type.template)} disabled={disabled} pick={{ kind: 'file', extensions: ['md', 'mdx', 'markdown'] }}
+              options={site.templates.map((t) => (root ? t.slice(root.length + 1) : t))} hint="A file whose text every new page of this type begins with." onChange={(v) => onEdit((t) => setAt(t, [...path, 'template'], v ? workspacePath(v) : undefined))}
+            />
+            {site.local && <AfterScript type={type} path={path} sources={sources} disabled={disabled} onEdit={onEdit} />}
+          </div>
+          <Extras value={type} known={[...(site.local ? ['postScript'] : []), ...(type.slugTemplate ? KNOWN.filter((k) => k !== 'slugTemplate') : KNOWN)]} />
         </div>
         {at !== null && fields[at] ? (
           <section key={at} className="form-preview" aria-label={fields[at].title || fields[at].name || 'New field'}>
@@ -201,6 +214,36 @@ function TypeForm({ site, info, raw, collections, elsewhere, disabled, onEdit, t
       </div>
     );
   }
+}
+
+/** The script that runs for each new page of this type. It is found by its id, which one that
+ *  has none yet gets when it is chosen. */
+function AfterScript({ type, path, sources, disabled, onEdit }: Pick<PanelProps, 'sources' | 'disabled' | 'onEdit'> & { type: ContentType; path: Array<string | number> }) {
+  const scripts = sources.flatMap((s) => ownScripts(s.raw).map((raw, index) => ({ from: s.path, index, id: String(raw.id ?? ''), title: String(raw.title || raw.script || ''), kind: String(raw.type ?? 'content') }))).filter((s) => s.kind === 'content' && s.title);
+  const key = (s: (typeof scripts)[number]) => s.id || `${s.from} ${s.index}`;
+  const now = type.postScript ?? '';
+  if (scripts.length === 0 && !now) {
+    return null;
+  }
+  const choose = (v: string) => {
+    const script = scripts.find((s) => key(s) === v);
+    let id = script?.id;
+    if (script && !id) {
+      const base = fileNameFor(script.title);
+      id = base;
+      for (let n = 2; scripts.some((s) => s.id === id); n++) {
+        id = `${base}-${n}`;
+      }
+      onEdit((t) => setAt(t, [SCRIPTS, script.index, 'id'], id), script.from);
+    }
+    onEdit((t) => setAt(t, [...path, 'postScript'], id || undefined));
+  };
+  return (
+    <Select
+      label="Run a script for each new page" value={now} disabled={disabled} hint="It runs once, right after the page is made."
+      options={[['', 'None'], ...scripts.map((s): [string, string] => [key(s), s.title]), ...(now && !scripts.some((s) => s.id === now) ? [[now, `${now} (not found)`] as [string, string]] : [])]} onChange={choose}
+    />
+  );
 }
 
 const named = (head: string) => /^fmContentType:\s*["']?(.*?)["']?\s*$/m.exec(head)?.[1];

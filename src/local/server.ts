@@ -15,11 +15,12 @@ import { servePreview, Workspace } from '../../runner/server.mjs';
 import { ConfigError, NoConfigError } from '../core/config';
 import { extname, isMedia, isSafePath, isVideo, isWritablePath } from '../core/paths';
 import { type Preferences, readPreferences } from '../core/preferences';
-import type { FileChange } from '../core/types';
+import type { FileChange, Settled } from '../core/types';
 import { locate } from './files';
 import { AiError, aiStatus, createAi } from './aiApi';
 import type { AiToolSpec } from './ai/tools';
 import { changeOf, GitError, gitState, history, pull, sync, undoChange, versionAt } from './git';
+import { applyCombine, lookCombine } from './combine';
 import { checkLinks } from './links';
 import { BadRequest, ConflictError, type Project } from './project';
 import { Registry } from './registry';
@@ -179,7 +180,7 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
         return send(aiStatus(e), { error: e.message, code: e.code });
       }
       if (e instanceof GitError) {
-        return send(422, { error: e.message, conflicts: e.paths });
+        return send(422, { error: e.message, conflicts: e.paths, clash: e.clash || undefined });
       }
       if (e instanceof NoConfigError) {
         return send(422, { error: e.message, setup: true });
@@ -425,7 +426,7 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
         const p = await project(given.repo);
         if (given.meta && typeof given.meta === 'object') {
           const meta = given.meta as Record<string, unknown>;
-          await p.setMeta(text(given.path), { title: text(meta.title), alt: text(meta.alt), caption: text(meta.caption) });
+          await p.setMeta(text(given.path), Object.fromEntries(Object.entries(meta).slice(0, 100).map(([name, value]) => [name, text(value)])));
         } else {
           await p.copyMeta(text(given.from), text(given.to));
         }
@@ -539,6 +540,23 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
         const p = await project((await body(req)).repo);
         const { config } = await p.load();
         return (syncing = syncing.catch(() => null).then(() => pull(p.root, config.git)));
+      }
+      case 'POST git/clashes': {
+        const p = await project((await body(req)).repo);
+        const { config } = await p.load();
+        return (syncing = syncing.catch(() => null).then(() => lookCombine(p.root, config.git)));
+      }
+      case 'POST git/combine': {
+        const given = await body(req);
+        const p = await project(given.repo);
+        const { config } = await p.load();
+        const files = (Array.isArray(given.files) ? given.files : []).map((f: Record<string, unknown>): Settled => {
+          if (typeof f?.path !== 'string' || (typeof f.text !== 'string' && f.keep !== 'mine' && f.keep !== 'theirs')) {
+            throw new BadRequest('Invalid request.');
+          }
+          return typeof f.text === 'string' ? { path: f.path, text: f.text } : { path: f.path, keep: f.keep as 'mine' | 'theirs' };
+        });
+        return (syncing = syncing.catch(() => null).then(() => applyCombine(p.root, config.git, text(given.key), files)));
       }
       case 'POST git/sync': {
         const given = await body(req);

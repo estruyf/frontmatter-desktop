@@ -3,6 +3,7 @@
 import { markdownLanguage } from '@codemirror/lang-markdown';
 import { folderFor } from '../core/config';
 import { previewPath } from '../core/create';
+import { type Fit, fitOf } from '../core/fits';
 import { parseDate } from '../core/dates';
 import { asList, contentTypeFor, isEmpty, missingRequired } from '../core/fields';
 import { resolveImage } from '../core/media';
@@ -19,9 +20,13 @@ export interface Finding {
   text: string;
   /** Where in the text it is. */
   at?: { from: number; to: number };
+  /** Or the field it is about, with what it was most likely meant to be. */
+  field?: string;
+  fix?: { label: string; value: unknown };
 }
 export interface PageCheck {
   findings: Finding[];
+  fit: Fit;
   reading: Readability | null;
   keywords: Array<{ word: string; missing: string[] }>;
   /** Links to other sites, each with its place. Whether they work has to be asked. */
@@ -111,21 +116,29 @@ export function checkPage(site: Site, path: string, data: FrontMatterData, body:
   const type = contentTypeFor(data, path, config);
   const findings: Finding[] = [];
   const nameOf = (field: string) => type.fields.find((f) => f.name === field)?.title || field;
-  const say = (level: Finding['level'], text: string, at?: Finding['at']) => findings.push({ level, text, at });
+  const say = (level: Finding['level'], text: string, at?: Finding['at'], field?: string) => findings.push({ level, text, at, ...(field && { field }) });
 
   const missing = missingRequired(type.fields, data);
   if (missing.length > 0) {
-    say('bad', `Still empty, but required: ${missing.join(', ')}.`);
+    say('bad', `Still empty, but required: ${missing.join(', ')}.`, undefined, type.fields.find((f) => missingRequired([f], data).length > 0)?.name);
+  }
+  const fit = fitOf(data, path, config);
+  if (fit.unknown) {
+    say('warn', `This page asks for the page type “${fit.unknown}”, which this site doesn’t have. It gets the fields of “${type.name}”.`);
+  }
+  for (const { title, text, field, fix } of fit.misfits) {
+    // A correction inside a group is done at the field itself.
+    findings.push({ level: 'warn', text: `${title}: ${text}`, field, ...(fix && type.fields.some((f) => f.name === field && (f.title || f.name) === title) ? { fix } : {}) });
   }
   const { titleField, descriptionField } = config.seo;
   for (const [field, limit] of [[titleField, config.seo.title], [descriptionField, config.seo.description]] as const) {
     const value = data[field];
     if (isEmpty(value)) {
       if (!missing.includes(nameOf(field)) && type.fields.some((f) => f.name === field)) {
-        say('warn', `“${nameOf(field)}” is empty. Search engines show it.`);
+        say('warn', `“${nameOf(field)}” is empty. Search engines show it.`, undefined, field);
       }
     } else if (limit > 0 && String(value).length > limit) {
-      say('warn', `“${nameOf(field)}” has ${String(value).length} characters. Search engines show about ${limit}.`);
+      say('warn', `“${nameOf(field)}” has ${String(value).length} characters. Search engines show about ${limit}.`, undefined, field);
     }
   }
 
@@ -238,5 +251,5 @@ export function checkPage(site: Site, path: string, data: FrontMatterData, body:
     say('info', 'There is no text yet.');
   }
   const order = { bad: 0, warn: 1, info: 2 };
-  return { findings: findings.sort((a, b) => order[a.level] - order[b.level]), reading, keywords, external: [...external.values()] };
+  return { fit, findings: findings.sort((a, b) => order[a.level] - order[b.level]), reading, keywords, external: [...external.values()] };
 }

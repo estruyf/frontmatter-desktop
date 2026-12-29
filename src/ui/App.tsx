@@ -8,13 +8,14 @@ import { basename, isMedia } from '../core/paths';
 import { scriptsFor } from '../core/scripts';
 import type { DraftFile, FrontMatterData, GitState, PageFile, Script, Site } from '../core/types';
 import { AiProvider } from './ai';
-import { ApiError, getGit, getPage, getSite, pullGit, type Ref, signOut, type SyncStep, trustFolder } from './api';
+import { ApiError, getGit, getPage, getSite, pullGit, saveFiles, type Ref, signOut, type SyncStep, trustFolder } from './api';
 import { AppSettings, THEME_NAMES } from './AppSettings';
 import { saveWaiting } from './autosave';
 import { Boundary } from './Boundary';
 import { CalendarView } from './CalendarView';
 import { ChangesView } from './ChangesView';
 import { Beside } from './Beside';
+import { CombineView } from './CombineView';
 import { ContentList, type ListQuery, type OnQuery, summarise } from './ContentList';
 import type { DataDraft } from './DataBuilder';
 import { type DataEdit, DataView } from './DataView';
@@ -86,6 +87,8 @@ export interface PendingRun {
   targets: Target[];
   /** The field whose button started it: what the script gives goes in there. */
   field?: string;
+  /** Nobody asked for it just now, so it only stays in view when it has something to say. */
+  quiet?: boolean;
 }
 
 /** `local`: the desktop app, where a site is a folder on this computer. */
@@ -619,15 +622,35 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
     setPublished('');
     go({ repo, branch, view: 'changes' });
   };
+  const combine = () => {
+    setPullError(null);
+    setPublished('');
+    void saveWaiting().then(() => go({ repo, branch, view: 'combine' }));
+  };
   const newPage = () => {
     setAround(false);
     setCreating(true);
   };
   /** `made`: files that a script of the site made for it. */
-  const create = (path: string, text: string, made: string[] = []) => {
+  const create = async (path: string, text: string, made: string[] = [], after?: Script) => {
     setCreating(false);
-    setDraft(path, () => freshDraft(null, text));
+    let sha: string | null = null;
+    if (after && site!.local) {
+      // The script works on the file, so there has to be one.
+      const files = [{ path, baseSha: null, content: text }];
+      try {
+        const { shas } = await saveFiles(site!, files, `Add ${path}`);
+        sha = shas[path];
+        onSaved(files, shas);
+      } catch (e) {
+        setPullError(e as ApiError);
+      }
+    }
+    setDraft(path, () => freshDraft(sha, text));
     openFile(path);
+    if (after && (sha || !site!.local)) {
+      setRun({ script: { ...after, bulk: false }, targets: [{ path, data: parseFile(text).data }], quiet: true });
+    }
     if (made.length > 0) {
       void received(site!);
     }
@@ -669,6 +692,7 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
         void received(from);
       }
     },
+    onCombine: () => combine(),
     onUndone: (state: GitState) => {
       setGit(state);
       void received(from);
@@ -731,7 +755,7 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
           rail={rail}
           onRail={onRail}
           name={site.local?.name ?? repo}
-          view={file ? 'content' : view === 'changes' || (view === 'settings' && route.panel === 'app') ? '' : view}
+          view={file ? 'content' : view === 'changes' || view === 'combine' || (view === 'settings' && route.panel === 'app') ? '' : view}
           counts={counts}
           running={workspace.available ? workspace.state : undefined}
           checking={checked !== place && !stale}
@@ -821,6 +845,7 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
       {pullError && (
         <div className="notice bad old" role="alert">
           <span>{pullError.message}{pullError.conflicts.length > 0 && <> <span className="page-path">{pullError.conflicts.slice(0, 5).join(', ')}{pullError.conflicts.length > 5 && ` and ${pullError.conflicts.length - 5} more`}</span></>}</span>
+          {pullError.clash && <button className="button primary" onClick={combine}>Combine the two versions</button>}
           <button className="button" onClick={() => setPullError(null)}>Close</button>
         </div>
       )}
@@ -852,6 +877,8 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
               onBack={backToList}
               back={cameFrom.view === 'changes' ? 'Changes' : 'Pages'}
               online={onlineSite && git ? !offline.has(path) : null}
+              onSettings={(path, text) => (setSettings(null), onSettings(path, text))}
+              settingsWait={unsavedSettings}
               neverOnline={!!git && changesOf(git).find((c) => c.path === path)?.state === 'new'}
               onPublish={() => void publishPage(site, path).catch((e: ApiError) => setPullError(e))}
             />
@@ -935,6 +962,13 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
           app={<AppSettings looks={looks} onLooks={changeLooks} onStart={(id) => setSite((s) => s && (s.local ? { ...s, local: { ...s.local, first: s.repo === id } } : s))} />} />
       ) : view === 'changes' && site.local ? (
         <ChangesView {...sending(site)} said={published} onOpen={openFile} onLost={setPullError} />
+      ) : view === 'combine' && site.local ? (
+        <CombineView site={site} onBack={() => go({ repo, branch, view: 'changes' })} onDone={(state) => {
+          setGit(state);
+          void received(site);
+          go({ repo, branch, view: 'changes' });
+          setPublished('Combined. Look it over, and publish when you are ready.');
+        }} />
       ) : view === 'site' && workspace.available ? (
         <SiteView site={site} pages={pages} workspace={workspace} onRun={setRun} />
       ) : (
@@ -974,7 +1008,7 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
           onClose={() => setFinding(null)}
         />
       )}
-      {creating && site && <NewPage site={site} paths={pages.map((f) => f.path)} folder={route.folder ?? ''} language={route.lang?.startsWith('!') ? '' : route.lang ?? ''} workspace={workspace} onClose={() => setCreating(false)} onCreate={create} />}
+      {creating && site && <NewPage site={site} paths={pages.map((f) => f.path)} folder={route.folder ?? ''} language={route.lang?.startsWith('!') ? '' : route.lang ?? ''} workspace={workspace} onClose={() => setCreating(false)} onTemplates={() => received(site)} onCreate={(...made) => void create(...made)} />}
       {translating && site && (
         <Translate
           site={site} path={translating.path} to={translating.to} title={titleOf(site, translating.path)}
@@ -984,7 +1018,7 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
           }}
           onCreate={(path, text) => {
             setTranslating(null);
-            create(path, text);
+            void create(path, text);
             // To read it over, or to translate it from.
             setBeside(translating.path);
           }}

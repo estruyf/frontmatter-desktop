@@ -6,7 +6,7 @@ import { Document, visit } from 'yaml';
 import { formatInTimeZone } from 'date-fns-tz';
 import { formatDate, parseDate, tokens } from './dates';
 import { isVisible } from './fields';
-import { basename, dirname, extname, join } from './paths';
+import { basename, dirname, extname, isInside, join } from './paths';
 import { CHARACTERS, STOP_WORDS } from './slug-tables';
 import type { ContentType, Field, FrontMatterData, PageFolder, Placeholder, SiteConfig } from './types';
 
@@ -104,9 +104,9 @@ export function fieldPlaceholders(text: string, data: FrontMatterData, config: S
   });
 }
 
-/** Content types a page in this folder may have. */
-export function typesFor(folder: PageFolder, config: SiteConfig): ContentType[] {
-  const usable = config.contentTypes.filter((t) => !t.isSubContent);
+/** Content types a page in this folder may have. `inside`: also the ones only for a page inside another one, at the end. */
+export function typesFor(folder: PageFolder, config: SiteConfig, inside = false): ContentType[] {
+  const usable = [...config.contentTypes.filter((t) => !t.isSubContent), ...(inside ? config.contentTypes.filter((t) => t.isSubContent) : [])];
   const allowed = usable.filter((t) => folder.contentTypes?.includes(t.name));
   return allowed.length > 0 ? allowed : usable;
 }
@@ -161,11 +161,9 @@ export function newPath(title: string, folder: PageFolder, type: ContentType, co
   return path;
 }
 
-/** The fields a new page starts with. `printed`: what the scripts of placeholders gave, by id;
- *  one that gave nothing leaves its place empty. */
-export function newFields(title: string, type: ContentType, path: string, config: SiteConfig, start: FrontMatterData = {}, printed: Record<string, unknown> = {}): FrontMatterData {
-  const { titleField } = config.seo;
-  const fill = (given: string, data: FrontMatterData, format?: string): unknown => {
+/** Fills in the placeholders of one text. `printed`: what the scripts of placeholders gave. */
+const filler = (title: string, type: ContentType, path: string, config: SiteConfig, printed: Record<string, unknown>) =>
+  (given: string, data: FrontMatterData, format?: string): unknown => {
     let text = ownPlaceholders(given, config);
     // Names and dates first: what a script printed is a value, not a pattern.
     text = timePlaceholders(
@@ -182,6 +180,12 @@ export function newFields(title: string, type: ContentType, path: string, config
     }
     return text;
   };
+
+/** The fields a new page starts with. `printed`: what the scripts of placeholders gave, by id;
+ *  one that gave nothing leaves its place empty. */
+export function newFields(title: string, type: ContentType, path: string, config: SiteConfig, start: FrontMatterData = {}, printed: Record<string, unknown> = {}): FrontMatterData {
+  const { titleField } = config.seo;
+  const fill = filler(title, type, path, config, printed);
   const empty = (f: Field): unknown => {
     switch (f.type) {
       case 'draft': return config.draftField.type === 'choice' ? (type.clearEmpty ? undefined : '') : !config.draftField.invert;
@@ -221,6 +225,76 @@ export function newFields(title: string, type: ContentType, path: string, config
     data.fmContentType = type.name;
   }
   return data;
+}
+
+/** The scripts of placeholders that a template needs. */
+export const scriptsInTemplate = (template: FrontMatterData, config: SiteConfig): Placeholder[] => {
+  const text = JSON.stringify(template);
+  return config.placeholders.filter((p) => p.script && text.includes(`{{${p.id}}}`));
+};
+
+const plainObject = (v: unknown): v is FrontMatterData => !!v && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Date);
+
+/** The fields of a new page that starts as a copy of a template. Its title, its address and
+ *  its dates are its own; all the rest is as in the template. */
+export function fieldsFromTemplate(title: string, template: FrontMatterData, type: ContentType, path: string, config: SiteConfig, printed: Record<string, unknown> = {}): FrontMatterData {
+  const { titleField } = config.seo;
+  const fill = filler(title, type, path, config, printed);
+  const { slugPrefix, slugSuffix } = config.naming;
+  const field = (name: string) => type.fields.find((f) => f.name === name);
+  const deep = (value: unknown, data: FrontMatterData, format?: string): unknown =>
+    typeof value === 'string' ? (value.includes('{{') ? fill(value, data, format) : value)
+      : Array.isArray(value) ? value.map((v) => deep(v, data, format))
+        : plainObject(value) ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, deep(v, data)])) : value;
+  const data: FrontMatterData = {};
+  for (const [name, value] of Object.entries(template)) {
+    const asked = typeof value === 'string' && value.includes('{{');
+    const f = field(name);
+    const filled = deep(value, { ...template, ...data }, f?.dateFormat);
+    if (name === titleField) {
+      data[name] = typeof value === 'string' && value.includes('{{title}}') ? filled : title;
+    } else if (name === 'slug' || f?.type === 'slug') {
+      // Two pages can't have one address.
+      data[name] = asked && !String(filled).includes('{{') ? filled : `${slugPrefix}${createSlug(title, data, path, config, type.slugTemplate)}${slugSuffix}`;
+    } else if (!asked && (f?.isPublishDate || f?.isModifiedDate)) {
+      data[name] = formatDate(new Date(), value, { format: f.dateFormat || config.dateFormat, timezone: config.timezone });
+    } else {
+      data[name] = filled;
+    }
+  }
+  if (!(titleField in data)) {
+    return { [titleField]: title, ...data, ...(type.name !== 'default' && data.type !== type.name ? { fmContentType: type.name } : {}) };
+  }
+  if (type.name !== 'default' && data.type !== type.name) {
+    data.fmContentType = type.name;
+  }
+  return data;
+}
+
+/** A page as something to start others with. */
+export function asTemplate(data: FrontMatterData, body: string, type: ContentType, config: SiteConfig): string {
+  const { titleField } = config.seo;
+  const { slugPrefix, slugSuffix } = config.naming;
+  const next = Object.fromEntries(Object.entries(data).map(([name, value]) => {
+    const f = type.fields.find((x) => x.name === name);
+    return [name, name === titleField ? '{{title}}'
+      : name === 'slug' || f?.type === 'slug' ? `${slugPrefix}{{slug}}${slugSuffix}`
+        : f?.isPublishDate || f?.isModifiedDate ? '{{now}}'
+          // A new page is not online at once.
+          : name === config.draftField.name && config.draftField.type !== 'choice' ? !config.draftField.invert : value];
+  }));
+  return newFile({ ...next, ...(type.name !== 'default' && data.type !== type.name ? { fmContentType: type.name } : {}) }, body, config);
+}
+
+/** The folders below a folder that have pages in them, where a page can go inside another one. */
+export function foldersInside(folder: PageFolder, paths: string[]): string[] {
+  const found = new Set<string>();
+  for (const path of paths.filter((p) => isInside(folder.path, p))) {
+    for (let at = dirname(path); at !== folder.path && isInside(folder.path, at); at = dirname(at)) {
+      found.add(at);
+    }
+  }
+  return [...found].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 }
 
 export function newFile(data: FrontMatterData, body: string, config: SiteConfig): string {

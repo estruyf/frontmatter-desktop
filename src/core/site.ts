@@ -25,4 +25,8 @@ export function pagesOf<T extends { path: string; size?: number }>(files: T[], c
 export const isSiteMedia = (path: string, config: SiteConfig) =>
   isMedia(path) && (isInside(config.staticFolder, path) || config.folders.some((d) => !d.path.includes('*') && isInside(d.path, path)));
 
+/** The files a new page can start with. */
+export const templatesOf = (paths: string[], config: SiteConfig) =>
+  config.templatesFolder ? paths.filter((p) => isInside(config.templatesFolder, p) && isWritablePath(p) && !isMedia(p)).sort((a, b) => a.localeCompare(b)).slice(0, 200) : [];
+
 export const mediaDatabase = (config: SiteConfig) => `${config.root ? `${config.root}/` : ''}.frontmatter/database/mediaDb.json`;

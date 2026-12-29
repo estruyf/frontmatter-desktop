@@ -1,10 +1,10 @@
 import { CheckSquare, Copy, Crop, Folder, FolderOpen, FolderPlus, Pencil, Play, Puzzle, Trash2, TriangleAlert, Upload as UploadIcon, X } from 'lucide-react';
 import { type DragEvent, type RefObject, useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_CONTENT_TYPE } from '../core/config';
-import { holdsMedia, imageValue, listFolder, mediaTop, newFolder, uploadPath } from '../core/media';
+import { holdsMedia, imageValue, listFolder, mediaFields, mediaTop, newFolder, uploadPath } from '../core/media';
 import { pageOf } from '../core/list';
 import { basename, dirname, isInside, isVideo, join } from '../core/paths';
-import type { FileChange, Site } from '../core/types';
+import type { FileChange, MediaMeta, Site } from '../core/types';
 import { assetUrl, getUses, moveMedia, renameMedia, saveAll, saveFiles, setMediaMeta, showInFolder } from './api';
 import { filesIn } from './FolderMenu';
 import type { PendingRun } from './App';
@@ -385,8 +385,6 @@ function FolderDialog({ parent, existing, onCreate, onClose }: { parent: string;
   );
 }
 
-const DETAILS = [['alt', 'What is in the picture?', 'Read out to people who can’t see it.'], ['caption', 'Caption', ''], ['title', 'Title', '']] as const;
-
 /** One image: what it shows, where it is used and what can be done with it. */
 function ImagePanel({ site, path, onSaved, onClose, canRun, onRun, unsaved, onOpenPage, onReload, onRenamed, mayLeave }: Props & { path: string; onClose: () => void; onRenamed: (path: string, said: string) => void; mayLeave: RefObject<() => boolean> }) {
   const [size, setSize] = useState('');
@@ -402,8 +400,11 @@ function ImagePanel({ site, path, onSaved, onClose, canRun, onRun, unsaved, onOp
   const sha = mediaIndex(site).get(path)!;
   const value = imageValue(path, '', DEFAULT_CONTENT_TYPE, { ...site.config, staticRelative: false });
   const meta = site.media.find((m) => m.path === path)?.meta;
-  const [details, setDetails] = useState({ alt: meta?.alt ?? '', caption: meta?.caption ?? '', title: meta?.title ?? '' });
-  const edited = DETAILS.some(([k]) => details[k].trim() !== (meta?.[k] ?? ''));
+  const fields = mediaFields(path, site.config);
+  /** Only what was typed, so that a detail without a field here is not touched. */
+  const [typed, setTyped] = useState<MediaMeta>({});
+  const detail = (name: string) => typed[name] ?? meta?.[name] ?? '';
+  const edited = Object.keys(typed).some((k) => detail(k).trim() !== (meta?.[k] ?? ''));
   const paths = useMemo(() => [path], [path]);
   const uses = useUses(site, paths)?.[path];
   const local = !!site.local;
@@ -447,10 +448,20 @@ function ImagePanel({ site, path, onSaved, onClose, canRun, onRun, unsaved, onOp
               setBusy(true);
               setError('');
               setSaid('');
-              setMediaMeta(site, path, details).then(onReload).then(() => setSaid('Saved.'), (x: Error) => setError(x.message)).finally(() => setBusy(false));
+              setMediaMeta(site, path, { ...meta, ...typed }).then(onReload).then(() => setSaid('Saved.'), (x: Error) => setError(x.message)).finally(() => setBusy(false));
             }}
           >
-            {DETAILS.map(([k, label, hint]) => <label key={k} className="field">{label}<input value={details[k]} onChange={(e) => (setSaid(''), setDetails({ ...details, [k]: e.target.value }))} />{hint && <span className={k === 'alt' && !details.alt.trim() ? 'hint to-fill' : 'hint'}>{k === 'alt' && !details.alt.trim() && <TriangleAlert size={13} aria-hidden />}{hint}</span>}</label>)}
+            {fields.map(({ name, title, single }) => {
+              const common = { value: detail(name), onChange: (e: { target: { value: string } }) => (setSaid(''), setTyped({ ...typed, [name]: e.target.value })) };
+              const empty = !detail(name).trim();
+              return (
+                <label key={name} className="field">
+                  {title}
+                  {single ? <input {...common} /> : <textarea rows={2} {...common} />}
+                  {name === 'alt' && <span className={empty ? 'hint to-fill' : 'hint'}>{empty && <TriangleAlert size={13} aria-hidden />}Read out to people who can’t see it.</span>}
+                </label>
+              );
+            })}
             {edited && <p className="hint">Used when you add this image to a page. Pages that have it already stay as they are.</p>}
             {(edited || said) && <div className="row">{edited && <button className="button primary" disabled={busy}>Save details</button>}<span role="status" className="saved">{said}</span></div>}
           </form>

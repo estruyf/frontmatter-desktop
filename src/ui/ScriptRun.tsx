@@ -190,7 +190,10 @@ export function ScriptRun({ run, site, workspace, edited, onApply, onSaved, onDi
     if (run.field && step.at === 'done' && step.result.applied.length > 0 && !step.result.text && [step.result.disk, step.result.files, step.result.others, step.result.failed, step.result.opens, step.result.drafts].every((l) => l.length === 0)) {
       ref.current?.close();
     }
-  }, [step, run.field]);
+    if (run.quiet && step.at === 'done' && !step.result.text && [step.result.files, step.result.others, step.result.failed, step.result.opens, step.result.drafts].every((l) => l.length === 0)) {
+      ref.current?.close();
+    }
+  }, [step, run.field, run.quiet]);
 
   const writing = useRef(false);
   const save = async (files: FileChange[]) => {

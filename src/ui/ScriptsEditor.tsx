@@ -12,7 +12,7 @@ import { Extras, ItemButtons, Select, Switch, Text } from './Form';
 import type { ScriptEdit } from './SettingsView';
 import type { PanelProps } from './TypesEditor';
 
-const KNOWN = ['title', 'script', 'command', 'nodeBin', 'type', 'bulk', 'contentTypes', 'hidden'];
+const KNOWN = ['id', 'title', 'script', 'command', 'nodeBin', 'type', 'bulk', 'contentTypes', 'hidden'];
 const RUNS_ON = [['content', 'Pages'], ['mediaFile', 'Images and videos'], ['mediaFolder', 'Folders with images']] as Array<[string, string]>;
 type Kind = 'content' | 'mediaFile' | 'mediaFolder';
 

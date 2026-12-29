@@ -7,6 +7,7 @@ import { tags as t } from '@lezer/highlight';
 import { Bold, Code, Heading1, Heading2, Heading3, Heading4, ChevronDown, FileCode2, Heading, Image, Italic, Link, List, ListChecks, ListOrdered, Minimize2, Redo2, Undo2, Minus, Plus, Quote, Sparkles, SquareCode, Strikethrough, Table, TextQuote, Type } from 'lucide-react';
 import { type ReactNode, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import type { Site } from '../core/types';
+import { type ChangeSnippet, openSnippet, snippetBox } from './snippetBox';
 import { codeBlock, endTasks, insert, insertRule, insertTable, prefixLines, toList, wrap } from './formatting';
 import { type Picked, useImages } from './images';
 import { LinkDialog } from './LinkDialog';
@@ -64,6 +65,14 @@ const readWork = (view: EditorView) => view.state.field(inlineAi);
 /** What is selected, or else the line with the cursor. */
 const passage = ({ state }: EditorView) => (state.selection.main.empty ? state.doc.lineAt(state.selection.main.head) : state.selection.main);
 
+/** `wrapped`: with the comments that say what was filled in, which need lines of their own. */
+export type InsertText = (text: string, wrapped?: string) => void;
+const inserter = (v: EditorView): InsertText => (text, wrapped) => {
+  const { from, to } = v.state.selection.main;
+  const alone = !v.state.sliceDoc(v.state.doc.lineAt(from).from, from).trim() && !v.state.sliceDoc(to, v.state.doc.lineAt(to).to).trim();
+  insert(v, (alone && wrapped) || text);
+};
+
 export type PageSteps = Record<'Undo' | 'Redo', { what: string; run?: () => void }>;
 export const Steps = ({ steps }: { steps: PageSteps }) => ([['Undo', Undo2, 'Ctrl/Cmd+Z'], ['Redo', Redo2, 'Ctrl/Cmd+Shift+Z']] as const).map(([name, Icon, key]) => (
   <button key={name} className="ghost" aria-label={name} title={`${name}${steps[name].what && `: ${steps[name].what}`} (${key})`} disabled={!steps[name].run} onMouseDown={(e) => e.preventDefault()} onClick={steps[name].run}><Icon size={17} /></button>
@@ -95,9 +104,11 @@ interface Props {
   onChange: (value: string) => void;
   onError: (message: string) => void;
   /** Put an image or video in the text, in the way the site wants it. */
-  onMedia: (picked: Picked, insert: (text: string) => void) => void;
+  onMedia: (picked: Picked, insert: InsertText) => void;
   /** Absent when there are none, and none can be made. */
-  onSnippet?: (selection: string, insert: (text: string) => void) => void;
+  onSnippet?: (selection: string, insert: InsertText) => void;
+  /** Fill in a snippet that is in the text again. */
+  onChangeSnippet?: ChangeSnippet;
   /** Make a snippet of this text. */
   onMakeSnippet?: (text: string) => void;
   /** Ask the AI tool about a piece of the text. Absent when there is no tool. */
@@ -107,7 +118,7 @@ interface Props {
 }
 
 /** Give the component a new key to replace the text from outside. */
-export function MarkdownEditor({ site, path, steps, above, focus, onFocus, typing, onTyping, formatted, onFormatted, onRaw, value, readOnly, nonce, onChange, onError, onMedia, onSnippet, onMakeSnippet, onAsk, title }: Props) {
+export function MarkdownEditor({ site, path, steps, above, focus, onFocus, typing, onTyping, formatted, onFormatted, onRaw, value, readOnly, nonce, onChange, onError, onMedia, onSnippet, onChangeSnippet, onMakeSnippet, onAsk, title }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const images = useImages();
@@ -126,13 +137,14 @@ export function MarkdownEditor({ site, path, steps, above, focus, onFocus, typin
   const text = useDeferredValue(value);
   const { headings, words, minutes } = useMemo(() => writingStats(text), [text]);
   // The view outlives renders, so its handlers read the latest props from here.
-  const latest = useRef({ onChange, onError, onMedia, images, onSnippet, onMakeSnippet, onAsk });
+  const latest = useRef({ onChange, onError, onMedia, images, onSnippet, onChangeSnippet, onMakeSnippet, onAsk, snippets: site.config.snippets });
   useEffect(() => {
-    latest.current = { onChange, onError, onMedia, images, onSnippet, onMakeSnippet, onAsk };
+    latest.current = { onChange, onError, onMedia, images, onSnippet, onChangeSnippet, onMakeSnippet, onAsk, snippets: site.config.snippets };
   });
   const initial = useRef({ value, nonce, readOnly });
   const typingMode = useRef(new Compartment());
   const look = useRef(new Compartment());
+  const snippetHost = useRef({ snippets: () => latest.current.snippets, onChange: () => latest.current.onChangeSnippet });
 
   useEffect(() => {
     const addImages = (target: EditorView, list: FileList | undefined | null) => {
@@ -143,7 +155,7 @@ export function MarkdownEditor({ site, path, steps, above, focus, onFocus, typin
       void (async () => {
         for (const file of files) {
           try {
-            latest.current.onMedia(await latest.current.images.add(file), (text) => insert(target, text));
+            latest.current.onMedia(await latest.current.images.add(file), inserter(target));
           } catch (e) {
             latest.current.onError((e as Error).message);
           }
@@ -156,8 +168,8 @@ export function MarkdownEditor({ site, path, steps, above, focus, onFocus, typin
       const { images: pictures, onMedia: place, onSnippet: ask } = latest.current;
       return [
         ...tools.filter((t) => !/^(Heading 1|Bold|Italic|Strikethrough|Code)$/.test(t.label)),
-        { label: 'Image', hint: 'or a video', run: (v) => pictures.choose((picked) => place(picked, (text) => insert(v, text)), true) },
-        ...(ask ? [{ label: 'Snippet', hint: 'one of your own blocks', run: (v: EditorView) => ask('', (text) => insert(v, text)) }] : []),
+        { label: 'Image', hint: 'or a video', run: (v) => pictures.choose((picked) => place(picked, inserter(v)), true) },
+        ...(ask ? [{ label: 'Snippet', hint: 'one of your own blocks', run: (v: EditorView) => ask('', inserter(v)) }] : []),
       ];
     };
     /** On a Mac a right-click selects the word under it, so what was selected is read before. */
@@ -174,6 +186,7 @@ export function MarkdownEditor({ site, path, steps, above, focus, onFocus, typin
           slashMenu(blocks),
           found,
           inlineAi,
+          snippetBox(snippetHost.current),
           keymap.of([
             ...tools.filter((t) => t.key).map(({ key, run }) => ({
               key,
@@ -283,7 +296,7 @@ export function MarkdownEditor({ site, path, steps, above, focus, onFocus, typin
     const editor = view.current;
     const link = tools.find((t) => t.label === 'Link')!;
     editor?.dispatch({ effects: look.current.reconfigure(formatted
-      ? [placeholder('Write here, or type / for a menu. Paste or drop images straight into the text.'), withoutMarks({ images: () => latest.current.images, onLink: link.run })]
+      ? [placeholder('Write here, or type / for a menu. Paste or drop images straight into the text.'), withoutMarks({ images: () => latest.current.images, onLink: link.run, snippets: snippetHost.current.snippets, onSnippet: (v, pos) => openSnippet(v, pos, snippetHost.current) })]
       : placeholder('Write in Markdown, or type / for a menu. Paste or drop images straight into the text.')) });
   }, [formatted, tools]);
 
@@ -349,8 +362,8 @@ export function MarkdownEditor({ site, path, steps, above, focus, onFocus, typin
           {more('Headings', ['Heading 1', 'Heading 2', 'Heading 3', 'Heading 4'], <><Heading size={17} aria-hidden /> <ChevronDown size={13} aria-hidden /></>)}
           {['Bold', 'Italic', 'Link', 'List', 'Quote'].map(common)}
           <span className="tool-gap" aria-hidden />
-          {tool('Insert image', Image, (v) => images.choose((picked) => onMedia(picked, (text) => insert(v, text)), true))}
-          {onSnippet && tool('Insert snippet', TextQuote, (v) => onSnippet(v.state.sliceDoc(v.state.selection.main.from, v.state.selection.main.to), (text) => insert(v, text)))}
+          {tool('Insert image', Image, (v) => images.choose((picked) => onMedia(picked, inserter(v)), true))}
+          {onSnippet && tool('Insert snippet', TextQuote, (v) => onSnippet(v.state.sliceDoc(v.state.selection.main.from, v.state.selection.main.to), inserter(v)))}
           {onAsk && tool('Change with AI', Sparkles, (v) => changeWithAi(v, passage(v)), 'Mod-j')}
           {more('More formatting', ['Numbered list', 'Task list', 'Strikethrough', 'Code', 'Code block', 'Table', 'Divider'], <><Plus size={17} aria-hidden /> <ChevronDown size={13} aria-hidden /></>)}
           <span className="grow" />
