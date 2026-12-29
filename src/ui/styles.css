@@ -331,6 +331,12 @@ button.tag { padding: 4px 9px; }
 /* The text without its Markdown. */
 .ghost.markdown-toggle { padding: 4px 8px; font-size: .87rem; color: var(--muted); }
 .markdown-toggle[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
+.raw .markdown .cm-scroller { font: calc(var(--writing, 16.5px) * .87)/1.7 var(--mono); }
+.raw .markdown .cm-content { padding: 0 24px 0 10px; }
+.raw .cm-gutters { border: 0; background: none; color: var(--muted); }
+.raw .cm-line.cm-front { background: var(--side-paper); }
+.cm-front-name { color: var(--accent); }
+.cm-front-comment { color: var(--muted); }
 .cm-as-StrongEmphasis { font-weight: 700; }
 .cm-as-Emphasis { font-style: italic; }
 .cm-as-Strikethrough { text-decoration: line-through; }

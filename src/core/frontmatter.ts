@@ -80,7 +80,7 @@ export function parseFile(text: string): Parsed {
       return locked('This type of front matter is not supported here.');
     case 'toml':
       try {
-        return locked('This file has TOML front matter. You can edit the text here, and the fields in VS Code.', parseToml(p.raw));
+        return locked('This file has TOML front matter. Its fields can only be changed in the raw file.', parseToml(p.raw));
       } catch {
         return locked('The TOML front matter in this file has an error.');
       }
@@ -102,6 +102,43 @@ export function parseFile(text: string): Parsed {
       }
     }
   }
+}
+
+/** What someone who typed the front matter has to put right, and where that is in the text. */
+export function whatIsWrong(text: string): { line: number; offset: number; text: string } | null {
+  const p = split(text);
+  const wrong = (offset: number, why: string) => ({ line: text.slice(0, offset).split('\n').length, offset, text: why });
+  const start = p.bom.length + p.open.length;
+  if (p.kind === 'none') {
+    const open = /^(---|\+\+\+)[ \t]*(?:\r?\n|$)/.exec(p.body);
+    return open ? wrong(p.bom.length, `the front matter has no line with ${open[1]} at its end`) : null;
+  }
+  if (p.kind === 'toml') {
+    try {
+      parseToml(p.raw);
+      return null;
+    } catch (e) {
+      const line = Math.max(1, (e as { line?: number }).line ?? 1);
+      return wrong(start + p.raw.split('\n').slice(0, line - 1).join('\n').length + (line > 1 ? 1 : 0), 'this is not written as TOML');
+    }
+  }
+  if (p.kind !== 'yaml') {
+    return null;
+  }
+  const doc = parseDocument(p.raw, QUIET);
+  if (doc.errors.length > 0) {
+    const [{ pos, message }] = doc.errors;
+    const quote = /^Missing closing (["'])quote/.exec(message)?.[1];
+    if (quote) {
+      // It is only missed at the end of everything, which is not where someone has to look.
+      let opened = 0;
+      visit(doc, { Scalar: (_, node) => void (/^QUOTE/.test(node.type ?? '') && node.range && node.range[0] < pos[0] && (opened = Math.max(opened, node.range[0]))) });
+      return wrong(start + opened, `the ${quote} that starts here has no ${quote} at its end`);
+    }
+    const why = message.split('\n')[0].replace(/ at line \d+, column \d+:?$/, '');
+    return wrong(Math.min(start + pos[0], text.length), why[0].toLowerCase() + why.slice(1));
+  }
+  return doc.contents !== null && !isMap(doc.contents) ? wrong(start, 'each line needs a name and a value, such as “title: My page”') : null;
 }
 
 export type WriteOptions = Pick<SiteConfig, 'indentArrays' | 'quoteStrings' | 'commaSeparatedFields'>;

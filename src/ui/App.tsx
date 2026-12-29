@@ -34,7 +34,7 @@ import { forget, recall, recentKey, remember } from './remember';
 import { restoreDraft, useRecovery } from './recovery';
 import { RepoPicker } from './RepoPicker';
 import { ScriptRun } from './ScriptRun';
-import { afterSave, type Draft, draftText, freshDraft, isDirty, isUnsaved, openPage, type Saved, store, stored, withText } from './site';
+import { afterSave, baseOf, type Draft, draftText, freshDraft, isDirty, isUnsaved, openPage, type Saved, store, stored, withText } from './site';
 import { type OpenSettings, PANELS, SettingsView } from './SettingsView';
 import { SetupView } from './SetupView';
 import { PublishCard, SCREENS, Sidebar, useRail } from './Sidebar';
@@ -373,7 +373,7 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
     const fresh = Object.entries(drafts).filter(([p, d]) => (d.sha === null || isDirty(d)) && !known.has(p));
     const stored = (site?.drafts ?? []).filter((d) => !known.has(d.path) && !fresh.some(([p]) => p === d.path));
     return [
-      ...fresh.map(([path, d]): PageFile => ({ path, sha: '', head: frontMatterHead(d.stored?.text ?? d.original) })),
+      ...fresh.map(([path, d]): PageFile => ({ path, sha: '', head: frontMatterHead(d.stored?.text ?? baseOf(d)) })),
       ...stored.map(({ path, head }): PageFile => ({ path, sha: '', head })),
       ...(site?.pages ?? []),
     ];
@@ -448,7 +448,7 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
       }
       if (result.fields) {
         // Scripts often give all fields back. Only the ones that are different are a change.
-        const { data } = parseFile(next.original);
+        const { data } = parseFile(baseOf(next));
         const kept = Object.fromEntries(Object.entries(next.changes).filter(([k]) => !(k in result.fields!)));
         next = { ...next, changes: { ...kept, ...Object.fromEntries(Object.entries(result.fields).filter(([k, v]) => !sameValue(data[k], v))) }, revision: next.revision + 1 };
       }

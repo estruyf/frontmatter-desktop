@@ -6,7 +6,7 @@ import { isMedia, isWritablePath } from '../core/paths';
 import { scriptFor } from '../core/config';
 import type { FileChange, Script, Site } from '../core/types';
 import { ApiError, workspaceGet, workspacePost } from './api';
-import { type Draft, draftText, store, stored } from './site';
+import { brokenIn, type Draft, draftText, store, stored } from './site';
 
 export interface Line {
   n: number;
@@ -174,7 +174,8 @@ export function useWorkspace(site: Site | null, drafts: Record<string, Draft>): 
       const files: Sent[] = [];
       const marks = new Map(sent.current);
       for (const [path, d] of Object.entries(now.drafts)) {
-        const text = draftText(d, now.site);
+        // Half a line of front matter would stop the site from running.
+        const text = brokenIn(d) ? null : draftText(d, now.site);
         if (text !== null && (marks.get(path) ?? (d.sha === null ? null : d.original)) !== text) {
           files.push({ path, content: text });
           marks.set(path, text);

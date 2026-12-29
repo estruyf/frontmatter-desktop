@@ -2849,6 +2849,82 @@ const scenarios = {
     assert.equal(git(t.folder, 'status', '--porcelain').trim().split('\n').length, 2, 'no other file is touched');
   },
 
+  async 'raw: the whole file by hand, next to its fields'(t) {
+    const { page } = t;
+    await openLoaf(t);
+    const before = read(t, LOAF);
+    const raw = page.getByRole('button', { name: 'Raw', exact: true });
+    await raw.click();
+    const text = page.getByRole('textbox', { name: 'Whole file' });
+    await text.waitFor();
+    assert.match(await text.innerText(), /^---\s[\s\S]*\ntitle: /);
+    const line = (name) => text.locator('.cm-line').filter({ hasText: name }).first();
+    // Something with no field, and a comment: the file gets exactly that.
+    await line(/^title:/).click();
+    await page.keyboard.press('End');
+    await page.keyboard.type('\n# Written by hand\nmood: happy');
+    await page.screenshot({ path: `${OUT}local-raw.png` });
+    await save(t);
+    assert.equal(read(t, LOAF).replace('# Written by hand\nmood: happy\n', '').replace(/\r\n/g, '\n').replace(/^(lastmod|updated|modified).*$/gm, ''), before.replace(/^(lastmod|updated|modified).*$/gm, ''));
+    // The fields next to it follow, and the other way around.
+    await line(/^description:/).click();
+    await page.keyboard.press('End');
+    await page.keyboard.type(' Really.');
+    const about = page.getByRole('complementary', { name: 'Details' }).getByLabel(/^Description/);
+    await page.waitForFunction(() => [...document.querySelectorAll('aside textarea, aside input')].some((i) => /Really\.$/.test(i.value)));
+    await about.fill('From the field');
+    await line('description: From the field').waitFor();
+    // A line that is not finished is not written to the file.
+    await line(/^mood:/).click();
+    await page.keyboard.press('End');
+    await page.keyboard.type('\nbroken: "half');
+    await page.getByText(/^Not saved\. Line \d+/).waitFor();
+    await page.screenshot({ path: `${OUT}local-raw-broken.png` });
+    const now = read(t, LOAF);
+    await page.keyboard.press('ControlOrMeta+s');
+    await page.getByRole('alert').filter({ hasText: 'has to be put right' }).waitFor();
+    assert.equal(read(t, LOAF), now);
+    await page.keyboard.type('"');
+    await page.getByText('The whole file, as it is saved').waitFor();
+    // Undo is about the page, also here.
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
+    await page.waitForFunction(() => !document.querySelector('.cm-content').innerText.includes('broken: "half"'));
+    await page.getByRole('button', { name: 'Redo', exact: true }).click();
+    await line('broken: "half"').waitFor();
+    // Fast typing arrives whole.
+    await page.locator('.cm-content').press('ControlOrMeta+End');
+    await page.keyboard.type('\n\nThe quick brown fox jumps over the lazy dog, twice.');
+    await save(t);
+    assert.match(read(t, LOAF), /twice\.\s*$/);
+    assert.match(read(t, LOAF), /description: From the field/);
+    assert.match(read(t, LOAF), /broken: "half"/);
+    // It is remembered, and goes off again.
+    await page.reload();
+    await text.waitFor();
+    await raw.click();
+    await page.getByLabel('Title *').waitFor();
+    assert.doesNotMatch(await page.locator('.cm-content').innerText(), /mood: happy/);
+  },
+
+  async 'raw: pages that save themselves wait for a line that is not finished'(t) {
+    const { page } = t;
+    await openLoaf(t);
+    await page.getByRole('button', { name: 'Raw', exact: true }).click();
+    const line = (name) => page.locator('.cm-line').filter({ hasText: name }).first();
+    await line(/^title:/).click();
+    await page.keyboard.press('End');
+    await page.keyboard.type('\nextra: "half');
+    await page.waitForTimeout(1600);
+    assert.doesNotMatch(read(t, LOAF), /extra/);
+    await page.getByRole('status').filter({ hasText: /^Not saved$/ }).waitFor();
+    await page.keyboard.type(' done"');
+    await page.getByRole('status').filter({ hasText: /^Saved on/ }).waitFor();
+    assert.match(read(t, LOAF), /\nextra: "half done"\n/);
+    // The cursor is where it was, also when the save filled in a date.
+    await page.keyboard.type(' # more');
+    await line('extra: "half done" # more').waitFor();
+  },
+
   async 'languages: turned on, translated with AI, found in the list, and renamed together'(t) {
     const { page } = t;
     const menu = page.locator('.page-menu:popover-open');
@@ -3689,6 +3765,7 @@ const options = {
   'ask: the line or the selection under a right-click goes to the chat': { ai: true },
   'look: sees what others published, unless that is turned off': { remote: true },
   'start: get a site from another place': { remote: true },
+  'raw: pages that save themselves wait for a line that is not finished': { autosave: true },
   'languages: turned on, translated with AI, found in the list, and renamed together': { ai: true },
   'languages: a translation that is cut off is not made, and unsaved words go along': {
     ai: true,

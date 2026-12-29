@@ -9,26 +9,30 @@ import { rebase } from '../core/rebase';
 import type { FileChange, FrontMatterData, Site } from '../core/types';
 import { editPage, type PageEdit } from '../core/terms';
 import { type ApiError, getPage, removeDraft, saveAll, saveFiles } from './api';
-import { type Draft, freshDraft, openPage, type Saved } from './site';
+import { asChanges, baseOf, brokenIn, type Draft, freshDraft, openPage, type Saved } from './site';
 import type { Upload } from './images';
 
 /** The fields as they are now, edits included. */
 export function dataOf(d: Draft): FrontMatterData {
-  return Object.fromEntries(Object.entries({ ...parseFile(d.original).data, ...d.changes }).filter(([, v]) => v !== undefined));
+  return Object.fromEntries(Object.entries({ ...parseFile(baseOf(d)).data, ...d.changes }).filter(([, v]) => v !== undefined));
 }
 
 /** The files a save writes: the page and the new images it uses. */
 export function filesFor(site: Site, path: string, d: Draft, publishing: boolean): { text: string; files: FileChange[]; used: Upload[] } {
   const { config } = site;
+  const broken = brokenIn(d);
+  if (broken) {
+    throw new Error(`Line ${broken.line} has to be put right before this page can be saved: ${broken.text}.`);
+  }
   const changes = { ...d.changes };
-  const parsed = parseFile(d.original);
+  const parsed = parseFile(baseOf(d));
   if (config.autoUpdateDate && publishing && parsed.editable) {
     const modified = contentTypeFor(dataOf(d), path, config).fields.find((f) => f.type === 'datetime' && f.isModifiedDate);
     if (modified) {
       changes[modified.name] = formatDate(new Date(), parsed.data[modified.name], { format: modified.dateFormat || config.dateFormat, timezone: config.timezone });
     }
   }
-  const text = updateFile(d.original, changes, d.body, config);
+  const text = updateFile(baseOf(d), changes, d.body, config);
   // An image that was added and then removed from the text again isn't committed.
   const used = d.uploads.filter((u) => text.includes(basename(u.path)));
   return { text, used, files: [{ path, baseSha: d.sha, content: text }, ...used.map((u) => ({ path: u.path, baseSha: null, base64: u.base64 }))] };
@@ -55,14 +59,28 @@ export async function combine(site: Site, path: string, d: Draft): Promise<Combi
     // It was deleted elsewhere. What was written here is worth more: it is saved as a new file.
     return { theirs: { sha: '', text: '' }, clashes: [], draft: { ...d, sha: null } };
   }
-  const { body, clashes } = rebase(d.original, theirs.text, d.changes, d.body);
-  return { theirs, clashes, draft: { ...d, sha: theirs.sha, original: theirs.text, body } };
+  const mine = asChanges(d);
+  const { body, clashes } = rebase(d.original, theirs.text, mine.changes, d.body);
+  if (mine.raw !== undefined) {
+    // Front matter whose fields can't be told apart: one of the two has to be chosen.
+    return { theirs, clashes: clashes.includes(null) ? clashes : [...clashes, null], draft: d };
+  }
+  return { theirs, clashes, draft: { ...mine, sha: theirs.sha, original: theirs.text, body } };
 }
 
 /** The page after a save: what was written while it ran is kept, as the next change.
  *  `sent` is what was saved, `text` how the file is now, `mine` that without what others did. */
 export function afterSave(sent: Draft, now: Draft, sha: string, text: string, mine: string | null): Draft {
   const merged = mine !== null;
+  if (now.raw !== sent.raw) {
+    if (!merged) {
+      return { ...now, sha, original: text, raw: baseOf(now), stored: undefined, uploads: now.uploads.filter((u) => !sent.uploads.includes(u) || !text.includes(basename(u.path))) };
+    }
+    [sent, now] = [asChanges(sent), asChanges(now)];
+    if (sent.raw !== undefined || now.raw !== undefined) {
+      return now;
+    }
+  }
   if (now.body === sent.body && now.changes === sent.changes && now.uploads === sent.uploads) {
     return freshDraft(sha, text, now.revision + (merged ? 1 : 0));
   }
@@ -70,8 +88,8 @@ export function afterSave(sent: Draft, now: Draft, sha: string, text: string, mi
   const changes: FrontMatterData = {};
   for (const name of new Set([...Object.keys(now.changes), ...Object.keys(sent.changes)])) {
     // A field that was put back is no longer in the list, and is a change all the same.
-    const value = name in now.changes ? now.changes[name] : parseFile(now.original).data[name];
-    const typed = !sameValue(value, name in sent.changes ? sent.changes[name] : parseFile(sent.original).data[name]);
+    const value = name in now.changes ? now.changes[name] : parseFile(baseOf(now)).data[name];
+    const typed = !sameValue(value, name in sent.changes ? sent.changes[name] : parseFile(baseOf(sent)).data[name]);
     if (typed && !sameValue(value, saved[name])) {
       changes[name] = value;
     }

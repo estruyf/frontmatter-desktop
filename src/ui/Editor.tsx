@@ -1,6 +1,6 @@
 import { EditorView } from '@codemirror/view';
 import { type ReactNode, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Check, ChevronDown, Languages, ExternalLink, FolderOpen, FolderInput, History, MoreHorizontal, MoveHorizontal, Pencil, Play, Sparkles, Trash2, Undo2 } from 'lucide-react';
+import { BookOpen, Check, ChevronDown, Languages, Minimize2, ExternalLink, FolderOpen, FolderInput, History, MoreHorizontal, MoveHorizontal, Pencil, Play, Sparkles, Trash2, Undo2 } from 'lucide-react';
 import { folderFor } from '../core/config';
 import { createSlug, previewPath } from '../core/create';
 import { contentTypeFor, draftState, missingRequired } from '../core/fields';
@@ -27,13 +27,14 @@ import { filesIn } from './FolderMenu';
 import { HistoryDialog } from './HistoryDialog';
 import { checkUpload, type Images, ImagesContext, type Picked, toBase64 } from './images';
 import { show } from './found';
-import { MarkdownEditor } from './MarkdownEditor';
+import { MarkdownEditor, RawToggle, Steps } from './MarkdownEditor';
 import { MediaDialog } from './MediaDialog';
 import { type Move, MovePage } from './PageActions';
-import { replaceText, restore, TEXT, usePageHistory } from './pageHistory';
+import { HEAD, replaceText, restore, TEXT, usePageHistory } from './pageHistory';
 import { usePreferences } from './preferences';
 import { afterSave, combine, dataOf, dropDraft, filesFor, NAME_TAKEN } from './publish';
-import { type Draft, freshDraft as fresh, imageUrl, isDirty, isUnsaved, openPage, type SetDraft, type Saved, store, stored, draftText, withText } from './site';
+import { asChanges, baseOf, brokenIn, type Draft, freshDraft as fresh, imageUrl, isDirty, isUnsaved, openPage, type SetDraft, type Saved, store, stored, draftText, wholeText, withText, withWhole } from './site';
+import { RawEditor } from './RawEditor';
 import { foldersKey } from './remember';
 import { SiteFrame } from './SiteFrame';
 import { MediaInsert, SnippetDialog } from './SnippetsView';
@@ -192,11 +193,12 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
     setError(null);
     const dom = panes.current?.querySelector<HTMLElement>('.cm-editor');
     const text = dom && EditorView.findFromDOM(dom);
+    const back = (d: Draft) => restore(d, to, dates.filter((n) => !names.includes(n)), (p) => site.media.some((m) => m.path === p), names.includes(HEAD) ? site : undefined);
     if (text) {
-      replaceText(text, to.body);
+      replaceText(text, layout.raw && draftNow.current ? wholeText(back(draftNow.current), site) : to.body);
     }
-    setDraft(path, (d) => d && restore(d, to, dates.filter((n) => !names.includes(n)), (p) => site.media.some((m) => m.path === p)));
-    const fields = names.filter((n) => n !== TEXT);
+    setDraft(path, (d) => d && back(d));
+    const fields = names.filter((n) => n !== TEXT && n !== HEAD);
     if (fields.length === 0) {
       return;
     }
@@ -205,7 +207,7 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
       setTurn((n) => n + 1);
     }
     // It can be somewhere else than where someone looks.
-    if (fields.some((n) => !panes.current?.querySelector(`.page-heading [data-field="${CSS.escape(n)}"]`))) {
+    if (!layout.raw && fields.some((n) => !panes.current?.querySelector(`.page-heading [data-field="${CSS.escape(n)}"]`))) {
       setSide('fields');
     }
     requestAnimationFrame(() => requestAnimationFrame(() => fields.forEach((n, i) => {
@@ -291,7 +293,7 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
     return () => removeEventListener('keydown', onKey);
   }, [site.local]);
 
-  useAutosave(path, draft, auto && !!draft && isDirty(draft) && !saving && !clash && !error && !gone.current, () => (gone.current ? Promise.resolve() : saveNow.current()));
+  useAutosave(path, draft, auto && !!draft && isDirty(draft) && !brokenIn(draft) && !saving && !clash && !error && !gone.current, () => (gone.current ? Promise.resolve() : saveNow.current()));
 
   // While it saves nothing can be typed, which also takes the cursor away. It goes back after.
   const cursor = useRef<HTMLElement | null>(null);
@@ -304,7 +306,7 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
     }
   }, [saving]);
 
-  const parsed = useMemo(() => (draft ? parseFile(draft.original) : null), [draft?.original]); // eslint-disable-line react-hooks/exhaustive-deps
+  const parsed = useMemo(() => (draft ? parseFile(baseOf(draft)) : null), [draft?.original, draft?.raw]); // eslint-disable-line react-hooks/exhaustive-deps
   const data = useMemo(() => {
     const next: FrontMatterData = { ...parsed?.data, ...draft?.changes };
     Object.keys(next).forEach((k) => next[k] === undefined && delete next[k]);
@@ -331,6 +333,7 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
   }
 
   const type = contentTypeFor(data, path, config);
+  const broken = brokenIn(draft);
   const dirty = isDirty(draft);
   const unsaved = isUnsaved(draft, site);
   const locked = !site.canPush || !!saving;
@@ -470,7 +473,7 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
     const mine = merged ? filesFor(site, path, draft, true).text : null;
     const now = draftNow.current;
     setDraft(path, (d) => (d ? afterSave(draft, d, result.shas[path], text, mine) : fresh(result.shas[path], text)));
-    setSaved(now && (now.body !== draft.body || now.changes !== draft.changes || now.uploads !== draft.uploads) ? '' : result.warning || left || (site.local ? `Saved${merged ? together : '.'}` : `Published to ${site.branch}${merged ? together : '.'}`));
+    setSaved(now && (now.body !== draft.body || now.changes !== draft.changes || now.raw !== draft.raw || now.uploads !== draft.uploads) ? '' : result.warning || left || (site.local ? `Saved${merged ? together : '.'}` : `Published to ${site.branch}${merged ? together : '.'}`));
   };
 
   const keep = async (next: Draft, files: FileChange[], text: string, merged: boolean) => {
@@ -510,16 +513,18 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
     }
   };
 
-  const settle = (mine: boolean) => {
+  const settle = (choice: boolean) => {
     if (!clash) {
       return;
     }
     const { theirs } = clash;
-    update((d) =>
-      mine
-        ? { ...d, sha: theirs.sha, original: theirs.text, body: rebase(d.original, theirs.text, d.changes, d.body).body, revision: d.revision + 1 }
-        : { ...fresh(theirs.sha, theirs.text, d.revision + 1), stored: d.stored },
-    );
+    update((d) => {
+      if (!choice) {
+        return { ...fresh(theirs.sha, theirs.text, d.revision + 1), stored: d.stored };
+      }
+      const mine = asChanges(d);
+      return { ...mine, sha: theirs.sha, original: theirs.text, body: mine.raw === undefined ? rebase(d.original, theirs.text, mine.changes, d.body).body : d.body, revision: d.revision + 1 };
+    });
     setClash(null);
   };
 
@@ -558,6 +563,11 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
       const dom = panes.current?.querySelector<HTMLElement>('.cm-editor');
       const text = dom && EditorView.findFromDOM(dom);
       if (text) {
+        if (layout.raw) {
+          // There, the front matter comes before the text.
+          const before = text.state.doc.length - draft.body.length;
+          [from, to] = [from + before, to + before];
+        }
         const end = text.state.doc.length;
         text.dispatch({ selection: { anchor: Math.min(from, end), head: Math.min(to, end) }, effects: [EditorView.scrollIntoView(Math.min(from, end), { y: 'center' }), show.of({ from: Math.min(from, end), to: Math.min(to, end) })] });
         text.focus();
@@ -585,7 +595,7 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
   const fieldsOf = (fields: typeof type.fields) => (
     <Fields key={`${draft.revision} ${turn}`} fields={fields} among={type.fields} data={data} config={config} disabled={!site.canPush || still || !parsed.editable} onChange={setField} onGenerateSlug={slugTitle ? generateSlug : undefined} />
   );
-  const named = (names: string[] = []) => (names.length > 2 ? `${names.length} changes` : names.map((n) => (n === TEXT ? 'the text' : type.fields.find((f) => f.name === n)?.title || n)).join(' and '));
+  const named = (names: string[] = []) => (names.includes(HEAD) ? 'the front matter' : names.length > 2 ? `${names.length} changes` : names.map((n) => (n === TEXT ? 'the text' : type.fields.find((f) => f.name === n)?.title || n)).join(' and '));
   const summary = pages.find((p) => p.path === path && p.sha);
   const others = translationsOf(path, config).map((o) => ({ ...o, there: pages.some((p) => p.path === o.path) }));
   const isNew = draft.sha === null && !draft.stored;
@@ -601,9 +611,10 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
     setDraft(path, (d) => (isNew || d?.stored ? undefined : d && fresh(d.sha, d.original, d.revision + 1)));
   };
   const here = site.local?.platform === 'macos' ? 'this Mac' : 'this computer';
-  const status = saving || (auto ? (dirty ? (error || clash ? 'Not saved' : 'Saving…') : `Saved on ${here}`) : saved || (unsaved ? (localSaved ? 'Saved on this device' : 'Unsaved changes') : draft.stored ? 'Draft, not published yet' : ''));
+  const status = saving || (auto ? (dirty ? (error || clash || broken ? 'Not saved' : 'Saving…') : `Saved on ${here}`) : saved || (unsaved ? (localSaved ? 'Saved on this device' : 'Unsaved changes') : draft.stored ? 'Draft, not published yet' : ''));
+  const steps = { Undo: { what: named(past.undoes), run: past.undoes && past.undo }, Redo: { what: named(past.redoes), run: past.redoes && past.redo } };
   const width = two ? 'previewSide' : sideOf(view);
-  const what = [...Object.keys(draft.changes).map((k) => type.fields.find((f) => f.name === k)?.title || k), ...(draft.body !== parsed.body ? ['text'] : [])];
+  const what = [...Object.keys(draft.changes).map((k) => type.fields.find((f) => f.name === k)?.title || k), ...(draft.raw !== undefined ? ['front matter'] : []), ...(draft.body !== parseFile(draft.original).body ? ['text'] : [])];
   return (
     <FieldSiteContext value={fieldSite}>
     <ImagesContext value={images}>
@@ -648,7 +659,7 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
             <>
               {/* In a folder, saving writes the file. Publishing is a step of its own. */}
               {!auto && <button className="button primary" disabled={!dirty || locked || !!clash} onClick={() => void saveHere.current()}>Save</button>}
-              {online === false && (auto || !dirty) && <button className={auto ? 'button primary' : 'button'} disabled={!!clash} onClick={onPublish}>Publish this page</button>}
+              {online === false && (auto || !dirty) && <button className={auto ? 'button primary' : 'button'} disabled={!!clash || !!broken} onClick={onPublish}>Publish this page</button>}
               {online && !dirty && <span className="state online is-online"><Check size={15} aria-hidden /> Online</span>}
             </>
           ) : (
@@ -698,14 +709,21 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
         {/* Typing while a save to GitHub runs would be lost when the saved version comes back. */}
         <div ref={panes} className="panes" style={paneStyle(layout[width])} inert={still}>
           <section className="sheet" aria-label="Text">
-            <MarkdownEditor key={draft.revision} site={site} path={path} steps={{ Undo: { what: named(past.undoes), run: past.undoes && past.undo }, Redo: { what: named(past.redoes), run: past.redoes && past.redo } }} above={titleField && <div className="page-heading">{fieldsOf([titleField])}</div>} focus={view === 'focus'} onFocus={() => (view === 'focus' ? leaveFocus.current() : setView('focus'))} typing={layout.typewriter} onTyping={(typewriter) => setLayout({ typewriter })} formatted={layout.formatted} onFormatted={(formatted) => setLayout({ formatted })} value={draft.body} readOnly={!site.canPush} nonce={nonce} onChange={(body) => update((d) => ({ ...d, body }))} onMedia={(picked, insert) => {
+            {layout.raw ? (
+              <RawEditor value={wholeText(draft, site)} broken={broken} readOnly={!site.canPush} nonce={nonce} onChange={(text) => update((d) => withWhole(d, text, site))} tools={<>
+                <Steps steps={steps} />
+                <span className="grow" />
+                <RawToggle on onToggle={() => setLayout({ raw: false })} />
+                {view === 'focus' && <button className="ghost focus-toggle" aria-label="Leave focus" title="Leave focus (Esc)" onClick={() => leaveFocus.current()}><Minimize2 size={16} /></button>}
+              </>} />
+            ) : <MarkdownEditor key={draft.revision} site={site} path={path} onRaw={() => setLayout({ raw: true })} steps={steps} above={titleField && <div className="page-heading">{fieldsOf([titleField])}</div>} focus={view === 'focus'} onFocus={() => (view === 'focus' ? leaveFocus.current() : setView('focus'))} typing={layout.typewriter} onTyping={(typewriter) => setLayout({ typewriter })} formatted={layout.formatted} onFormatted={(formatted) => setLayout({ formatted })} value={draft.body} readOnly={!site.canPush} nonce={nonce} onChange={(body) => update((d) => ({ ...d, body }))} onMedia={(picked, insert) => {
               if (mediaSnippets.length > 0) {
                 setAdding((list) => [...list, { picked, insert }]);
               } else {
                 const alt = picked.meta?.alt || picked.meta?.caption;
                 insert(isVideo(picked.path) ? `[${alt || basename(picked.path)}](${picked.value.replace(/ /g, '%20')})` : imageMarkdown(picked.value, alt));
               }
-            }} onMakeSnippet={onSnippet} onSnippet={config.snippets.length > 0 || onSnippet ? (selection, insert) => setSnippet({ selection, insert }) : undefined} onAsk={ai.ready ? askAbout : undefined} title={share.title} onError={(m) => setError({ message: m, status: 0 } as ApiError)} />
+            }} onMakeSnippet={onSnippet} onSnippet={config.snippets.length > 0 || onSnippet ? (selection, insert) => setSnippet({ selection, insert }) : undefined} onAsk={ai.ready ? askAbout : undefined} title={share.title} onError={(m) => setError({ message: m, status: 0 } as ApiError)} />}
           </section>
 
           <Divider key={width} panes={panes} side={layout[width]} onChange={(side) => setLayout({ [width]: side })} />
@@ -731,7 +749,7 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
             {panel === 'preview' && <WritingPreview text={draft.body} mdx={/\.mdx$/i.test(path)} images={images} beside={panes} />}
             {/* Kept as well, so that it is still where it was scrolled to. */}
             <div className="side-body" hidden={panel !== 'fields'}>
-            {parsed.problem && <p className="notice">{parsed.problem}</p>}
+            {parsed.problem && <p className="notice">{broken ? `The fields are back once line ${broken.line} of the file is right: ${broken.text}.` : parsed.problem}{!layout.raw && site.canPush && draft && (parsed.kind === 'yaml' || parsed.kind === 'toml' || broken) && <> <button className="link" onClick={() => setLayout({ raw: true })}>Change it in the raw file</button></>}</p>}
             {(parsed.editable || Object.keys(parsed.data).length > 0) && (
               <>
                 {fieldsOf(usual)}

@@ -4,7 +4,7 @@ import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { Compartment, EditorState } from '@codemirror/state';
 import { EditorView, keymap, placeholder } from '@codemirror/view';
 import { tags as t } from '@lezer/highlight';
-import { Bold, Code, Heading1, Heading2, Heading3, Heading4, ChevronDown, Heading, Image, Italic, Link, List, ListChecks, ListOrdered, Minimize2, Redo2, Undo2, Minus, Plus, Quote, Sparkles, SquareCode, Strikethrough, Table, TextQuote, Type } from 'lucide-react';
+import { Bold, Code, Heading1, Heading2, Heading3, Heading4, ChevronDown, FileCode2, Heading, Image, Italic, Link, List, ListChecks, ListOrdered, Minimize2, Redo2, Undo2, Minus, Plus, Quote, Sparkles, SquareCode, Strikethrough, Table, TextQuote, Type } from 'lucide-react';
 import { type ReactNode, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import type { Site } from '../core/types';
 import { codeBlock, endTasks, insert, insertRule, insertTable, prefixLines, toList, wrap } from './formatting';
@@ -18,7 +18,7 @@ import { changeWithAi, InlineAi, inlineAi } from './InlineAi';
 import { offerInMenu } from './menu';
 import { writingStats } from './writing';
 
-const highlight = HighlightStyle.define([
+export const highlight = HighlightStyle.define([
   { tag: t.heading1, fontWeight: '700', fontSize: '1.5em' },
   { tag: t.heading2, fontWeight: '700', fontSize: '1.3em' },
   { tag: t.heading3, fontWeight: '700', fontSize: '1.12em' },
@@ -64,11 +64,19 @@ const readWork = (view: EditorView) => view.state.field(inlineAi);
 /** What is selected, or else the line with the cursor. */
 const passage = ({ state }: EditorView) => (state.selection.main.empty ? state.doc.lineAt(state.selection.main.head) : state.selection.main);
 
+export type PageSteps = Record<'Undo' | 'Redo', { what: string; run?: () => void }>;
+export const Steps = ({ steps }: { steps: PageSteps }) => ([['Undo', Undo2, 'Ctrl/Cmd+Z'], ['Redo', Redo2, 'Ctrl/Cmd+Shift+Z']] as const).map(([name, Icon, key]) => (
+  <button key={name} className="ghost" aria-label={name} title={`${name}${steps[name].what && `: ${steps[name].what}`} (${key})`} disabled={!steps[name].run} onMouseDown={(e) => e.preventDefault()} onClick={steps[name].run}><Icon size={17} /></button>
+));
+export const RawToggle = ({ on, onToggle }: { on: boolean; onToggle: () => void }) => (
+  <button className="ghost markdown-toggle" aria-pressed={on} title={on ? 'Go back to only the text' : 'Show the whole file, with the front matter, and change it by hand'} onMouseDown={(e) => e.preventDefault()} onClick={onToggle}><FileCode2 size={16} aria-hidden /> Raw</button>
+);
+
 interface Props {
   site: Site;
   path: string;
   /** What can be undone is about the whole page, so that is kept there. Without `run` there is nothing to do. */
-  steps: Record<'Undo' | 'Redo', { what: string; run?: () => void }>;
+  steps: PageSteps;
   /** Above the text, in the same column: the title of the page. */
   above?: ReactNode;
   focus: boolean;
@@ -79,6 +87,8 @@ interface Props {
   /** Show the text without its Markdown. */
   formatted: boolean;
   onFormatted: (formatted: boolean) => void;
+  /** Show the whole file. */
+  onRaw: () => void;
   value: string;
   readOnly: boolean;
   nonce: string;
@@ -97,7 +107,7 @@ interface Props {
 }
 
 /** Give the component a new key to replace the text from outside. */
-export function MarkdownEditor({ site, path, steps, above, focus, onFocus, typing, onTyping, formatted, onFormatted, value, readOnly, nonce, onChange, onError, onMedia, onSnippet, onMakeSnippet, onAsk, title }: Props) {
+export function MarkdownEditor({ site, path, steps, above, focus, onFocus, typing, onTyping, formatted, onFormatted, onRaw, value, readOnly, nonce, onChange, onError, onMedia, onSnippet, onMakeSnippet, onAsk, title }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const images = useImages();
@@ -334,9 +344,7 @@ export function MarkdownEditor({ site, path, steps, above, focus, onFocus, typin
     <>
       <div className="markdown-head">
         <div className="toolbar" role="toolbar" aria-label="Formatting">
-          {([['Undo', Undo2, 'Ctrl/Cmd+Z'], ['Redo', Redo2, 'Ctrl/Cmd+Shift+Z']] as const).map(([name, Icon, key]) => (
-            <button key={name} className="ghost" aria-label={name} title={`${name}${steps[name].what && `: ${steps[name].what}`} (${key})`} disabled={!steps[name].run} onMouseDown={(e) => e.preventDefault()} onClick={steps[name].run}><Icon size={17} /></button>
-          ))}
+          <Steps steps={steps} />
           <span className="tool-gap" aria-hidden />
           {more('Headings', ['Heading 1', 'Heading 2', 'Heading 3', 'Heading 4'], <><Heading size={17} aria-hidden /> <ChevronDown size={13} aria-hidden /></>)}
           {['Bold', 'Italic', 'Link', 'List', 'Quote'].map(common)}
@@ -347,6 +355,7 @@ export function MarkdownEditor({ site, path, steps, above, focus, onFocus, typin
           {more('More formatting', ['Numbered list', 'Task list', 'Strikethrough', 'Code', 'Code block', 'Table', 'Divider'], <><Plus size={17} aria-hidden /> <ChevronDown size={13} aria-hidden /></>)}
           <span className="grow" />
           <button className="ghost markdown-toggle" aria-pressed={!formatted} title={formatted ? 'Show the Markdown the text is written in' : 'Hide the Markdown, and see the text as it reads'} onMouseDown={(e) => e.preventDefault()} onClick={() => onFormatted(!formatted)}><Code size={16} aria-hidden /> Markdown</button>
+          <RawToggle on={false} onToggle={onRaw} />
           {focus && <button className="ghost focus-toggle" aria-label="Typewriter mode" title="Typewriter mode: the line you write stays in the middle, and the rest fades" aria-pressed={typing} onClick={() => onTyping(!typing)}><Type size={16} /></button>}
           {focus && <button className="ghost focus-toggle" aria-label="Leave focus" title="Leave focus (Esc)" onClick={onFocus}><Minimize2 size={16} /></button>}
         </div>

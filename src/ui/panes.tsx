@@ -25,6 +25,8 @@ interface Layout {
   typewriter: boolean;
   /** Show the text without its Markdown. */
   formatted: boolean;
+  /** Show the whole file, with its front matter. */
+  raw: boolean;
   /** Use the whole window, instead of a column in the middle. */
   wide: boolean;
   /** Width of the panel in pixels. One for the fields, the site and the chat, so that nothing
@@ -37,7 +39,7 @@ const MIN_TEXT = 360;
 const GAP = 28;
 
 export function useLayout() {
-  const [layout, setLayout] = useState<Layout>(() => ({ view: 'standard', before: 'standard', wide: false, side: null, previewSide: null, siteSide: null, typewriter: false, formatted: false, ...stored<Partial<Layout>>(KEY, {}) }));
+  const [layout, setLayout] = useState<Layout>(() => ({ view: 'standard', before: 'standard', wide: false, side: null, previewSide: null, siteSide: null, typewriter: false, formatted: false, raw: false, ...stored<Partial<Layout>>(KEY, {}) }));
   // Every tab has a view of its own. The widths are the same in all of them, so that nothing
   // moves when going from one to the other.
   useEffect(() => {

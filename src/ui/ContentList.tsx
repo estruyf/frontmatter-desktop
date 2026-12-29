@@ -153,7 +153,7 @@ interface Props {
 export function ContentList({ site, pages: files, query, onQuery, unsaved, offline, online, onOpen, onTab, onTranslate, onNew, canRun, onRun, onDeleted, onSaved, onChanged, onPins, onMoved }: Props) {
   const { q = '', folder = '', lang = '', tag = '', status = '', sort = 'date', by = '' } = query;
   const { filters } = site.config;
-  const [layout, setLayout] = useState<'cards' | 'list'>(() => stored('layout', 'list'));
+  const [layout, setLayout] = useState<'cards' | 'list'>(() => stored('layout', 'cards'));
   const [editing, setEditing] = useState(false);
   const [filtering, setFiltering] = useState(false);
   /** In the desktop app, the pages with the words in their text. */
