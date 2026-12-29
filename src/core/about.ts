@@ -31,6 +31,7 @@ export function readAbout(files: string[], texts: Record<string, string>, framew
     const name = framework.id === 'astro' ? 'site' : 'url';
     const code = files.map((f) => texts[f] ?? '').join('\n').replace(/^\s*\/\/.*$/gm, '');
     about.address = addressFrom(new RegExp(`\\b${name}\\s*:\\s*['"\`]([^'"\`]+)['"\`]`).exec(code)?.[1]);
+    about.languages = framework.id === 'astro' ? languagesInCode(code) : undefined;
     return about;
   }
   const inside = join(folder, 'archetypes')!;
@@ -42,6 +43,11 @@ export function readAbout(files: string[], texts: Record<string, string>, framew
   if (framework.id === 'hugo') {
     const content = get('contentdir');
     about.content = join(folder, typeof content === 'string' && content.trim() ? content.trim() : 'content') ?? undefined;
+    const languages = get('languages');
+    if (languages && typeof languages === 'object') {
+      const main = get('defaultcontentlanguage');
+      about.languages = languagesFrom(Object.entries(languages).sort(([, a], [, b]) => weight(a) - weight(b)).map(([code]) => code), typeof main === 'string' ? main : undefined);
+    }
     const links = get('permalinks');
     const page = links && typeof links === 'object' && 'page' in links && typeof links.page === 'object' ? links.page : links;
     about.permalinks = Object.fromEntries(Object.entries(page ?? {}).filter((e): e is [string, string] => typeof e[1] === 'string'));
@@ -51,6 +57,29 @@ export function readAbout(files: string[], texts: Record<string, string>, framew
     });
   }
   return about;
+}
+
+const weight = (v: unknown) => Number((v as { weight?: unknown } | null)?.weight) || Infinity;
+const languagesFrom = (codes: string[], main?: string): SiteAbout['languages'] => (codes.length > 1 ? { codes, ...(main && { main }) } : undefined);
+
+/** `i18n: { locales: ['en', { path: 'nl', codes: ['nl-BE'] }], defaultLocale: 'en' }` in the settings of Astro. */
+function languagesInCode(code: string): SiteAbout['languages'] {
+  const from = /\bi18n\s*:\s*\{/.exec(code);
+  const part = from ? code.slice(from.index, from.index + 4000) : '';
+  const start = /\blocales\s*:\s*\[/.exec(part);
+  if (!start) {
+    return undefined;
+  }
+  const rest = part.slice(start.index + start[0].length);
+  let depth = 1;
+  let end = 0;
+  while (end < rest.length && depth > 0) {
+    depth += rest[end] === '[' ? 1 : rest[end] === ']' ? -1 : 0;
+    end++;
+  }
+  // One with several codes goes by its path, which is what its folder is called.
+  const list = rest.slice(0, end - 1).replace(/\{[^}]*\}/g, (o) => /\bpath\s*:\s*(['"`][^'"`]+['"`])/.exec(o)?.[1] ?? '');
+  return languagesFrom([...list.matchAll(/['"`]([^'"`]+)['"`]/g)].map((m) => m[1]), /\bdefaultLocale\s*:\s*['"`]([^'"`]+)/.exec(part)?.[1]);
 }
 
 function readData(path: string, text: string): Record<string, unknown> {

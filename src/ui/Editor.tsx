@@ -1,11 +1,12 @@
 import { EditorView } from '@codemirror/view';
 import { type ReactNode, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Check, ExternalLink, FolderOpen, FolderInput, History, MoreHorizontal, MoveHorizontal, Pencil, Play, Sparkles, Trash2, Undo2 } from 'lucide-react';
+import { BookOpen, Check, ChevronDown, Languages, ExternalLink, FolderOpen, FolderInput, History, MoreHorizontal, MoveHorizontal, Pencil, Play, Sparkles, Trash2, Undo2 } from 'lucide-react';
 import { folderFor } from '../core/config';
 import { createSlug, previewPath } from '../core/create';
 import { contentTypeFor, draftState, missingRequired } from '../core/fields';
 import { frontMatterHead, parseFile, sameValue, updateFile } from '../core/frontmatter';
 import { imageMarkdown, imageValue, mediaFolders, resolveImage, uploadPath } from '../core/media';
+import { translationsOf } from '../core/move';
 import { basename, isUploadable, isVideo } from '../core/paths';
 import { rebase } from '../core/rebase';
 import { scriptsFor } from '../core/scripts';
@@ -28,7 +29,7 @@ import { checkUpload, type Images, ImagesContext, type Picked, toBase64 } from '
 import { show } from './found';
 import { MarkdownEditor } from './MarkdownEditor';
 import { MediaDialog } from './MediaDialog';
-import { MovePage } from './PageActions';
+import { type Move, MovePage } from './PageActions';
 import { replaceText, restore, TEXT, usePageHistory } from './pageHistory';
 import { usePreferences } from './preferences';
 import { afterSave, combine, dataOf, dropDraft, filesFor, NAME_TAKEN } from './publish';
@@ -76,11 +77,19 @@ interface Props {
   onReload?: () => void;
   /** A second page to read, in the place of the panel. */
   beside?: ReactNode;
+  /** Make a snippet, of this text when there is some. */
+  onSnippet?: (text: string) => void;
   onChooseBeside: () => void;
   onCloseBeside: () => void;
   /** Every page of the site, to rename this one or to move it. */
   pages: PageFile[];
-  onMoved: (from: string, to: string) => Promise<void>;
+  onMoved: (moves: Move[]) => Promise<void>;
+  /** Every page with changes that are not saved. */
+  unsavedPages: string[];
+  /** The same page in another language: to open, to read next to it, or to make. */
+  onOpen: (path: string) => void;
+  onBeside: (path: string) => void;
+  onTranslate: (path: string, to: string) => void;
   onBack: () => void;
   back: string;
   /** Whether the site shows this page as it is here. Null when it is not known, or there is no site online. */
@@ -90,7 +99,7 @@ interface Props {
   onPublish: () => void;
 }
 
-export function Editor({ site, page, checked, draft, localSaved, setDraft, setStored, onSaved, nonce, workspace, onRun, onGone, onReload, beside, onChooseBeside, onCloseBeside, pages, onMoved, onBack, back, online, neverOnline, onPublish }: Props) {
+export function Editor({ site, page, checked, draft, localSaved, setDraft, setStored, onSaved, nonce, workspace, onRun, onGone, onReload, beside, onSnippet, onChooseBeside, onCloseBeside, pages, onMoved, unsavedPages, onOpen, onBeside, onTranslate, onBack, back, online, neverOnline, onPublish }: Props) {
   const { config } = site;
   const { path } = page;
   const [error, setError] = useState<ApiError | null>(null);
@@ -578,6 +587,7 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
   );
   const named = (names: string[] = []) => (names.length > 2 ? `${names.length} changes` : names.map((n) => (n === TEXT ? 'the text' : type.fields.find((f) => f.name === n)?.title || n)).join(' and '));
   const summary = pages.find((p) => p.path === path && p.sha);
+  const others = translationsOf(path, config).map((o) => ({ ...o, there: pages.some((p) => p.path === o.path) }));
   const isNew = draft.sha === null && !draft.stored;
   const discard = () => {
     if (!confirm(isNew ? 'Throw away this new page?' : draft.stored ? 'Go back to the draft as you last saved it?' : 'Discard your changes to this file?')) {
@@ -605,6 +615,7 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
             <span aria-hidden className="muted">/</span>
             <span role="status" className={saved && !auto ? 'saved' : 'muted'}>{auto && !dirty && !saving && <Check size={15} aria-hidden />}{saved && auto && !/^Saved\.?$/.test(saved) ? saved : status}</span>
           </div>
+          {others.length > 0 && <LanguageMenu now={folderFor(path, config)!.locale!} others={others} canTranslate={site.canPush} {...{ onOpen, onBeside }} onTranslate={(to) => onTranslate(path, to)} />}
           <ViewSwitch view={view} views={views} two={two} onView={setView} />
           <details className="menu page-more" onClick={(e) => (e.target as HTMLElement).closest('button, a') && (e.currentTarget.open = false)} onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && (e.currentTarget.open = false)}>
             <summary className="ghost" aria-label="More for this page" title="More for this page"><MoreHorizontal size={18} /></summary>
@@ -694,7 +705,7 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
                 const alt = picked.meta?.alt || picked.meta?.caption;
                 insert(isVideo(picked.path) ? `[${alt || basename(picked.path)}](${picked.value.replace(/ /g, '%20')})` : imageMarkdown(picked.value, alt));
               }
-            }} onSnippet={config.snippets.length > 0 ? (selection, insert) => setSnippet({ selection, insert }) : undefined} onAsk={ai.ready ? askAbout : undefined} title={share.title} onError={(m) => setError({ message: m, status: 0 } as ApiError)} />
+            }} onMakeSnippet={onSnippet} onSnippet={config.snippets.length > 0 || onSnippet ? (selection, insert) => setSnippet({ selection, insert }) : undefined} onAsk={ai.ready ? askAbout : undefined} title={share.title} onError={(m) => setError({ message: m, status: 0 } as ApiError)} />
           </section>
 
           <Divider key={width} panes={panes} side={layout[width]} onChange={(side) => setLayout({ [width]: side })} />
@@ -758,7 +769,7 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
         </dialog>
 
         {snippet && (
-          <SnippetDialog snippets={config.snippets} config={config} selection={snippet.selection} action="Insert" onUse={snippet.insert} onClose={() => setSnippet(null)} onMedia={(preferred) => {
+          <SnippetDialog snippets={config.snippets} config={config} selection={snippet.selection} action="Insert" onUse={snippet.insert} onClose={() => setSnippet(null)} onNew={onSnippet && (() => onSnippet(snippet.selection.trim()))} onMedia={(preferred) => {
             const { insert, selection } = snippet;
             images.choose((picked) => setAdding((list) => [...list, { picked, insert, preferred, selection }]), true);
           }} />
@@ -806,7 +817,7 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
             <p>This removes <code>{path}</code>. {site.local ? 'The file is deleted from the folder on this computer.' : 'If your site deploys from this branch, the page goes offline. The file stays in the history of the repository.'}</p>
           </Confirm>
         )}
-        {moving && summary && <MovePage site={site} page={summarise(summary, site)} how={moving} pages={pages.map((p) => summarise(p, site))} onClose={() => setMoving(null)} onMoved={onMoved} />}
+        {moving && summary && <MovePage site={site} page={summarise(summary, site)} how={moving} pages={pages.map((p) => summarise(p, site))} unsaved={unsavedPages} onClose={() => setMoving(null)} onMoved={onMoved} />}
         {undoing && (
           <Confirm
             title={`Undo all changes to “${title}”?`}
@@ -841,5 +852,29 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
       </div>
     </ImagesContext>
     </FieldSiteContext>
+  );
+}
+
+interface LanguageProps {
+  now: string;
+  others: Array<{ code: string; locale: string; path: string; there: boolean }>;
+  canTranslate: boolean;
+  onOpen: (path: string) => void;
+  onBeside: (path: string) => void;
+  onTranslate: (to: string) => void;
+}
+
+function LanguageMenu({ now, others, canTranslate, onOpen, onBeside, onTranslate }: LanguageProps) {
+  const [there, missing] = [others.filter((o) => o.there), canTranslate ? others.filter((o) => !o.there) : []];
+  return (
+    <details className="menu page-language" onClick={(e) => (e.target as HTMLElement).closest('button') && (e.currentTarget.open = false)} onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && (e.currentTarget.open = false)}>
+      <summary className="ghost" aria-label={`Language: ${now}`} title="This page in other languages"><Languages size={16} aria-hidden /> <span>{now}</span> <ChevronDown size={14} aria-hidden /></summary>
+      <div>
+        {there.map((o) => <button key={o.code} onClick={() => onOpen(o.path)}><Languages size={16} aria-hidden /> Open in {o.locale}</button>)}
+        {there.map((o) => <button key={o.code} onClick={() => onBeside(o.path)}><BookOpen size={16} aria-hidden /> Read the {o.locale} one beside it</button>)}
+        {there.length > 0 && missing.length > 0 && <hr />}
+        {missing.map((o) => <button key={o.code} onClick={() => onTranslate(o.path)}><Languages size={16} aria-hidden /> Translate to {o.locale}…</button>)}
+      </div>
+    </details>
   );
 }

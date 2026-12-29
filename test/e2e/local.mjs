@@ -1554,7 +1554,15 @@ const scenarios = {
     const { page } = t;
     const prefs = () => JSON.parse(readFileSync(join(t.dataDir, 'ai.json'), 'utf8'));
     const until = async (test) => {
-      for (let i = 0; i < 50 && !test(); i++) {
+      // Read while it is written, the file is not whole yet.
+      const passes = () => {
+        try {
+          return test();
+        } catch {
+          return false;
+        }
+      };
+      for (let i = 0; i < 50 && !passes(); i++) {
         await page.waitForTimeout(100);
       }
       assert.ok(test());
@@ -1947,7 +1955,12 @@ const scenarios = {
     const actions = () => page.locator('.pages > li').filter({ hasText: 'Our country loaf' }).getByRole('button', { name: 'Actions', exact: true }).click();
     await actions();
     assert.match(await menu.getByRole('link', { name: 'Open on the website' }).getAttribute('href'), /^https:\/\/bakery\.example\/.*country-loaf\/?$/);
-    await menu.getByRole('button', { name: 'Start a translation in Dutch' }).click();
+    await menu.getByRole('button', { name: 'Translate to Dutch…' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Translate to Dutch' });
+    // Without an AI tool there is only the text to start with.
+    assert.equal(await dialog.getByRole('radio').count(), 2);
+    await dialog.getByRole('button', { name: 'Start writing' }).click();
+    await page.getByRole('complementary', { name: 'Second page' }).getByRole('heading', { name: 'Our country loaf' }).waitFor();
     await page.getByLabel('Title *').fill('Ons boerenbrood');
     await save(t);
     assert.match(read(t, 'content/journal/nl/country-loaf.md'), /Ons boerenbrood/);
@@ -2243,28 +2256,136 @@ const scenarios = {
     assert.match(read(t, LOAF), /Still here/);
   },
 
-  async 'review: snippets are renamed and deleted by name'(t) {
+  async 'build snippets: from a text to a page, without a code'(t) {
     const { page } = t;
     await tab(t, 'Snippets');
-    await page.getByRole('button', { name: 'Change or add' }).click();
-    const list = page.getByRole('list', { name: 'Snippets' });
-    await list.getByRole('button', { name: 'Captioned image' }).click();
+    await page.getByRole('button', { name: 'New snippet' }).click();
+    await page.screenshot({ path: `${OUT}snippet-start.png`, fullPage: true });
+    await page.getByRole('button', { name: /^Something of your own/ }).click();
+    // Nothing is said to be wrong before someone tries to save.
+    assert.equal(await page.getByRole('group', { name: 'Problems' }).count(), 0);
+    await page.getByRole('button', { name: 'Create', exact: true }).click();
+    await page.getByRole('group', { name: 'Problems' }).getByText('Give it a name.').waitFor();
+    await page.getByLabel('Name', { exact: true }).fill('Recipe card');
+    const text = page.getByRole('textbox', { name: 'Text', exact: true });
+    const add = page.getByRole('group', { name: 'Add something to fill in' });
+    const rows = page.getByRole('list', { name: 'To fill in' });
+    const tryIt = page.getByRole('complementary', { name: 'Try it' });
+    await text.click();
+    await page.keyboard.type('Bake it for 40');
+    // The words that are selected become what it starts with.
+    await page.keyboard.press('Shift+ArrowLeft');
+    await page.keyboard.press('Shift+ArrowLeft');
+    await add.getByRole('button', { name: 'Text', exact: true }).click();
+    await page.keyboard.type('Minutes');
+    await rows.getByRole('group', { name: 'Minutes' }).waitFor();
+    assert.equal(await rows.getByLabel('Starts with').inputValue(), '40');
+    assert.equal(await text.locator('.blank').innerText(), 'Minutes');
+    await text.click();
+    await page.keyboard.press('ControlOrMeta+End');
+    // A bracket next to it is only a bracket.
+    await page.keyboard.type(' minutes [');
+    await add.getByRole('button', { name: 'Choice' }).click();
+    await page.keyboard.type('Oven');
+    await page.getByLabel('To choose from').fill('hot\nvery hot');
+    await text.click();
+    await page.keyboard.press('ControlOrMeta+End');
+    await page.keyboard.type(']: ');
+    await add.getByRole('button', { name: 'Selected text' }).click();
+    // For who knows it: a code becomes a label as well.
+    await page.keyboard.type(' by [[baker]]');
+    await rows.getByRole('group', { name: 'baker' }).waitFor();
+    assert.deepEqual(await text.locator('.blank').allInnerTexts(), ['Minutes', 'Oven', 'Text', 'baker']);
+    // Backspace takes a label in one go, and it can be undone. What is done at once is one step.
+    await page.waitForTimeout(700);
+    await page.keyboard.press('Backspace');
+    assert.equal(await rows.getByRole('group', { name: 'baker' }).count(), 0);
+    await page.keyboard.press('ControlOrMeta+z');
+    await rows.getByRole('group', { name: 'baker' }).waitFor();
+    await rows.getByRole('button', { name: 'Take out baker' }).click();
+    await tryIt.getByLabel('Oven').selectOption('very hot');
+    await tryIt.getByLabel('Minutes').fill('45');
+    await tryIt.locator('.result').getByText('Bake it for 45 minutes [very hot]: The words you selected').waitFor();
+    await page.screenshot({ path: `${OUT}snippet-build.png`, fullPage: true });
+    // Another screen, and back: it is still there.
+    await tab(t, 'Tags');
+    await tab(t, 'Snippets');
+    assert.equal(await page.getByLabel('Name', { exact: true }).inputValue(), 'Recipe card');
+    await page.getByRole('button', { name: 'Create', exact: true }).click();
+    await page.getByRole('status').filter({ hasText: '“Recipe card” is saved' }).waitFor();
+    const made = parseJsonc(read(t, 'frontmatter.json'))['frontMatter.content.snippets']['Recipe card'];
+    assert.deepEqual(made.fields.map((f) => [f.name, f.title, f.type]), [['minutes', 'Minutes', 'string'], ['oven', 'Oven', 'choice'], ['selection', 'Text', 'string']]);
+    assert.match(read(t, 'frontmatter.json'), /\/\/ Shared with the VS Code extension/);
+    await tab(t, 'Pages');
+    await openLoaf(t);
+    await page.locator('.cm-content').click();
+    await page.keyboard.press('ControlOrMeta+End');
+    await page.keyboard.type('\n\nslowly');
+    await page.keyboard.press('Shift+Home');
+    await page.getByRole('button', { name: 'Insert snippet' }).click();
+    await page.getByRole('button', { name: /^Recipe card/ }).click();
+    await page.getByRole('dialog').getByLabel('Oven').selectOption('hot');
+    await page.getByRole('button', { name: 'Insert', exact: true }).click();
+    await page.waitForFunction(() => document.querySelector('.cm-content')?.textContent.includes('Bake it for 40 minutes [hot]: slowly'));
+  },
+
+  async 'build snippets: renamed, copied and deleted, and the rest of the file stays'(t) {
+    const { page } = t;
+    const all = () => parseJsonc(read(t, 'frontmatter.json'))['frontMatter.content.snippets'];
+    const before = all();
+    await tab(t, 'Snippets');
+    await page.getByRole('button', { name: 'Change Captioned image' }).click();
     const name = page.getByLabel('Name', { exact: true });
-    await name.click();
-    await name.press('ControlOrMeta+a');
-    // A name that is a number goes to the front of the file's list.
-    await page.keyboard.type('2');
-    await page.keyboard.type('nd image');
-    assert.equal(await name.inputValue(), '2nd image');
-    await list.getByRole('button', { name: '2nd image' }).waitFor();
-    assert.deepEqual((await list.getByRole('button').allInnerTexts()).sort(), ['2nd image', 'Tip', 'Video player']);
-    await list.getByRole('button', { name: 'Tip' }).click();
-    assert.equal(await name.inputValue(), 'Tip');
-    // Not finished: said, not a blank screen.
-    await page.getByLabel('Text', { exact: true }).fill('Hello [[#name]]');
-    await page.getByText('not closed').first().waitFor();
-    await page.getByRole('button', { name: 'Use a snippet' }).click();
-    await page.getByRole('button', { name: 'Change or add' }).waitFor();
+    await name.fill('Tip');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.getByRole('group', { name: 'Problems' }).getByText('There already is a snippet').waitFor();
+    await name.fill('2nd image');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.getByRole('button', { name: 'Change 2nd image' }).waitFor();
+    assert.deepEqual(all(), { Tip: before.Tip, '2nd image': before['Captioned image'], 'Video player': before['Video player'] });
+    await page.getByRole('button', { name: 'Change Tip' }).click();
+    await page.getByRole('button', { name: 'Make a copy' }).click();
+    assert.equal(await name.inputValue(), 'Tip copy');
+    await page.getByRole('button', { name: 'Create', exact: true }).click();
+    await page.getByRole('button', { name: 'Change Tip copy' }).click();
+    assert.deepEqual(all()['Tip copy'], before.Tip);
+    await page.getByRole('button', { name: 'Delete…' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click();
+    await page.getByRole('status').filter({ hasText: '“Tip copy” is deleted' }).waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Change Tip copy' }).count(), 0);
+    assert.deepEqual(all().Tip, before.Tip);
+  },
+
+  async 'build snippets: of the words that are selected in a page'(t) {
+    const { page } = t;
+    await openLoaf(t);
+    await page.locator('.cm-content').click();
+    await page.keyboard.press('ControlOrMeta+End');
+    await page.keyboard.type('\n\nMind the crust');
+    await page.keyboard.press('Shift+Home');
+    await page.getByRole('button', { name: 'Insert snippet' }).click();
+    await page.getByRole('button', { name: 'Make one of the selected text' }).click();
+    await page.getByRole('heading', { level: 1, name: 'New snippet' }).waitFor();
+    assert.equal(await page.getByRole('textbox', { name: 'Text', exact: true }).innerText(), 'Mind the crust');
+    // Not without a question: it is work already.
+    page.once('dialog', (d) => void d.accept());
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    await page.getByRole('button', { name: 'Change Tip' }).waitFor();
+    // The same from the menu of a right-click, without any AI.
+    await tab(t, 'Pages');
+    await openLoaf(t);
+    const crust = page.locator('.cm-line', { hasText: 'Mind the crust' });
+    await crust.click({ clickCount: 3 });
+    await crust.click({ button: 'right', position: { x: 20, y: 8 } });
+    await page.evaluate(() => { const at = window.frontMatterMenu.labels().indexOf('Make a snippet of this…'); window.frontMatterMenu.run(at); });
+    await page.getByRole('heading', { level: 1, name: 'New snippet' }).waitFor();
+    assert.equal(await page.getByRole('textbox', { name: 'Text', exact: true }).innerText(), 'Mind the crust');
+    page.once('dialog', (d) => void d.accept());
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    // An address from before still goes to the snippets.
+    await page.evaluate(() => history.pushState(null, '', location.href.replace(/view=snippets/, 'view=settings&panel=snippets')));
+    await page.reload();
+    await page.getByRole('heading', { level: 1, name: 'Snippets' }).waitFor();
   },
 
   async 'review: the code of a script stays while I look at another part'(t) {
@@ -2437,7 +2558,7 @@ const scenarios = {
     await line.dblclick();
     await page.waitForTimeout(300);
     await line.click({ button: 'right' });
-    assert.deepEqual(await label(), ['Change the selection with AI…', 'Ask AI about the selection']);
+    assert.deepEqual(await label(), ['Change the selection with AI…', 'Ask AI about the selection', 'Make a snippet of this…']);
     await page.keyboard.press('End');
     await line.click({ button: 'right' });
     await label();
@@ -2453,7 +2574,7 @@ const scenarios = {
     await page.keyboard.press('Shift+End');
     const chosen = await page.evaluate(() => getSelection().toString());
     await first.click({ button: 'right', position: { x: 60, y: 10 } });
-    assert.deepEqual(await label(), ['Change the selection with AI…', 'Ask AI about the selection']);
+    assert.deepEqual(await label(), ['Change the selection with AI…', 'Ask AI about the selection', 'Make a snippet of this…']);
     await run();
     await about.getByRole('listitem').nth(1).waitFor();
     await page.screenshot({ path: `${OUT}local-ask.png` });
@@ -2728,6 +2849,110 @@ const scenarios = {
     assert.equal(git(t.folder, 'status', '--porcelain').trim().split('\n').length, 2, 'no other file is touched');
   },
 
+  async 'languages: turned on, translated with AI, found in the list, and renamed together'(t) {
+    const { page } = t;
+    const menu = page.locator('.page-menu:popover-open');
+    const row = (name) => page.locator('.pages > li').filter({ hasText: name });
+    // A folder of a language is there already, so it is filled in.
+    write(t.folder, [['content/journal/nl/old.md', '---\ntitle: Oud brood\ndate: 2026-01-01\n---\n\nHoi.\n'], ['content/journal/fr/vieux.md', '---\ntitle: Vieux pain\ndate: 2026-01-01\n---\n\nSalut.\n']]);
+    await page.reload();
+    await tab(t, 'Site settings');
+    await part(t, 'Languages');
+    const start = page.getByRole('region', { name: 'Write in more languages' });
+    await start.getByText('There are folders for').waitFor();
+    assert.equal(await start.getByRole('button', { name: 'Turn on' }).isDisabled(), true);
+    await start.getByLabel('You write in').selectOption('English');
+    await page.screenshot({ path: `${OUT}local-languages-start.png` });
+    await start.getByRole('button', { name: 'Turn on' }).click();
+    const list = page.getByRole('list', { name: 'Languages', exact: true });
+    assert.match(await list.getByRole('listitem').first().innerText(), /English[\s\S]*Main language/);
+    assert.match(await list.getByRole('listitem').filter({ hasText: 'Dutch' }).innerText(), /1 page/);
+    // One by its code, one gone, and the folder of another.
+    await list.getByRole('button', { name: 'Delete French' }).click();
+    await page.getByLabel('Add a language').selectOption('Another one…');
+    await page.getByLabel('Code of the language').fill('de-at');
+    await page.getByRole('button', { name: /^Use German/ }).click();
+    await list.getByLabel(/^Folder of German/).fill('at');
+    await page.screenshot({ path: `${OUT}local-languages.png` });
+    await page.getByRole('region', { name: 'Unsaved settings' }).getByRole('button', { name: 'Save…' }).click();
+    await page.getByRole('dialog', { name: 'Save the settings' }).getByRole('button', { name: 'Save', exact: true }).click();
+    await page.getByRole('region', { name: 'Unsaved settings' }).waitFor({ state: 'detached' });
+    const settings = parseJsonc(read(t, 'frontmatter.json'));
+    assert.deepEqual(settings['frontMatter.content.i18n'].map((l) => [l.locale, l.path]), [['en', ''], ['nl', 'nl'], ['de-AT', 'at']]);
+    assert.ok(settings['frontMatter.content.pageFolders'].every((f) => f.defaultLocale === 'en'));
+    assert.match(read(t, 'frontmatter.json'), /Shared with the VS Code extension/, 'comments stay');
+
+    // The list: what is in a language, and what is not yet.
+    await tab(t, 'Pages');
+    await page.getByLabel('Language', { exact: true }).selectOption('In Dutch');
+    await row('Oud brood').waitFor();
+    assert.equal(await page.locator('.pages > li').count(), 1);
+    await page.getByLabel('Language', { exact: true }).selectOption('Not in Dutch yet');
+    await row('Our country loaf').waitFor();
+    await page.screenshot({ path: `${OUT}local-languages-list.png` });
+    await row('Our country loaf').getByRole('button', { name: 'Translate to Dutch' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Translate to Dutch' });
+    assert.equal(await dialog.getByRole('radio', { name: /with AI/ }).isChecked(), true);
+    await page.screenshot({ path: `${OUT}local-translate.png` });
+    await dialog.getByRole('button', { name: 'Translate', exact: true }).click();
+    await page.getByRole('complementary', { name: 'Second page' }).getByRole('heading', { name: 'Our country loaf' }).waitFor();
+    assert.equal(await page.getByLabel('Title *').inputValue(), 'NL Our country loaf, step by step');
+    await save(t);
+    await page.screenshot({ path: `${OUT}local-translated.png` });
+    const made = read(t, 'content/journal/nl/country-loaf.md');
+    assert.match(made, /title: "?NL Our country loaf/);
+    assert.match(made, /\n---\n\nNL /);
+    assert.doesNotMatch(read(t, LOAF), /NL /);
+
+    // From one to the other at the top of the page.
+    await page.getByLabel('Language: Dutch').click();
+    await page.getByRole('button', { name: 'Open in English' }).click();
+    await page.getByLabel('Language: English').click();
+    await page.getByRole('button', { name: /^Translate to German/ }).waitFor();
+    await page.screenshot({ path: `${OUT}local-language-menu.png` });
+    await page.keyboard.press('Escape');
+
+    // The two stay a pair when one gets another name.
+    await page.getByRole('button', { name: 'Pages', exact: true }).click();
+    await page.getByLabel('Language', { exact: true }).selectOption('In English');
+    await row('Our country loaf').getByRole('button', { name: 'Actions', exact: true }).click();
+    await menu.getByRole('button', { name: 'Rename…' }).click();
+    const rename = page.getByRole('dialog', { name: /^Rename/ });
+    await rename.getByLabel('File name').fill('farm-loaf');
+    assert.equal(await rename.getByRole('checkbox', { name: 'Rename it in Dutch too' }).isChecked(), true);
+    await rename.getByRole('button', { name: 'Rename', exact: true }).click();
+    await rename.waitFor({ state: 'detached' });
+    assert.ok(existsSync(join(t.folder, 'content/journal/farm-loaf.md')) && existsSync(join(t.folder, 'content/journal/nl/farm-loaf.md')));
+    assert.ok(!existsSync(join(t.folder, 'content/journal/nl/country-loaf.md')));
+
+    // A new page asks for the language apart from the folder.
+    await page.getByLabel('Language', { exact: true }).selectOption('In Dutch');
+    await page.getByRole('button', { name: 'New page' }).first().click();
+    const fresh = page.getByRole('dialog', { name: 'New page' });
+    await fresh.getByLabel('What is it called?').fill('Nieuw brood');
+    assert.equal(await fresh.getByRole('radio', { name: 'Dutch' }).isChecked(), true);
+    await fresh.getByText('content/journal/nl/').waitFor();
+    await page.screenshot({ path: `${OUT}local-languages-new.png` });
+    await fresh.getByRole('radio', { name: 'English' }).check();
+    assert.doesNotMatch(await fresh.locator('code').innerText(), /\/nl\//);
+  },
+
+  async 'languages: a translation that is cut off is not made, and unsaved words go along'(t) {
+    const { page } = t;
+    await openLoaf(t);
+    await append(t, '\n\ncut-off');
+    await page.getByLabel('Language: English').click();
+    await page.getByRole('button', { name: 'Translate to Dutch…' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Translate to Dutch' });
+    await dialog.getByRole('button', { name: 'Translate', exact: true }).click();
+    await dialog.getByRole('alert').filter({ hasText: 'not a whole translation' }).waitFor();
+    await dialog.getByRole('radio', { name: /original text/ }).check();
+    await dialog.getByRole('button', { name: 'Start writing' }).click();
+    await page.getByLabel('Language: Dutch').waitFor();
+    await save(t);
+    assert.match(read(t, 'content/journal/nl/country-loaf.md'), /cut-off/);
+  },
+
   async 'tags: rename, merge, delete and add to the list'(t) {
     const { page } = t;
     const DB = '.frontmatter/database/taxonomyDb.json';
@@ -2765,6 +2990,70 @@ const scenarios = {
     await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
     await page.getByRole('dialog').getByText(/Save your changes first/).waitFor();
     assert.equal(read(t, LOAF), before);
+  },
+
+  async 'tags: the ones not in the list, new ones, and a kind of my own'(t) {
+    const { page } = t;
+    const db = () => JSON.parse(read(t, '.frontmatter/database/taxonomyDb.json')).taxonomy;
+    write(t.folder, [['content/journal/extra.md', '---\ntitle: Extra\ndate: 2026-01-01\ntags: [sourdough, crumb, crust]\n---\n\nHi.\n']]);
+    await page.reload();
+    await tab(t, 'Tags');
+    const names = page.locator('.terms .page-title');
+    const status = page.locator('.list-head').getByRole('status');
+    const kinds = page.getByRole('group', { name: 'Kind' });
+    await page.getByRole('button', { name: /^Not in the list/ }).click();
+    await page.waitForFunction(() => document.querySelectorAll('.terms li').length === 2);
+    assert.deepEqual(await names.allInnerTexts(), ['crumb', 'crust']);
+    await page.screenshot({ path: `${OUT}local-tags-missing.png` });
+    await page.getByRole('button', { name: 'Add all 2 to the list' }).click();
+    await status.getByText('2 are in the list now.').waitFor();
+    assert.ok(['crumb', 'crust'].every((n) => db().tags.includes(n)));
+    assert.equal(await page.getByRole('button', { name: /^Not in the list/ }).count(), 0);
+    // One that is searched for and isn't there.
+    await page.getByRole('searchbox', { name: 'Search tags' }).fill('spelt');
+    await page.getByRole('button', { name: 'Add it', exact: true }).click();
+    let dialog = page.getByRole('dialog', { name: 'Add tags' });
+    assert.equal(await dialog.getByLabel('Names').inputValue(), 'spelt');
+    await dialog.getByLabel('Names').fill('spelt, rye\nmalt');
+    await dialog.getByText('In the list already: rye.').waitFor();
+    await dialog.getByRole('button', { name: 'Add 2' }).click();
+    await dialog.waitFor({ state: 'detached' });
+    assert.ok(db().tags.includes('spelt') && db().tags.filter((n) => n === 'rye').length === 1);
+    // Categories can start from nothing.
+    await kinds.getByRole('button', { name: /^Categories/ }).click();
+    await page.getByRole('button', { name: 'Add categories' }).click();
+    dialog = page.getByRole('dialog', { name: 'Add categories' });
+    await dialog.getByLabel('Names').fill('Bread');
+    await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+    await status.getByText('“Bread” is in the list now.').waitFor();
+    assert.deepEqual(db().categories, ['Bread']);
+    // A kind of my own gets a field in the pages.
+    await kinds.getByRole('button', { name: 'Your own kind' }).click();
+    dialog = page.getByRole('dialog', { name: 'Add your own kind' });
+    await dialog.getByLabel('Name', { exact: true }).fill('Tags');
+    await dialog.getByRole('checkbox', { name: 'post' }).waitFor();
+    // The type has a field for tags already.
+    assert.equal(await dialog.getByRole('checkbox', { name: /^post/ }).isDisabled(), true);
+    await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+    await dialog.getByText('There already is a “Tags”.').waitFor();
+    await dialog.getByLabel('Name', { exact: true }).fill('Bake series');
+    await dialog.getByLabel('What there is to choose from').fill('Rye week\nSummer');
+    await page.screenshot({ path: `${OUT}local-tags-kind.png` });
+    await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+    await status.getByText('“Bake series” is made.').waitFor();
+    assert.deepEqual((await names.allInnerTexts()).sort(), ['Rye week', 'Summer']);
+    await page.getByRole('button', { name: 'Add to Bake series' }).click();
+    await page.getByRole('dialog').getByLabel('Names').fill('Autumn');
+    await page.getByRole('dialog').getByRole('button', { name: 'Add', exact: true }).click();
+    await status.getByText('“Autumn” is in the list now.').waitFor();
+    const settings = read(t, 'frontmatter.json');
+    assert.match(settings, /\/\/ Shared with the VS Code extension/);
+    const all = parseJsonc(settings);
+    assert.deepEqual(all['frontMatter.taxonomy.customTaxonomy'], [{ id: 'Bake series', options: ['Autumn', 'Rye week', 'Summer'] }]);
+    assert.deepEqual(all['frontMatter.taxonomy.contentTypes'][0].fields.at(-1), { title: 'Bake series', name: 'bakeSeries', type: 'taxonomy', taxonomyId: 'Bake series' });
+    await tab(t, 'Pages');
+    await openLoaf(t);
+    await page.getByText('Bake series', { exact: true }).first().waitFor();
   },
 
   async 'palette: go to a page, a setting and a new page'(t) {
@@ -3400,6 +3689,13 @@ const options = {
   'ask: the line or the selection under a right-click goes to the chat': { ai: true },
   'look: sees what others published, unless that is turned off': { remote: true },
   'start: get a site from another place': { remote: true },
+  'languages: turned on, translated with AI, found in the list, and renamed together': { ai: true },
+  'languages: a translation that is cut off is not made, and unsaved words go along': {
+    ai: true,
+    patch: (text) => text
+      .replace('"path": "[[workspace]]/content/journal",', '"path": "[[workspace]]/content/journal", "defaultLocale": "en",')
+      .replace('{', '{ "frontMatter.content.i18n": [{ "locale": "en", "title": "English" }, { "locale": "nl", "title": "Dutch", "path": "nl" }],'),
+  },
   'actions: other languages, and the page on the website': {
     patch: (text) => text
       .replace('"path": "[[workspace]]/content/journal",', '"path": "[[workspace]]/content/journal", "defaultLocale": "en", "locales": [{ "locale": "en", "title": "English" }, { "locale": "nl", "title": "Dutch", "path": "nl" }],')

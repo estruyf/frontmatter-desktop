@@ -111,6 +111,10 @@ export function typesFor(folder: PageFolder, config: SiteConfig): ContentType[] 
   return allowed.length > 0 ? allowed : usable;
 }
 
+/** `{{locale}}`, or `{{locale|ignore:en,nl}}` for nothing in those languages. */
+const localePlaceholders = (text: string, folder: PageFolder | undefined) =>
+  text.replace(/{{\s*locale\s*(?:\|\s*ignore:([^}]*))?}}/g, (_, ignore = '') => (String(ignore).split(',').some((l) => l.trim() === folder?.language) ? '' : (folder?.language ?? '')));
+
 /** What a page is named after: its title, with the prefix the settings ask for. Throws when
  *  that gives no name. `is`: a page that is there already, which keeps its date and number. */
 export function nameFor(title: string, folder: PageFolder, type: ContentType, config: SiteConfig, siblings: string[], is?: { name: string; date: Date | null; data: FrontMatterData }): string {
@@ -137,7 +141,7 @@ export function nameFor(title: string, folder: PageFolder, type: ContentType, co
     return String(count + 1).padStart(Number(zeros ?? 3), '0');
   });
   const date = is?.date ?? undefined;
-  prefix = ownPlaceholders(prefix, config);
+  prefix = localePlaceholders(ownPlaceholders(prefix, config), folder);
   prefix = datePlaceholders(timePlaceholders(is ? fieldPlaceholders(prefix, is.data, config) : prefix, config, undefined, date), config, date);
   if (prefix.includes('{{')) {
     throw new Error(`The file prefix "${prefix}" uses a placeholder that only works in VS Code.`);
@@ -255,7 +259,8 @@ export function previewPath(path: string, data: FrontMatterData, type: ContentTy
     base = timePlaceholders(ownPlaceholders(base, config), config)
       .replace(/{{pathToken\.relPath}}/g, () => inFolder)
       .replace(/{{pathToken\.(\d+)}}/g, (_, i: string) => tokens[Number(i)] ?? '')
-      .replace(/{{locale(?:\.\w+)?}}/g, () => folder?.locale ?? '');
+      .replace(/{{locale\.\w+}}/g, () => folder?.locale ?? '');
+    base = localePlaceholders(base, folder);
     base = datePlaceholders(fieldPlaceholders(base, data, config), config, date ?? undefined);
     if (isIndex && slug && base.replace(/\/$/, '').endsWith(slug)) {
       slug = '';

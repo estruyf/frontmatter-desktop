@@ -5,6 +5,7 @@
 
 import { isTimeZone } from './dates';
 import { parse as parseJsonc, type ParseError } from 'jsonc-parser';
+import { languageName } from './languages';
 import type { ContentType, DataFile, DataFolder, Field, PageFolder, Platform, Schema, Script, SiteConfig, Snippet } from './types';
 import { basename, dirname, globToRegExp, isInside, join } from './paths';
 
@@ -396,7 +397,7 @@ function pageFolders(list: Raw[], i18n: Raw[], root: string, notices: string[]):
     }
     for (const l of locales) {
       if (l.locale === f.defaultLocale || l.path) {
-        out.push({ ...folder, locale: l.title || l.locale, path: join(path, l.path ?? '') ?? path, ...(l.locale !== f.defaultLocale && { translation: true }) });
+        out.push({ ...folder, locale: l.title || languageName(l.locale) || l.locale, language: l.locale, source: path, path: join(path, l.path ?? '') ?? path, ...(l.locale !== f.defaultLocale && { translation: true }) });
       }
     }
   }

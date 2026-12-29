@@ -86,8 +86,10 @@ interface Props {
   onError: (message: string) => void;
   /** Put an image or video in the text, in the way the site wants it. */
   onMedia: (picked: Picked, insert: (text: string) => void) => void;
-  /** Absent when the site has no snippets. */
+  /** Absent when there are none, and none can be made. */
   onSnippet?: (selection: string, insert: (text: string) => void) => void;
+  /** Make a snippet of this text. */
+  onMakeSnippet?: (text: string) => void;
   /** Ask the AI tool about a piece of the text. Absent when there is no tool. */
   onAsk?: (text: string) => void;
   /** The title of the page, for the AI tool. */
@@ -95,7 +97,7 @@ interface Props {
 }
 
 /** Give the component a new key to replace the text from outside. */
-export function MarkdownEditor({ site, path, steps, above, focus, onFocus, typing, onTyping, formatted, onFormatted, value, readOnly, nonce, onChange, onError, onMedia, onSnippet, onAsk, title }: Props) {
+export function MarkdownEditor({ site, path, steps, above, focus, onFocus, typing, onTyping, formatted, onFormatted, value, readOnly, nonce, onChange, onError, onMedia, onSnippet, onMakeSnippet, onAsk, title }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const images = useImages();
@@ -114,9 +116,9 @@ export function MarkdownEditor({ site, path, steps, above, focus, onFocus, typin
   const text = useDeferredValue(value);
   const { headings, words, minutes } = useMemo(() => writingStats(text), [text]);
   // The view outlives renders, so its handlers read the latest props from here.
-  const latest = useRef({ onChange, onError, onMedia, images, onSnippet, onAsk });
+  const latest = useRef({ onChange, onError, onMedia, images, onSnippet, onMakeSnippet, onAsk });
   useEffect(() => {
-    latest.current = { onChange, onError, onMedia, images, onSnippet, onAsk };
+    latest.current = { onChange, onError, onMedia, images, onSnippet, onMakeSnippet, onAsk };
   });
   const initial = useRef({ value, nonce, readOnly });
   const typingMode = useRef(new Compartment());
@@ -213,7 +215,8 @@ export function MarkdownEditor({ site, path, steps, above, focus, onFocus, typin
               }
             },
             contextmenu: (e, v) => {
-              if (!latest.current.onAsk) {
+              const { onAsk: ask, onMakeSnippet: make } = latest.current;
+              if (!ask && !make) {
                 return;
               }
               const chosen = before ?? v.state.selection.main;
@@ -228,14 +231,17 @@ export function MarkdownEditor({ site, path, steps, above, focus, onFocus, typin
               }
               const { from, to } = selected ? chosen : v.state.doc.lineAt(at);
               const text = v.state.sliceDoc(from, to).trim();
-              if (!v.state.readOnly) {
+              if (ask && !v.state.readOnly) {
                 offerInMenu(selected ? 'Change the selection with AI…' : text ? 'Change this line with AI…' : 'Write here with AI…', () => changeWithAi(v, { from, to }));
               }
-              if (text) {
+              if (ask && text) {
                 offerInMenu(selected ? 'Ask AI about the selection' : 'Ask AI about this line', () => {
                   v.dispatch({ effects: show.of({ from, to }) });
                   latest.current.onAsk?.(text);
                 });
+              }
+              if (selected && text && make) {
+                offerInMenu('Make a snippet of this…', () => make(text));
               }
             },
           }),

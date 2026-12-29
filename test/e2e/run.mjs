@@ -626,7 +626,7 @@ const scenarios = {
     assert.match(text, /\/\/ Shared with the VS Code extension/);
   },
 
-  async 'settings: folders, snippets and general'(t) {
+  async 'settings: folders and general'(t) {
     const { page, github } = t;
     github.push('content/recipes/rye.md', '---\ntitle: Rye bread\nhours: 12\n---\n\nSlow.');
     await page.reload();
@@ -639,17 +639,6 @@ const scenarios = {
     await folder.getByLabel('Title').fill('Our recipes');
     await page.getByLabel('File names start with').selectOption('none');
     await page.screenshot({ path: `${OUT}settings-folders.png`, fullPage: true });
-    await tab(t, 'Snippets');
-    await page.getByRole('button', { name: 'Change or add' }).click();
-    await page.getByRole('button', { name: 'Add', exact: true }).click();
-    await page.getByLabel('Name', { exact: true }).fill('Tip');
-    await page.getByText('There already is a snippet with this name').waitFor();
-    await page.getByLabel('Name', { exact: true }).fill('Quote');
-    await page.getByLabel('Text', { exact: true }).fill('> [[&selection]]\n>\n> [[who');
-    await page.getByText('has a placeholder that is not closed').waitFor();
-    await page.getByLabel('Text', { exact: true }).fill('> [[&selection]]\n>\n> [[who]]');
-    await page.getByText('who: asked for as a line of text').waitFor();
-    await page.screenshot({ path: `${OUT}settings-snippets.png`, fullPage: true });
     await tab(t, 'Site settings');
     await part(t, 'Basics');
     await page.getByLabel('Address of the site').fill('https://bakery.example');
@@ -662,15 +651,35 @@ const scenarios = {
     await page.getByRole('status').filter({ hasText: 'Saved to main' }).waitFor();
     assert.equal(github.history()[0].message, 'Add recipes');
     const text = String(github.read('frontmatter.json'));
-    for (const part of [/"title": "Our recipes"/, /"filePrefix": ""/, /"Quote"/, /"frontMatter\.website\.host": "https:\/\/bakery\.example"/, /"frontMatter\.taxonomy\.seoTitleLength": 50/, /"name": "hours"/]) {
+    for (const part of [/"title": "Our recipes"/, /"filePrefix": ""/, /"frontMatter\.website\.host": "https:\/\/bakery\.example"/, /"frontMatter\.taxonomy\.seoTitleLength": 50/, /"name": "hours"/]) {
       assert.match(text, part);
     }
     assert.match(text, /"frontMatter\.content\.autoUpdateDate": false,\n/);
-    await tab(t, /^Snippets/);
-    await page.getByRole('button', { name: /Quote/ }).waitFor();
     await tab(t, /^Pages/);
     await page.getByRole('button', { name: /Rye bread/ }).click();
     await page.getByRole('spinbutton', { name: 'Hours' }).waitFor();
+  },
+
+  async 'languages: turned on, and a page to translate by hand'(t) {
+    const { page, github } = t;
+    await tab(t, 'Site settings');
+    await part(t, 'Languages');
+    const start = page.getByRole('region', { name: 'Write in more languages' });
+    await start.getByLabel('You write in').selectOption('English');
+    await start.getByLabel('Translate to').selectOption('Dutch');
+    await start.getByRole('button', { name: 'Turn on' }).click();
+    await page.getByRole('button', { name: 'Save…' }).click();
+    await page.getByRole('dialog', { name: 'Save the settings' }).getByRole('button', { name: /^Save to/ }).click();
+    await page.getByRole('region', { name: 'Unsaved settings' }).waitFor({ state: 'detached' });
+    assert.match(String(github.read('frontmatter.json')), /"locale": "nl"/);
+    await tab(t, 'Pages');
+    await page.locator('.pages > li').filter({ hasText: 'Our country loaf' }).getByRole('button', { name: 'Translate to Dutch' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Translate to Dutch' });
+    assert.equal(await dialog.getByRole('radio', { name: /AI/ }).count(), 0);
+    await dialog.getByRole('radio', { name: /empty text/ }).check();
+    await dialog.getByRole('button', { name: 'Start writing' }).click();
+    await page.getByLabel('Language: Dutch').waitFor();
+    assert.equal(await page.getByLabel('Title *').inputValue(), 'Our country loaf, step by step');
   },
 
   async 'settings: from other files are shown, and Front Matter’s own form can be taken over'(t) {
@@ -1155,6 +1164,22 @@ const scenarios = {
     page.once('dialog', (d) => d.dismiss());
     await page.getByRole('button', { name: 'Opening hours' }).click();
     assert.equal(await page.getByLabel('Name').inputValue(), 'Samuel');
+  },
+
+  async 'snippets: made with a button, saved to GitHub'(t) {
+    const { page, github } = t;
+    await tab(t, 'Snippets');
+    await page.getByRole('button', { name: 'New snippet' }).click();
+    await page.getByRole('button', { name: /^Quote/ }).click();
+    await page.getByRole('complementary', { name: 'Try it' }).getByLabel('Who said it').fill('Ada');
+    await page.getByRole('complementary', { name: 'Try it' }).locator('blockquote').getByText('Ada').waitFor();
+    await page.screenshot({ path: `${OUT}snippet-build-web.png`, fullPage: true });
+    await page.getByRole('button', { name: 'Save to main' }).click();
+    await page.getByRole('status').filter({ hasText: '“Quote” is saved' }).waitFor();
+    assert.equal(github.history()[0].message, 'Add the snippet Quote');
+    assert.deepEqual(github.history()[0].files, ['frontmatter.json']);
+    assert.match(String(github.read('frontmatter.json')), /"Quote": \{\n[\s\S]*"> \[\[&selection\]\]"/);
+    await page.getByRole('button', { name: 'Change Quote' }).waitFor();
   },
 
   async 'snippets: fill in and insert'(t) {
@@ -1805,6 +1830,8 @@ const scenarios = {
     await tab(t, 'Tags');
     await page.screenshot({ path: `${OUT}taxonomy.png` });
     assert.match(await page.locator('.terms li').first().innerText(), /sourdough\s+2 pages/);
+    // Changing the lists is for the app on a computer.
+    assert.equal(await page.getByRole('button', { name: /^Add |Your own kind/ }).count(), 0);
     await page.getByRole('button', { name: /^starter/ }).click();
     await page.getByRole('heading', { name: 'Pages', level: 1 }).waitFor();
     assert.equal(await page.locator('.pages li').count(), 1);

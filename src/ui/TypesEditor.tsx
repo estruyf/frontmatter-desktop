@@ -7,6 +7,7 @@ import { parseFile } from '../core/frontmatter';
 import { fieldsFromPages, missingFields } from '../core/infer';
 import { dirname, join } from '../core/paths';
 import { addTo, setAt } from '../core/jsonc';
+import { languagesOf } from '../core/languages';
 import { ownFolders, ownTypes, plainPath, type Raw, readSettings, removeType, renameType, TYPES, usesOfType } from '../core/settings';
 import { type Suggestion, suggestFolders, typeFor } from '../core/setup';
 import type { ContentType, Field, FrontMatterData, SettingsInfo, Site } from '../core/types';
@@ -37,7 +38,6 @@ export interface PanelProps {
 export interface Elsewhere {
   types: ContentType[];
   folders: Site['config']['folders'];
-  snippets: Site['config']['snippets'];
 }
 
 const KNOWN = ['name', 'fields', 'pageBundle', 'fileType', 'previewPath', 'filePrefix', 'slugTemplate', 'clearEmpty'];
@@ -162,7 +162,7 @@ function TypeForm({ site, info, raw, collections, elsewhere, disabled, onEdit, t
           </div>
           {behind > 0 && <p className="notice">{behind === 1 ? 'One page has' : `${behind} pages have`} “{saved}” written in {behind === 1 ? 'it' : 'them'}, as fmContentType. {behind === 1 ? 'It does' : 'They do'} not follow the new name, and get the default form.</p>}
           <h3>Fields</h3>
-          <FieldsEditor fields={fields} path={[...path, 'fields']} taxonomies={site.config.customTaxonomy.map((t) => t.id)} disabled={disabled} onEdit={onEdit} open={at} onOpen={setAtField} />
+          <FieldsEditor fields={fields} path={[...path, 'fields']} taxonomies={site.config.customTaxonomy.map((t) => t.id)} translated={languagesOf(site.config).length > 1 ? [site.config.seo.titleField, site.config.seo.descriptionField] : undefined} disabled={disabled} onEdit={onEdit} open={at} onOpen={setAtField} />
           <Missing title={`Also in your Astro collection “${collection?.name}”`} fields={fromAstro} />
           <Missing title="Also used in these pages" fields={fromPages} />
           <h3>New pages</h3>
@@ -178,7 +178,7 @@ function TypeForm({ site, info, raw, collections, elsewhere, disabled, onEdit, t
         {at !== null && fields[at] ? (
           <section key={at} className="form-preview" aria-label={fields[at].title || fields[at].name || 'New field'}>
             <div className="row"><h3 className="grow">{fields[at].title || fields[at].name || 'New field'}</h3><button className="button" onClick={() => setAtField(null)}>Done</button></div>
-            <FieldForm field={fields[at]} path={[...path, 'fields', at]} siblings={fields.filter((_, n) => n !== at)} taxonomies={site.config.customTaxonomy.map((t) => t.id)} disabled={disabled} onEdit={onEdit} />
+            <FieldForm field={fields[at]} path={[...path, 'fields', at]} siblings={fields.filter((_, n) => n !== at)} taxonomies={site.config.customTaxonomy.map((t) => t.id)} translated={languagesOf(site.config).length > 1 ? [site.config.seo.titleField, site.config.seo.descriptionField] : undefined} disabled={disabled} onEdit={onEdit} />
           </section>
         ) : <FormPreview site={site} fields={present} />}
       </div>

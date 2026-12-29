@@ -1,4 +1,4 @@
-// The list of fields in a content type, a group of fields, or a snippet.
+// The list of fields in a content type or a group of fields.
 
 import type { JSONPath } from 'jsonc-parser';
 import { ChevronDown, ChevronRight, Plus } from 'lucide-react';
@@ -6,6 +6,7 @@ import { useState } from 'react';
 import { camel } from '../core/dataForm';
 import { isImageName } from '../core/infer';
 import { addTo, setAt, swapWithNext } from '../core/jsonc';
+import { translatable } from '../core/translate';
 import type { Choice, Field, FieldType, WhenClause } from '../core/types';
 import { Extras, ItemButtons, Select, Switch, Text } from './Form';
 
@@ -20,7 +21,7 @@ const OWN: Record<string, FieldType[]> = {
   single: ['string'], wysiwyg: ['string'], choices: ['choice'], multiple: ['choice', 'image'], numberOptions: ['number'], isPublishDate: ['datetime'], isModifiedDate: ['datetime'], dateFormat: ['datetime'],
   isPreviewImage: ['image'], taxonomyId: ['taxonomy'], taxonomyLimit: ['tags', 'categories', 'taxonomy'], singleValueAsString: ['tags', 'categories', 'taxonomy', 'list'], fields: ['fields'], default: [],
 };
-const KNOWN = ['title', 'name', 'type', 'description', 'default', 'required', 'hidden', 'when', 'single', 'choices', 'multiple', 'numberOptions', 'isPublishDate', 'isModifiedDate', 'isPreviewImage', 'taxonomyId', 'taxonomyLimit', 'fields'];
+const KNOWN = ['title', 'name', 'type', 'description', 'default', 'required', 'hidden', 'when', 'single', 'choices', 'multiple', 'numberOptions', 'isPublishDate', 'isModifiedDate', 'isPreviewImage', 'taxonomyId', 'taxonomyLimit', 'fields', 'translate'];
 const OPERATORS: Array<[string, string]> = [
   ['eq', 'is'], ['neq', 'is not'], ['contains', 'contains'], ['notContains', 'does not contain'], ['startsWith', 'starts with'], ['endsWith', 'ends with'],
   ['gt', 'is more than'], ['gte', 'is at least'], ['lt', 'is less than'], ['lte', 'is at most'],
@@ -32,8 +33,8 @@ interface Props {
   path: JSONPath;
   /** Ids of the site's own taxonomies. */
   taxonomies: string[];
-  /** Only these types, for a snippet. */
-  only?: FieldType[];
+  /** For a site with more languages: the fields that are translated unless they say no. */
+  translated?: string[];
   label?: string;
   disabled: boolean;
   onEdit: (change: (text: string) => string) => void;
@@ -80,7 +81,7 @@ export function FieldsEditor(props: Props) {
         </ul>
       )}
       <div>
-        <button type="button" className="button" disabled={disabled} onClick={() => (onEdit((t) => addTo(t, path, { title: '', name: '', type: 'string', ...(props.only ? {} : { single: true }) })), setOpen(fields.length))}>
+        <button type="button" className="button" disabled={disabled} onClick={() => (onEdit((t) => addTo(t, path, { title: '', name: '', type: 'string', single: true })), setOpen(fields.length))}>
           <Plus size={14} /> Add a field
         </button>
       </div>
@@ -88,13 +89,13 @@ export function FieldsEditor(props: Props) {
   );
 }
 
-export function FieldForm({ field: f, path, siblings, taxonomies, only, disabled, onEdit }: Omit<Props, 'fields'> & { field: Field; siblings: Field[] }) {
+export function FieldForm({ field: f, path, siblings, taxonomies, translated, disabled, onEdit }: Omit<Props, 'fields'> & { field: Field; siblings: Field[] }) {
   // The name follows the title until someone chooses it, and never for a field that has pages.
   const [follow, setFollow] = useState(!f.name && !f.title);
   const set = (key: string, value: unknown) => onEdit((t) => setAt(t, [...path, ...key.split('.')], value));
   const text = (key: string) => (v: string) => set(key, v || undefined);
   const flag = (key: string) => (on: boolean) => set(key, on || undefined);
-  const types = TYPES.filter(([t]) => (only ? only.includes(t) : t !== 'taxonomy' || taxonomies.length > 0 || f.type === t));
+  const types = TYPES.filter(([t]) => t !== 'taxonomy' || taxonomies.length > 0 || f.type === t);
   const plain = f.type === 'divider' || f.type === 'heading';
 
   const changeType = (type: FieldType) =>
@@ -132,13 +133,13 @@ export function FieldForm({ field: f, path, siblings, taxonomies, only, disabled
             });
           }}
         />
-        {!plain && <Text label={only ? 'Placeholder' : 'Name in the page'} code value={f.name} disabled={disabled} onChange={(v) => (setFollow(false), set('name', v.trim()))} />}
+        {!plain && <Text label="Name in the page" code value={f.name} disabled={disabled} onChange={(v) => (setFollow(false), set('name', v.trim()))} />}
         <Select label="Type" value={f.type} disabled={disabled} options={types.some(([t]) => t === f.type) ? types : [[f.type, typeTitle(f.type)], ...types]} onChange={(v) => changeType(v as FieldType)} />
         <Text label="Explanation" placeholder="Shown under the field" value={f.description} disabled={disabled} onChange={text('description')} />
       </div>
 
       {f.type === 'choice' && <Choices choices={f.choices ?? []} path={[...path, 'choices']} disabled={disabled} onEdit={onEdit} />}
-      {f.type === 'fields' && !f.fieldGroup && <FieldsEditor fields={f.fields ?? []} path={[...path, 'fields']} label={`Fields in ${f.title || f.name}`} taxonomies={taxonomies} disabled={disabled} onEdit={onEdit} />}
+      {f.type === 'fields' && !f.fieldGroup && <FieldsEditor fields={f.fields ?? []} path={[...path, 'fields']} label={`Fields in ${f.title || f.name}`} taxonomies={taxonomies} translated={translated && []} disabled={disabled} onEdit={onEdit} />}
       <div className="pair">
         {f.type === 'taxonomy' && <Select label="Taxonomy" value={f.taxonomyId ?? ''} disabled={disabled} options={[['', 'Choose…'], ...taxonomies.map((t): [string, string] => [t, t])]} onChange={text('taxonomyId')} />}
         {f.type === 'datetime' && (
@@ -153,7 +154,7 @@ export function FieldForm({ field: f, path, siblings, taxonomies, only, disabled
           />
         )}
         {['string', 'slug', 'number'].includes(f.type) && (
-          <Text label="Starts with" type={f.type === 'number' ? 'number' : 'text'} value={f.default} disabled={disabled} placeholder="Nothing" hint={only && f.type === 'string' ? 'FM_SELECTED_TEXT is the text that is selected.' : undefined} onChange={(v) => set('default', v === '' ? undefined : f.type === 'number' ? Number(v) : v)} />
+          <Text label="Starts with" type={f.type === 'number' ? 'number' : 'text'} value={f.default} disabled={disabled} placeholder="Nothing" onChange={(v) => set('default', v === '' ? undefined : f.type === 'number' ? Number(v) : v)} />
         )}
         {f.type === 'choice' && !f.multiple && (
           <Select label="Starts with" value={String(f.default ?? '')} disabled={disabled} options={[['', 'Nothing'], ...(f.choices ?? []).filter((c) => idOf(c)).map((c): [string, string] => [idOf(c), typeof c === 'string' ? c : c.title])]} onChange={text('default')} />
@@ -167,21 +168,20 @@ export function FieldForm({ field: f, path, siblings, taxonomies, only, disabled
         {['tags', 'categories', 'taxonomy'].includes(f.type) && <Text label="At most" type="number" placeholder="Any number" value={f.taxonomyLimit} disabled={disabled} onChange={(v) => set('taxonomyLimit', v === '' ? undefined : Number(v))} />}
       </div>
 
-      {!only && (
-        <div className="switches">
-          {!plain && f.type !== 'boolean' && f.type !== 'draft' && f.type !== 'fields' && <Switch label="Required" checked={!!f.required} disabled={disabled} onChange={flag('required')} />}
-          {f.type === 'string' && <Switch label="One line" checked={!!f.single} disabled={disabled} onChange={flag('single')} />}
-          {f.type === 'number' && <Switch label="With decimals" checked={!!f.numberOptions?.isDecimal} disabled={disabled} onChange={flag('numberOptions.isDecimal')} />}
-          {f.type === 'datetime' && <Switch label="Start with the current time" checked={f.default === '{{now}}'} disabled={disabled} onChange={(on) => set('default', on ? '{{now}}' : undefined)} />}
-          {f.type === 'boolean' && <Switch label="Starts on" checked={f.default === true} disabled={disabled} onChange={flag('default')} />}
-          {(f.type === 'choice' || f.type === 'image') && <Switch label="More than one" checked={!!f.multiple} disabled={disabled} onChange={flag('multiple')} />}
-          {f.type === 'image' && <Switch label="Picture of the page in lists" checked={!!f.isPreviewImage} disabled={disabled} onChange={flag('isPreviewImage')} />}
-          {!plain && <Switch label="Hidden in the form" checked={!!f.hidden} disabled={disabled} onChange={flag('hidden')} />}
-        </div>
-      )}
-      {!only && siblings.some((s) => s.name) && <Condition when={f.when} siblings={siblings} disabled={disabled} onChange={(w) => set('when', w)} />}
+      <div className="switches">
+        {!plain && f.type !== 'boolean' && f.type !== 'draft' && f.type !== 'fields' && <Switch label="Required" checked={!!f.required} disabled={disabled} onChange={flag('required')} />}
+        {f.type === 'string' && <Switch label="One line" checked={!!f.single} disabled={disabled} onChange={flag('single')} />}
+        {f.type === 'number' && <Switch label="With decimals" checked={!!f.numberOptions?.isDecimal} disabled={disabled} onChange={flag('numberOptions.isDecimal')} />}
+        {f.type === 'datetime' && <Switch label="Start with the current time" checked={f.default === '{{now}}'} disabled={disabled} onChange={(on) => set('default', on ? '{{now}}' : undefined)} />}
+        {f.type === 'boolean' && <Switch label="Starts on" checked={f.default === true} disabled={disabled} onChange={flag('default')} />}
+        {(f.type === 'choice' || f.type === 'image') && <Switch label="More than one" checked={!!f.multiple} disabled={disabled} onChange={flag('multiple')} />}
+        {f.type === 'image' && <Switch label="Picture of the page in lists" checked={!!f.isPreviewImage} disabled={disabled} onChange={flag('isPreviewImage')} />}
+        {!plain && <Switch label="Hidden in the form" checked={!!f.hidden} disabled={disabled} onChange={flag('hidden')} />}
+        {translated && translatable(f.type) && <Switch label="Translated with the page" checked={translated.includes(f.name) ? f.translate !== false : !!f.translate} disabled={disabled} onChange={(on) => set('translate', on === translated.includes(f.name) ? undefined : on)} />}
+      </div>
+      {siblings.some((s) => s.name) && <Condition when={f.when} siblings={siblings} disabled={disabled} onChange={(w) => set('when', w)} />}
       <Extras value={f} known={f.type === 'fields' && f.fieldGroup ? KNOWN.filter((k) => k !== 'fields') : KNOWN} />
-      {!only && f.type === 'string' && isImageName(f.name) && <p className="hint">This looks like an image. Choose the type “Image” to pick one from the site.</p>}
+      {f.type === 'string' && isImageName(f.name) && <p className="hint">This looks like an image. Choose the type “Image” to pick one from the site.</p>}
     </div>
   );
 }

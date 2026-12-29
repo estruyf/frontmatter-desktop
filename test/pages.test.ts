@@ -175,6 +175,16 @@ describe('tags in pages', () => {
     expect(JSON.parse(read('.frontmatter/database/taxonomyDb.json')).taxonomy.tags).toEqual(['aa', 'c']);
     await project.saveTerms('series', ['One'], null);
     expect(read('frontmatter.json')).toContain('"options": ["Two"]');
+    await project.saveTerms('tags', [], null, ['zz', 'aa', 'mm', 'mm']);
+    expect(JSON.parse(read('.frontmatter/database/taxonomyDb.json')).taxonomy.tags).toEqual(['aa', 'c', 'mm', 'zz']);
+  });
+  it('are added to a list that is new or still empty', async () => {
+    const { project, read } = folder({ 'frontmatter.json': '{ "frontMatter.taxonomy.customTaxonomy": [{ "id": "series" }] }\n' });
+    await project.saveTerms('series', [], null, ['Two', 'One']);
+    expect(JSON.parse(read('frontmatter.json'))['frontMatter.taxonomy.customTaxonomy']).toEqual([{ id: 'series', options: ['One', 'Two'] }]);
+    await project.saveTerms('categories', [], null, ['b', 'a']);
+    expect(JSON.parse(read('.frontmatter/database/taxonomyDb.json'))).toEqual({ taxonomy: { categories: ['a', 'b'] } });
+    await expect(project.saveTerms('nowhere', [], null, ['x'])).rejects.toThrow(/can’t be changed/);
   });
 });
 

@@ -34,16 +34,19 @@ import { forget, recall, recentKey, remember } from './remember';
 import { restoreDraft, useRecovery } from './recovery';
 import { RepoPicker } from './RepoPicker';
 import { ScriptRun } from './ScriptRun';
-import { afterSave, type Draft, freshDraft, isDirty, isUnsaved, openPage, type Saved, store, stored, withText } from './site';
+import { afterSave, type Draft, draftText, freshDraft, isDirty, isUnsaved, openPage, type Saved, store, stored, withText } from './site';
 import { type OpenSettings, PANELS, SettingsView } from './SettingsView';
 import { SetupView } from './SetupView';
 import { PublishCard, SCREENS, Sidebar, useRail } from './Sidebar';
 import { SiteView } from './SiteView';
+import { fromText, hasWork, newSnippet, type SnippetDraft } from './SnippetBuilder';
 import { SnippetsView } from './SnippetsView';
 import { type Choice, changesOf, count, EVERYTHING, told } from './sync';
 import { InsightsView } from './InsightsView';
 import { add, nextTo, NO_TABS, only, rename, step, type Tabs } from './tabs';
 import { TaxonomyView } from './TaxonomyView';
+import { Translate } from './Translate';
+import type { Move } from './PageActions';
 import type { Upload } from './images';
 import { type Target, useWorkspace } from './workspace';
 
@@ -110,6 +113,8 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
   const [kept, setKept] = useState<Tabs>(NO_TABS);
   /** The page to read next to the one that is shown. */
   const [beside, setBeside] = useState<string | null>(null);
+  /** The page to translate, and where the other one goes. */
+  const [translating, setTranslating] = useState<{ path: string; to: string } | null>(null);
   const [choosing, setChoosing] = useState<'beside' | 'tab' | null>(null);
   const [pulling, setPulling] = useState(false);
   /** What getting the latest did. Also shown next to unsaved edits, so it goes away by itself. */
@@ -128,6 +133,7 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
   const recovery = useRecovery(user, signingOut ? null : site, drafts);
   const [dataEdit, setDataEdit] = useState<DataEdit | null>(null);
   const [dataDraft, setDataDraft] = useState<DataDraft | null>(null);
+  const [snippetDraft, setSnippetDraft] = useState<SnippetDraft | null>(null);
   const [run, setRun] = useState<PendingRun | null>(null);
   const [publishing, setPublishing] = useState(false);
   const [published, setPublished] = useState('');
@@ -135,7 +141,7 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
   const workspace = useWorkspace(site, drafts);
   const unsavedPages = site ? Object.keys(drafts).filter((p) => isUnsaved(drafts[p], site)) : [];
   const unsavedSettings = !!settings && (settings.text !== settings.info.text || (settings.info.others ?? []).some((o) => (settings.others?.[o.path] ?? o.text) !== o.text) || Object.keys(settings.scripts ?? {}).length > 0);
-  const unsaved = !!dataEdit || !!dataDraft?.chosen || unsavedSettings || unsavedPages.length > 0;
+  const unsaved = !!dataEdit || !!dataDraft?.chosen || hasWork(snippetDraft) || unsavedSettings || unsavedPages.length > 0;
 
   /** Write the address of a list that is still being changed. */
   const settle = useRef(() => {});
@@ -175,7 +181,8 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
 
   const { repo, branch, file } = route;
   // An address from before there was a home screen can have only a search or a filter.
-  const view = route.view ?? (file || [route.q, route.tag, route.folder, route.status, route.by, route.sort, route.page].some(Boolean) ? 'content' : 'home');
+  // Snippets were changed among the settings before, and an address can be kept.
+  const view = route.view === 'settings' && route.panel === 'snippets' ? 'snippets' : route.view ?? (file || [route.q, route.tag, route.folder, route.status, route.lang, route.by, route.sort, route.page].some(Boolean) ? 'content' : 'home');
   /** `step` is for something to go back from, like another page. A search or a filter is not. */
   const onQuery: OnQuery = (change, step = false) => {
     const next = { ...route, view, ...change };
@@ -315,11 +322,13 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
     setDrafts({});
     setDataEdit(null);
     setDataDraft(null);
+    setSnippetDraft(null);
     setSettings(null);
     setPublishing(false);
     setChoice(EVERYTHING);
     setKept(repo ? stored(tabsKey(user, repo, branch), NO_TABS) : NO_TABS);
     setBeside(null);
+    setTranslating(null);
     setPullError(null);
     setPulled('');
     setPublished('');
@@ -624,17 +633,18 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
     }
   };
   /** A page has another name, or is in another folder. */
-  const moved = async (from: string, to: string) => {
+  const moved = async (moves: Move[]) => {
     const key = recentKey(user, repo);
-    store(key, stored<string[]>(key, []).map((p) => afterMove(p, from, to)));
+    const at = (path: string) => moves.reduce((p, { from, to }) => afterMove(p, from, to), path);
+    store(key, stored<string[]>(key, []).map(at));
     // They have no edits, so they are simply opened again under the new name.
-    setDrafts((all) => Object.fromEntries(Object.entries(all).filter(([p]) => afterMove(p, from, to) === p)));
-    changeTabs((now) => rename(now, (p) => afterMove(p, from, to)));
-    if (file && afterMove(file, from, to) !== file) {
-      go({ repo, branch, file: afterMove(file, from, to) });
+    setDrafts((all) => Object.fromEntries(Object.entries(all).filter(([p]) => at(p) === p)));
+    changeTabs((now) => rename(now, at));
+    if (file && at(file) !== file) {
+      go({ repo, branch, file: at(file) });
     }
     await received(site!);
-    setPublished(`It is now ${to}.`);
+    setPublished(`It is now ${moves.at(-1)!.to}.`);
   };
   const leave = () => {
     if ((unsaved || recovery.copies.length) && !confirm('Sign out and clear all local edits on this device? Only changes saved to GitHub will remain.')) return;
@@ -721,7 +731,7 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
           rail={rail}
           onRail={onRail}
           name={site.local?.name ?? repo}
-          view={file ? 'content' : view === 'settings' && route.panel === 'snippets' ? 'snippets' : view === 'changes' || (view === 'settings' && route.panel === 'app') ? '' : view}
+          view={file ? 'content' : view === 'changes' || (view === 'settings' && route.panel === 'app') ? '' : view}
           counts={counts}
           running={workspace.available ? workspace.state : undefined}
           checking={checked !== place && !stale}
@@ -825,10 +835,20 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
           {path === opened && open && (
             <Editor site={site} checked={checked === place} page={open} draft={drafts[path]} localSaved={!!drafts[path] && recovery.saved[path] === drafts[path]} setDraft={setDraft} setStored={setStored} onSaved={onSaved} nonce={nonce} workspace={workspace} onRun={setRun} onGone={() => (changeTabs((now) => only(now, (p) => p !== path)), backToList())} onReload={() => void check(place, refOf(repo, branch), site)}
               beside={beside && beside !== path && exists(beside) ? <Beside key={beside} site={site} path={beside} draft={drafts[beside]} setDraft={setDraft} onOpen={() => openTab(beside, true)} onClose={() => setBeside(null)} /> : undefined}
+              onSnippet={site.canPush ? (text) => {
+                if (!hasWork(snippetDraft) || confirm('You are making another snippet. Leave that one and lose it?')) {
+                  setSnippetDraft(text ? fromText(text) : newSnippet());
+                  go({ repo, branch, view: 'snippets' });
+                }
+              } : undefined}
               onChooseBeside={() => setChoosing('beside')}
               onCloseBeside={() => setBeside(null)}
               pages={pages}
               onMoved={moved}
+              unsavedPages={unsavedPages}
+              onOpen={openFile}
+              onBeside={setBeside}
+              onTranslate={(path, to) => setTranslating({ path, to })}
               onBack={backToList}
               back={cameFrom.view === 'changes' ? 'Changes' : 'Pages'}
               online={onlineSite && git ? !offline.has(path) : null}
@@ -899,17 +919,19 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
           }
         } : undefined} />
       ) : view === 'snippets' ? (
-        <SnippetsView site={site} onChange={() => go({ repo, branch, view: 'settings', panel: 'snippets' })} />
+        <SnippetsView site={site} nonce={nonce} draft={snippetDraft} setDraft={setSnippetDraft}
+          onSettings={(path, text) => (setSettings(null), onSettings(path, text))} toSettings={unsavedSettings ? () => go({ repo, branch, view: 'settings' }) : undefined} />
       ) : view === 'data' ? (
         <DataView site={site} onSaved={onSaved} kept={dataEdit} onEdit={setDataEdit} draft={dataDraft} setDraft={setDataDraft}
           // The settings screen reads them again: what it had is older now.
           onSettings={(path, text) => (setSettings(null), onSettings(path, text))} toSettings={unsavedSettings ? () => go({ repo, branch, view: 'settings' }) : undefined} />
       ) : view === 'taxonomy' ? (
-        <TaxonomyView site={site} pages={pages} onTag={(tag) => go({ repo, branch, view: 'content', tag })} unsaved={unsavedPages} onSaved={onSaved} onReload={() => received(site)} />
+        <TaxonomyView site={site} pages={pages} onTag={(tag) => go({ repo, branch, view: 'content', tag })} unsaved={unsavedPages} onSaved={onSaved} onReload={() => received(site)}
+          onSettings={(path, text) => (setSettings(null), onSettings(path, text))} toSettings={unsavedSettings ? () => go({ repo, branch, view: 'settings' }) : undefined} />
       ) : view === 'insights' ? (
         <InsightsView site={site} pages={pages} year={route.year} onYear={(year) => go({ repo, branch, view: 'insights', year })} onOpen={openFile} />
       ) : view === 'settings' ? (
-        <SettingsView site={site} open={settings} setOpen={setSettings} onBack={() => go({ repo, branch, view: 'snippets' })} panel={route.panel} onPanel={(panel) => go({ repo, branch, view: 'settings', panel })} onSaved={onSettings} nonce={nonce}
+        <SettingsView site={site} open={settings} setOpen={setSettings} onSnippets={() => go({ repo, branch, view: 'snippets' })} panel={route.panel} onPanel={(panel) => go({ repo, branch, view: 'settings', panel })} onSaved={onSettings} nonce={nonce}
           app={<AppSettings looks={looks} onLooks={changeLooks} onStart={(id) => setSite((s) => s && (s.local ? { ...s, local: { ...s.local, first: s.repo === id } } : s))} />} />
       ) : view === 'changes' && site.local ? (
         <ChangesView {...sending(site)} said={published} onOpen={openFile} onLost={setPullError} />
@@ -926,7 +948,7 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
           online={onlineSite}
           onOpen={openFile}
           onTab={(path) => openTab(path, false)}
-          onCreate={create}
+          onTranslate={(path, to) => setTranslating({ path, to })}
           onNew={newPage}
           canRun={workspace.available}
           onRun={setRun}
@@ -952,7 +974,23 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
           onClose={() => setFinding(null)}
         />
       )}
-      {creating && site && <NewPage site={site} paths={pages.map((f) => f.path)} folder={route.folder ?? ''} workspace={workspace} onClose={() => setCreating(false)} onCreate={create} />}
+      {creating && site && <NewPage site={site} paths={pages.map((f) => f.path)} folder={route.folder ?? ''} language={route.lang?.startsWith('!') ? '' : route.lang ?? ''} workspace={workspace} onClose={() => setCreating(false)} onCreate={create} />}
+      {translating && site && (
+        <Translate
+          site={site} path={translating.path} to={translating.to} title={titleOf(site, translating.path)}
+          read={async () => {
+            const page = drafts[translating.path] ?? await openPage(site, translating.path);
+            return draftText(page, site) ?? page.original;
+          }}
+          onCreate={(path, text) => {
+            setTranslating(null);
+            create(path, text);
+            // To read it over, or to translate it from.
+            setBeside(translating.path);
+          }}
+          onClose={() => setTranslating(null)}
+        />
+      )}
       {choosing && site && (choosing === 'beside'
         ? <Palette name="Open beside" label="Which page do you want to read next to this one?" commands={toChoose(site, setBeside)} onClose={() => setChoosing(null)} />
         : <Palette name="Open a page" label="Which page do you want to open?" commands={toChoose(site, (path) => openTab(path, true))} onClose={() => setChoosing(null)} />)}

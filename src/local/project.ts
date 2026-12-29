@@ -364,12 +364,14 @@ export class Project {
 
   /** Change the site's own list of tags, categories or other terms, in whichever file it is.
    *  Without `from`, `to` is added. The pages are changed by the window, as any other edit. */
-  async saveTerms(kind: string, from: string[], to: string | null): Promise<void> {
+  async saveTerms(kind: string, from: string[], to: string | null, add: string[] = []): Promise<void> {
+    const added = [...add, ...(from.length === 0 && to !== null ? [to] : [])];
     const opened = await this.open();
     const config = await this.config(opened);
     const change = (list: unknown[]) => {
       const names = list.filter((t): t is string => typeof t === 'string');
-      return from.length > 0 ? swapTerms(names, from, to) : to === null || names.includes(to) ? names : [...names, to].sort((a, b) => a.localeCompare(b));
+      const extra = [...new Set(added)].filter((n) => !names.includes(n));
+      return from.length > 0 ? swapTerms(names, from, to) : extra.length === 0 ? names : [...names, ...extra].sort((a, b) => a.localeCompare(b));
     };
     const same = (a: unknown[], b: unknown[]) => a.length === b.length && a.every((v, i) => v === b[i]);
     const edits: Array<{ path: string; text: string }> = [];
@@ -405,18 +407,23 @@ export class Project {
           ];
       let next = text!;
       for (const { at: place, list } of lists) {
-        if (Array.isArray(list) && !(known && from.length === 0)) {
+        // A taxonomy of the site's own can be there without any names yet.
+        if ((Array.isArray(list) || (!own && list === undefined && added.length > 0)) && !(known && from.length === 0)) {
           known = true;
-          const after = change(list);
-          next = same(list, after) ? next : setAt(next, place, after);
+          const before = Array.isArray(list) ? list : [];
+          const after = change(before);
+          next = same(before, after) ? next : setAt(next, place, after);
         }
       }
       if (next !== text) {
         edits.push({ path, text: next });
       }
     }
-    if (!known && own && from.length === 0 && to !== null) {
-      edits.push({ path: database, text: JSON.stringify({ taxonomy: { [kind]: [to] } }, null, 2) });
+    if (!known && added.length > 0) {
+      if (!own) {
+        throw new BadRequest(`The list “${kind}” is in a place that can’t be changed from here, such as another website.`);
+      }
+      edits.push({ path: database, text: JSON.stringify({ taxonomy: { [kind]: change([]) } }, null, 2) });
     }
     for (const { path, text } of edits) {
       await writeBytes(this.root, path, Buffer.from(text, 'utf8'));

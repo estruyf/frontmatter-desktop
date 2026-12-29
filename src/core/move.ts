@@ -73,13 +73,24 @@ export function placesFor(pages: string[], config: SiteConfig, typeOf: (path: st
 }
 
 /** The same page in the other languages of the site: where it is, or would be. */
-export function translationsOf(path: string, config: SiteConfig): Array<{ locale: string; path: string }> {
+export function translationsOf(path: string, config: SiteConfig): Array<{ code: string; locale: string; path: string }> {
   const own = folderFor(path, config);
-  if (!own?.locale) {
+  // A folder with a wildcard is several ones, so there is no telling where the other would be.
+  if (!own?.language || own.path.includes('*')) {
     return [];
   }
   return config.folders.flatMap((f) => {
-    const to = f.title === own.title && f.locale && f.locale !== own.locale ? join(f.path, path.slice(own.path.length)) : null;
-    return to ? [{ locale: f.locale!, path: to }] : [];
+    const to = f.source === own.source && f.language && f.language !== own.language ? join(f.path, path.slice(own.path.length)) : null;
+    return to ? [{ code: f.language!, locale: f.locale!, path: to }] : [];
+  });
+}
+
+/** What moves along when a page does: the same page in other languages, so that they stay a pair. */
+export function movedAlong(page: string, unit: Unit, to: string, there: string[], config: SiteConfig, typeOf: (path: string) => ContentType | undefined): Array<{ locale: string; page: string; from: string; to: string }> {
+  const after = translationsOf(afterMove(page, unit.path, to), config);
+  return translationsOf(page, config).filter((t) => there.includes(t.path)).flatMap((t) => {
+    const target = after.find((a) => a.code === t.code)?.path;
+    const own = unitOf(t.path, typeOf(t.path), config);
+    return !target || own.bundle !== unit.bundle ? [] : [{ locale: t.locale, page: t.path, from: own.path, to: own.bundle ? dirname(target) : target }];
   });
 }

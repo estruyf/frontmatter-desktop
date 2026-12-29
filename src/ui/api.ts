@@ -115,6 +115,7 @@ export const renameMedia = (ref: Ref, path: string, name: string) => post<{ path
 export const searchText = (ref: Ref, q: string) => call<Record<string, string>>(`/api/local/search?${query(ref, { q })}`);
 /** Change the site's own list of tags, categories or other terms. Without `from`, `to` is added. */
 export const saveTerms = (ref: Ref, kind: string, from: string[], to: string | null) => post('/api/local/terms', { ...place(ref), kind, from, to });
+export const addTerms = (ref: Ref, kind: string, add: string[]) => post('/api/local/terms', { ...place(ref), kind, from: [], to: '', add });
 export const checkLinks = (urls: string[]) => post<Record<string, 'ok' | 'gone' | 'unsure'>>('/api/local/links', { urls });
 export const pinPage = (ref: Ref, path: string, pinned: boolean) => post<{ pins: string[] }>('/api/local/pin', { ...place(ref), path, pinned });
 export const createSite = (site: { kind: 'blog' | 'empty'; title: string; parent: string }) => post<{ id: string }>('/api/local/create', site);
@@ -257,7 +258,7 @@ export const getOffers = () => call<AiOffers & { tool: string }>('/api/ai/offers
 /** Without `tool`, it is for the one in use. */
 export const chooseAi = (choice: Partial<Record<AiKind | 'tool', string>>) => post('/api/ai/prefs', choice);
 /** `long`: a question that takes a tool more time than a title does. */
-export const askAi = (ref: Ref, prompt: string, long = false) => post<{ text: string }>('/api/ai/ask', { ...place(ref), prompt, long });
+export const askAi = (ref: Ref, prompt: string, long = false, signal?: AbortSignal) => post<{ text: string }>('/api/ai/ask', { ...place(ref), prompt, long }, signal);
 export const chat = {
   open: (ref: Ref, mode?: string) => post<{ id: string; tool: string; toolId: string } & AiOffers>('/api/ai/chat/open', { ...place(ref), mode }),
   send: (id: string, prompt: string, path: string, text: string) => post('/api/ai/chat/send', { id, prompt, path, text }),

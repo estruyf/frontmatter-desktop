@@ -46,6 +46,8 @@ export interface Field {
   contentTypeName?: string;
   contentTypeValue?: 'path' | 'slug';
   sameContentLocale?: boolean;
+  /** Whether its words are translated for a page in another language. */
+  translate?: boolean;
   /** For `dataFile`: the file, and the properties that are the value and the label. */
   dataFileId?: string;
   dataFileKey?: string;
@@ -81,7 +83,12 @@ export interface PageFolder {
   excludeSubdir?: boolean;
   excludePaths?: string[];
   contentTypes?: string[];
+  /** What its language is called, for a site with more than one. */
   locale?: string;
+  /** The code of that language, such as `nl`. */
+  language?: string;
+  /** The folder in the settings that this one is a language of. */
+  source?: string;
   /** Another language than the site's own: the same pages again. */
   translation?: boolean;
   disableCreation?: boolean;
@@ -332,6 +339,8 @@ export interface SiteAnswer extends Omit<Site, 'pages'> {
 
 export interface SiteAbout {
   address?: string;
+  /** The languages it has, and its main one. */
+  languages?: { codes: string[]; main?: string };
   /** Where Hugo's pages are, from the top of the repository. */
   content?: string;
   /** The address of the pages in a section, as Hugo writes it: `/blog/:slug/`. */

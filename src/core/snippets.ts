@@ -3,6 +3,11 @@ import type { Field, Snippet } from './types';
 
 const tags = (s: Snippet): [string, string] => [s.openingTags || '[[', s.closingTags || ']]'];
 
+/** The setting for “the text that is selected”. */
+export const SELECTED = 'FM_SELECTED_TEXT';
+/** What an image or video fills in itself, and what to call it. */
+export const MEDIA_BLANKS: Record<string, string | undefined> = { __proto__: null as never, mediaUrl: 'Address', alt: 'Description', caption: 'Caption', title: 'Title', filename: 'File name', mediaWidth: 'Width', mediaHeight: 'Height' };
+
 type Token = [string, string, number, number, Token[]?, ...unknown[]];
 
 /** The fields to ask for: every placeholder in the order it appears, once. */
@@ -22,13 +27,13 @@ export function snippetFields(snippet: Snippet): Field[] {
   } catch {
     // A placeholder that is not closed. `tryRender` says so.
   }
-  return [...new Set(names)].map((name) => snippet.fields.find((f) => f.name === name) ?? { name, title: name, type: 'string', single: true, default: '' });
+  return [...new Set(names)].map((name) => snippet.fields.find((f) => f.name === name) ?? { name, title: (snippet.isMediaSnippet && MEDIA_BLANKS[name]) || name, type: 'string', single: true, default: '' });
 }
 
 export function snippetDefaults(snippet: Snippet, selection: string): Record<string, string> {
   return Object.fromEntries(
     snippetFields(snippet).map((f) => {
-      const value = f.default === 'FM_SELECTED_TEXT' || (f.default === undefined && f.name === 'selection') ? selection : f.default;
+      const value = f.default === SELECTED || (f.default === undefined && f.name === 'selection') ? selection : f.default;
       return [f.name, value === undefined || value === null ? '' : String(value)];
     }),
   );

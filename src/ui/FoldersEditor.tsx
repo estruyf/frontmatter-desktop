@@ -7,7 +7,7 @@ import { folderSetting, type Suggestion, suggestFolders, typeFor } from '../core
 import { Extras, ItemButtons, PathText, Switch, Text } from './Form';
 import { type PanelProps, Prefix } from './TypesEditor';
 
-const KNOWN = ['title', 'path', 'contentTypes', 'excludeSubdir', 'filePrefix', 'previewPath', 'disableCreation'];
+const KNOWN = ['title', 'path', 'contentTypes', 'excludeSubdir', 'filePrefix', 'previewPath', 'disableCreation', 'defaultLocale', 'locales'];
 
 export function FoldersEditor({ info, raw, collections, elsewhere, disabled, onEdit }: PanelProps) {
   const folders = ownFolders(raw);
@@ -96,6 +96,7 @@ export function FoldersEditor({ info, raw, collections, elsewhere, disabled, onE
               <Text label="Address on the site" code placeholder="As under “Basics”" value={folder.previewPath} disabled={disabled} hint="Used when the page type has none." onChange={(v) => set('previewPath', v || undefined)} />
               <Prefix value={folder.filePrefix} inherit="As under “Basics”" disabled={disabled} onChange={(v) => set('filePrefix', v)} />
             </div>
+            {!!folder.defaultLocale && <p className="hint">These pages have translations. Which languages there are, is under “Languages”.</p>}
             <Extras value={folder} known={KNOWN} />
           </section>
         ) : <p className="hint">Add the folders that have the pages of your site.</p>}

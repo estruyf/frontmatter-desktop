@@ -49,7 +49,7 @@ test('the name from the title keeps the date and the number of the page', () => 
 
 test('folders to move to, and the other languages of a page', () => {
   expect(placesFor(['content/notes/2024/a.md', 'content/notes/b/index.md'], config, () => type('bundle'))).toEqual(['content/blog', 'content/blog/nl', 'content/notes', 'content/notes/2024']);
-  expect(translationsOf('content/blog/x/a.md', config)).toEqual([{ locale: 'Dutch', path: 'content/blog/nl/x/a.md' }]);
-  expect(translationsOf('content/blog/nl/x/a.md', config)).toEqual([{ locale: 'English', path: 'content/blog/x/a.md' }]);
+  expect(translationsOf('content/blog/x/a.md', config)).toEqual([{ code: 'nl', locale: 'Dutch', path: 'content/blog/nl/x/a.md' }]);
+  expect(translationsOf('content/blog/nl/x/a.md', config)).toEqual([{ code: 'en', locale: 'English', path: 'content/blog/x/a.md' }]);
   expect(translationsOf('content/notes/a.md', config)).toEqual([]);
 });

@@ -111,7 +111,7 @@ Local mode changes three concepts:
 | `when` conditions | Have | The extension also deletes the value of a field that becomes hidden; decide whether to copy |
 | `required` | Partly | Warns on publish. Add the problems list entry |
 | Field `actions` (a script button on a field) | Have | At fields at the top of the page. Set up as JSON, under All settings |
-| `searchable`, `encodeEmoji`, `translate`, `editable` on slug | Missing | |
+| `searchable`, `encodeEmoji`, `editable` on slug | Missing | `translate` works: “Translated with the page” on a field |
 | Defaults with `{{fm.x}}`, `{{date\|…}}` and custom placeholders | Missing | Only `{{title}}`, `{{slug}}` and the time ones resolve |
 | Custom placeholders (`content.placeholders`, value or script) | Partly | In defaults of a new page; texts also in file names and preview paths. A script runs once the folder is trusted. Not in commit messages |
 | Content type mismatch hint: create a type from this page, add missing fields, change type | Partly | The settings editor can make a type from existing pages. Add the hint and the per-page actions |
@@ -146,13 +146,13 @@ Local mode changes three concepts:
 | Card renderers from extensibility scripts | Missing | |
 | Search | Partly | Title, description, path and tags. The extension also searches the body, fuzzily |
 | Status tabs, scheduled, choice draft field | Have | |
-| Filters: folder, tags, categories | Partly | One combined tag filter, and the site's own from `content.filters`. Add the language filter |
+| Filters: folder, tags, categories | Partly | One combined tag filter, and the site's own from `content.filters`. A language filter also finds what is not translated yet |
 | Sorting | Partly | Newest, oldest, title. Add last modified, file name, custom `content.sorting`, defaults |
 | Grouping (year, draft, custom) | Missing | |
 | Pagination setting | Partly | Fixed at 24 or 50 |
 | Opening defaults (`dashboard.content.defaults`) | Missing | |
 | Pinned pages, shared through `pinnedItemsDb.json` | Have | In a section of their own above the list, as in the extension. In the desktop app |
-| Per-page actions: rename, smart rename, move, delete, open on website, scripts, translations | Have | A menu on every card and row. Rename, move and delete only in the desktop app. A translation starts as a copy; translating the text itself is still to do |
+| Per-page actions: rename, smart rename, move, delete, open on website, scripts, translations | Have | A menu on every card and row. Rename, move and delete only in the desktop app. A translation is made by the AI tool, or starts as a copy or empty |
 | Multi-select: delete, run a script | Have | In the desktop app |
 | Insights tab | Have | Posts per year and month, top tags, drafts, days since the last post |
 | Light and dark theme, font size of the editor | Have | App preferences, for this computer: colors, text size, pages that save themselves, the site to start with, and what is on the computer |
@@ -178,10 +178,10 @@ Local mode changes three concepts:
 
 | Feature | Here | To build |
 | --- | --- | --- |
-| Locales as folders | Partly | Each locale shows as its own folder |
-| Translation links between pages, create or open a translation | Missing | Translations are matched by mirrored path |
-| Machine translation with DeepL or Azure Translator | Missing | Keys in the keychain. The extension never uses Copilot here; an AI provider could be a third option |
-| Language filter, locale label on cards, `{{locale}}` in prefixes | Partly | `{{locale}}` works in preview paths only |
+| Locales as folders | Have | Made under Site settings → Languages, shared or for one folder. Languages a site already has are filled in |
+| Translation links between pages, create or open a translation | Have | Matched by mirrored path. Renaming or moving a page takes its translations along |
+| Machine translation with DeepL or Azure Translator | Other | The AI tool on the computer translates instead, without keys. Only in the desktop app |
+| Language filter, locale label on cards, `{{locale}}` in prefixes | Have | Also `{{locale \| ignore:en}}` |
 
 ### Media
 
@@ -205,10 +205,10 @@ Local mode changes three concepts:
 | Feature | Here | To build |
 | --- | --- | --- |
 | List, fill in, insert, media snippets, custom delimiters | Have | |
-| Create and edit | Have, on the Snippets screen | |
+| Create and edit | Have, on the Snippets screen: with buttons and a preview, or from the text selected in a page | |
 | Wrapper comments and editing an inserted snippet again | Missing | `snippets.wrapper.enabled`. Today an inserted snippet cannot be reopened |
 | Field types beyond text and choice, placeholders in defaults | Missing | |
-| Snippets in split config files | Have, read-only | |
+| Snippets in split config files | Have. Deleting one is deleting its file | |
 
 ### Data
 
@@ -226,10 +226,11 @@ Local mode changes three concepts:
 | Feature | Here | To build |
 | --- | --- | --- |
 | List with counts, unmapped marker, click through | Have | |
-| Create, add unmapped, rename, merge, move, delete | Missing | All but the first two rewrite every content file |
+| Create, add unmapped, rename, merge, delete | Have, in the desktop app | |
+| Move to another taxonomy | Missing | Rewrites every content file |
 | Tagging view (assign a value to many pages) | Missing | |
 | Import from existing content | Missing | |
-| Custom taxonomies | Partly | Read only |
+| Custom taxonomies | Have, in the desktop app: made on the Tags screen, with a field in the page types | Renaming or deleting one |
 
 ### Scripts and extensibility
 
@@ -306,7 +307,7 @@ Seen while comparing. The first three were checked in the code.
 The extension edits about ten settings in its interface and leaves the rest to hand-written JSON. This app already goes further (content types, fields, folders, snippets, general). The target is everything.
 
 - **Generated from the schema.** The extension's `package.json` describes all 98 settings with type, default, choices and description. Simple settings (text, number, switch, choice, list of text) get their control from that, so a new setting in the extension shows up without new interface code.
-- **Hand-built editors for the structured ones:** content types and fields (exist), page folders (exist), snippets (exist), field groups, data files, folders and types, scripts, placeholders, modes, taxonomies, media content types, custom sorting, filters and grouping, locales, projects, Git, draft field.
+- **Hand-built editors for the structured ones:** content types and fields (exist), page folders (exist), snippets (exist), field groups, data files, folders and types, scripts, placeholders, modes, taxonomies, media content types, custom sorting, filters and grouping, locales (exist), projects, Git, draft field.
 - **Grouped by what a blogger does**, not by key name: Site, Content, Writing, Media, Publishing, Preview, AI, Advanced. With search over titles and descriptions.
 - **Writes go back to the file the setting came from.** The test site keeps its content types, folders, scripts, snippets and data files in six extended files, so "only `frontmatter.json` is editable" would lock almost everything. Each value has to remember its origin: `frontmatter.json`, an extended file, or a file in `.frontmatter/config`. The extension refuses these writes; this app should not.
 - **Computed values are shown, not edited.** What `frontmatter.config.js` changes is marked as coming from there, with the value before it.
@@ -352,7 +353,7 @@ Also part of this: the `customField` field type (the test site's post type has o
 | Eleven scripts: content, media file, media folder | Mostly. Their `command` is a path such as `~/.nvm/versions/node/v18.20.5/bin/node`, so `~` has to be expanded and the path used as given |
 | A mode ("minimal") | Missing |
 | A custom filter on `fmContentType`, two custom sort orders | Have |
-| A custom taxonomy | Read only |
+| A custom taxonomy | Have, in the desktop app |
 | Content health with external link checks and a readability minimum of 65 | Missing |
 | `panel.actions.disabled`, `snippets.wrapper.enabled: false`, `quoteStringValues`, slug prefix and suffix `/` | The last two work |
 | Data files and a data folder, with `[[workspace]]` paths | Mostly |

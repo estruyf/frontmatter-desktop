@@ -182,7 +182,7 @@ export const workspacePath = (path: string) => `[[workspace]]/${plainPath(path)}
 /** The settings that can be changed here. */
 const CHANGEABLE = new Set([
   '$schema', TYPES, FOLDERS, SNIPPETS,
-  ...['content.publicFolder', 'content.autoUpdateDate', 'content.defaultFileType', 'content.draftField', 'framework.id', 'framework.startCommand', 'preview.host', 'preview.pathName',
+  ...['content.i18n', 'content.publicFolder', 'content.autoUpdateDate', 'content.defaultFileType', 'content.draftField', 'framework.id', 'framework.startCommand', 'preview.host', 'preview.pathName',
     'preview.trailingSlash', 'website.host', 'global.timezone', 'taxonomy.dateFormat', 'taxonomy.seoTitleLength', 'taxonomy.seoDescriptionLength', 'templates.prefix'].map((k) => `frontMatter.${k}`),
 ]);
 /** Parts of a content type that run something. */

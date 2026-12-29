@@ -4,7 +4,7 @@ import { ExternalLink } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { folderFor } from '../core/config';
 import { previewPath } from '../core/create';
-import { afterMove, movedTo, nameFromTitle, placesFor, translationsOf, unitOf } from '../core/move';
+import { afterMove, movedAlong, movedTo, nameFromTitle, placesFor, translationsOf, unitOf } from '../core/move';
 import { isInside } from '../core/paths';
 import type { Script, Site, SiteConfig } from '../core/types';
 import { getPage, movePage, pinPage, showInFolder } from './api';
@@ -31,14 +31,14 @@ interface MenuProps {
   onClose: () => void;
   onOpen: (path: string) => void;
   onTab: (path: string) => void;
-  onCreate: (path: string, text: string) => void;
+  onTranslate: (path: string, to: string) => void;
   onRun: (run: PendingRun) => void;
   onPins: (pins: string[]) => void;
   onMove: (page: Summary, how: 'rename' | 'title' | 'move') => void;
   onDelete?: (page: Summary) => void;
 }
 
-export function PageMenu({ site, page, pages, unsaved, button, scripts, onClose, onOpen, onTab, onCreate, onRun, onPins, onMove, onDelete }: MenuProps) {
+export function PageMenu({ site, page, pages, unsaved, button, scripts, onClose, onOpen, onTab, onTranslate, onRun, onPins, onMove, onDelete }: MenuProps) {
   const { config } = site;
   const ref = useRef<HTMLDivElement>(null);
   const [error, setError] = useState('');
@@ -130,12 +130,7 @@ export function PageMenu({ site, page, pages, unsaved, button, scripts, onClose,
       {translations.length > 0 && <hr />}
       {translations.map((t) => paths.includes(t.path) ? (
         <button key={t.path} onClick={then(() => onOpen(t.path))}>Open in {t.locale}</button>
-      ) : site.canPush && page.published && (
-        <button key={t.path} onClick={attempt(async () => {
-          const { text } = await getPage(site, page.path);
-          return () => onCreate(t.path, text);
-        })}>Start a translation in {t.locale}</button>
-      ))}
+      ) : site.canPush && <button key={t.path} onClick={then(() => onTranslate(page.path, t.path))}>Translate to {t.locale}…</button>)}
       {own.length > 0 && <hr />}
       {own.map((s, i) => <button key={`${s.title} ${i}`} onClick={then(() => onRun({ script: s, targets: [{ path: page.path, data: page.data }] }))}>{s.title}</button>)}
       {onDelete && (
@@ -149,17 +144,24 @@ export function PageMenu({ site, page, pages, unsaved, button, scripts, onClose,
   );
 }
 
+/** What was renamed or moved. The page it was about is the last one. */
+export interface Move {
+  from: string;
+  to: string;
+}
+
 interface MoveProps {
   site: Site;
   page: Summary;
   /** `title`: rename it, starting from the name its title gives. */
   how: 'rename' | 'title' | 'move';
   pages: Summary[];
+  unsaved: string[];
   onClose: () => void;
-  onMoved: (from: string, to: string) => Promise<void>;
+  onMoved: (moves: Move[]) => Promise<void>;
 }
 
-export function MovePage({ site, page, how, pages, onClose, onMoved }: MoveProps) {
+export function MovePage({ site, page, how, pages, unsaved, onClose, onMoved }: MoveProps) {
   const { config } = site;
   const type = typeOf(page, config);
   const unit = unitOf(page.path, type, config);
@@ -167,6 +169,8 @@ export function MovePage({ site, page, how, pages, onClose, onMoved }: MoveProps
   const better = type ? nameFromTitle(unit, page, folderFor(page.path, config), type, config, paths) : null;
   const [name, setName] = useState(how === 'title' && better ? better : unit.name);
   const [dir, setDir] = useState(unit.dir);
+  /** The same page in the other languages goes along, or it would not be its translation any more. */
+  const [together, setTogether] = useState(true);
   const [text, setText] = useState('');
   useEffect(() => {
     if (how === 'move') {
@@ -182,6 +186,7 @@ export function MovePage({ site, page, how, pages, onClose, onMoved }: MoveProps
     problem = (e as Error).message;
   }
   const changed = !!to && to !== unit.path;
+  const along = changed ? movedAlong(page.path, unit, to, paths, config, (p) => typeOf(pages.find((x) => x.path === p), config)) : [];
   const places = how === 'move' ? placesFor(paths, config, (p) => typeOf(pages.find((x) => x.path === p), config)).filter((p) => !unit.bundle || (p !== unit.path && !isInside(unit.path, p))) : [];
   const others = unit.bundle ? paths.filter((p) => p !== page.path && isInside(unit.path, p)).length : 0;
   const [before, after] = changed ? [addressOf(page, config), addressOf(page, config, afterMove(page.path, unit.path, to))] : ['', ''];
@@ -197,8 +202,25 @@ export function MovePage({ site, page, how, pages, onClose, onMoved }: MoveProps
         if (problem || !changed) {
           throw new Error(problem || (how === 'move' ? 'Choose another folder.' : 'Give it another name.'));
         }
-        await movePage(site, unit.path, to);
-        await onMoved(unit.path, to);
+        const all = together ? along : [];
+        const waiting = all.find((a) => unsaved.some((p) => p === a.from || isInside(a.from, p)));
+        if (waiting) {
+          throw new Error(`The page in ${waiting.locale} has changes that are not saved yet. Save those first.`);
+        }
+        const done: Move[] = [];
+        try {
+          // This page last: when another can't go, it is still here to say so.
+          for (const { from, to: target } of [...all, { from: unit.path, to }]) {
+            await movePage(site, from, target);
+            done.push({ from, to: target });
+          }
+        } catch (e) {
+          if (done.length > 0) {
+            await onMoved(done);
+          }
+          throw e;
+        }
+        await onMoved(done);
       }}
     >
       {how === 'move' ? (
@@ -210,6 +232,8 @@ export function MovePage({ site, page, how, pages, onClose, onMoved }: MoveProps
         </>
       )}
       {changed && <p className="hint">It becomes <code>{to}</code>{unit.bundle ? ', with everything in its folder' : ''}{others > 0 ? `, also ${others} other ${others === 1 ? 'page' : 'pages'}` : ''}.</p>}
+      {along.length > 0 && <label className="row"><input type="checkbox" checked={together} onChange={(e) => setTogether(e.target.checked)} /><span>{how === 'move' ? 'Move' : 'Rename'} it in {new Intl.ListFormat('en').format(along.map((a) => a.locale))} too</span></label>}
+      {along.length > 0 && !together && <p className="notice">Without that, they are no translations of each other any more.</p>}
       {changed && before !== after && <p className="notice">Its address on your site changes from <code>{before}</code> to <code>{after}</code>. Links to the old address stop working.</p>}
       {relative && <p className="notice">This page points to images or files with a path that starts from its own folder. Those are not changed, so check them after moving.</p>}
     </Confirm>

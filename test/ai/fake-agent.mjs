@@ -5,6 +5,7 @@
 //   diff:<path>    reports a tool call that changed a file itself
 //   permission     asks for permission and says which option it got
 //   <settings>     suggests changes to the settings in it
+//   <fm-values>    translates the page in it
 //   plan           sends a plan
 //   think          sends a thought
 //   hang           never ends the turn (until it is cancelled)
@@ -70,6 +71,13 @@ async function turn(id, sessionId, prompt) {
   const part = /<change>([\s\S]*?)<\/change>/.exec(prompt);
   if (part && !words.includes('nonsense')) {
     say(sessionId, `<new>\n${words.includes('marked') ? '- ' : ''}${part[1] ? part[1].replace('water', 'cold water').replace(', and', ' and') : 'Something new.'}\n</new>`);
+  }
+
+  // Asked to translate a page: every value and the text get the language in front of them.
+  const values = /<fm-values>(\[[\s\S]*?\])<\/fm-values>/.exec(prompt);
+  if (values) {
+    const body = /<fm-text>([\s\S]*)<\/fm-text>/.exec(prompt)[1].trim();
+    say(sessionId, `<fm-values>${JSON.stringify(JSON.parse(values[1]).map((v) => `NL ${v}`))}</fm-values>\n<fm-text>NL ${body}${body.includes('cut-off') ? '' : '</fm-text>'}`);
   }
 
   // Asked about the settings of a site: a better field, something new, and what can not be.

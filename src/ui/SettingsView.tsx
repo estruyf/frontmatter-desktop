@@ -1,9 +1,10 @@
-import { ArrowLeft, Braces, FileText, FolderTree, ListChecks, Puzzle, Search, SlidersHorizontal, SunMoon, Settings as Cog, Sparkles, Terminal, WandSparkles as Wand } from 'lucide-react';
+import { Braces, FileText, FolderTree, Languages, ListChecks, Search, SlidersHorizontal, SunMoon, Settings as Cog, Sparkles, Terminal, WandSparkles as Wand } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { type Advice, applyAdvice } from '../core/advise';
 import type { Collection } from '../core/astro';
+import { LANGUAGES } from '../core/languages';
 import { dirname, isInside, join } from '../core/paths';
-import { changedLines, findProblems, FOLDERS, originOf, type Problem, ownFolders, ownSnippets, ownTypes, plainPath, readSettings, refuseSettings, SCRIPTS, SNIPPETS, TYPES, whatIsBroken } from '../core/settings';
+import { changedLines, findProblems, FOLDERS, originOf, type Problem, ownFolders, ownTypes, plainPath, readSettings, refuseSettings, SCRIPTS, TYPES, whatIsBroken } from '../core/settings';
 import type { SettingsInfo, Site } from '../core/types';
 import { Advise } from './Advise';
 import { AiSettings, useAi } from './ai';
@@ -12,10 +13,10 @@ import { type ApiError, getSettings, saveSettings } from './api';
 import { FoldersEditor } from './FoldersEditor';
 import { Diff } from './Form';
 import { GeneralEditor } from './GeneralEditor';
+import { LanguagesEditor } from './LanguagesEditor';
 import { JsonEditor } from './JsonEditor';
 import { PickContext } from './pick';
 import { ScriptsEditor } from './ScriptsEditor';
-import { SnippetsEditor } from './SnippetsEditor';
 import { type Elsewhere, type PanelProps, TypesEditor } from './TypesEditor';
 
 /** The settings that are open, kept while looking at other parts of the site. */
@@ -47,8 +48,8 @@ interface Props {
   /** The settings of the app itself, which are in no file of the site. */
   app: React.ReactNode;
   nonce: string;
-  /** From changing the snippets to using them. */
-  onBack?: () => void;
+  /** To the screen where snippets are made. */
+  onSnippets: () => void;
 }
 
 /** `key`: the setting the screen is about, which decides the file that it changes. */
@@ -58,23 +59,23 @@ export const PANELS = [
   { id: 'advise', group: 'Your site', label: 'Improve with AI', icon: Wand, hint: 'Suggestions for your page types, fields and folders. Nothing changes until you save.', key: '', local: true },
   { id: 'types', group: 'Your pages', label: 'Page types', icon: FileText, hint: 'The form next to a page. Each kind of page, such as a post or a recipe, can have its own fields.', key: TYPES, local: false },
   { id: 'folders', group: 'Your pages', label: 'Folders', icon: FolderTree, hint: 'The folders your pages are in. A folder that is not here, is not shown under Pages.', key: FOLDERS, local: false },
+  { id: 'languages', group: 'Your pages', label: 'Languages', icon: Languages, hint: 'For a site with more than one language: which ones, and where their pages go.', key: LANGUAGES, local: false },
   { id: 'scripts', group: 'Advanced', label: 'Scripts', icon: Terminal, hint: 'Small programs that do something with your pages or images, at the press of a button.', key: '', local: true },
   { id: 'all', group: 'Advanced', label: 'All settings', icon: SlidersHorizontal, hint: 'Everything Front Matter knows, by its own name. You need this only for something special.', key: '', local: false },
-  // These two are screens of their own: one belongs to the app, the other to where snippets are used.
-  { id: 'snippets', group: '', label: 'Snippets', icon: Puzzle, hint: 'Pieces of text you use often. Insert one while writing with the button above the text.', key: SNIPPETS, local: false },
+  // A screen of its own: it belongs to the app and not to the site.
   { id: 'app', group: '', label: 'App preferences', icon: SunMoon, hint: 'Only for you, on this computer.', key: '', local: true },
   // Not one of the forms, but all of them at once: the switch at the top shows it.
   { id: 'json', group: '', label: 'JSON', icon: Braces, hint: 'The settings as they are in the file. Comments and trailing commas are fine. What you change here is in the forms too.', key: '', local: false },
 ] as const;
-const EDITORS = { general: GeneralEditor, folders: FoldersEditor, types: TypesEditor, snippets: SnippetsEditor, scripts: ScriptsEditor };
+const EDITORS = { general: GeneralEditor, folders: FoldersEditor, languages: LanguagesEditor, types: TypesEditor, scripts: ScriptsEditor };
 
-export function SettingsView({ site, open, setOpen, panel: wanted, onPanel, onSaved, app, nonce, onBack }: Props) {
+export function SettingsView({ site, open, setOpen, panel: wanted, onPanel, onSaved, app, nonce, onSnippets }: Props) {
   const panels = PANELS.filter((p) => !p.local || site.local);
   const shown = panels.find((p) => p.id === wanted) ?? panels[0];
   const panel = shown.id;
   const asJson = panel === 'json';
   /** A screen of its own, without the list of all settings next to it. */
-  const alone = panel === 'app' || panel === 'snippets';
+  const alone = panel === 'app';
   /** The form to go back to from the JSON, which begins at the same setting. */
   const [form, setForm] = useState('general');
   const [search, setSearch] = useState('');
@@ -131,7 +132,6 @@ export function SettingsView({ site, open, setOpen, panel: wanted, onPanel, onSa
     return {
       types: builtIn ? [] : site.config.contentTypes.filter((t) => !has(ownTypes(own).map((x) => x.name), t.name)),
       folders: site.config.folders.filter((f) => !folders.some((p) => p === f.path || (f.locale && isInside(p, f.path)))),
-      snippets: site.config.snippets.filter((s) => !has(Object.entries(ownSnippets(own)).map(([n, x]) => x.title || n), s.title)),
     };
   }, [info, site.config, file, files]);
   const problems = useMemo(() => {
@@ -172,7 +172,6 @@ export function SettingsView({ site, open, setOpen, panel: wanted, onPanel, onSa
   const heading = (more?: React.ReactNode) => (
     <div className="list-head">
       <h1>{alone ? shown.label : 'Site settings'}</h1>
-      {panel === 'snippets' && onBack && <button className="button" onClick={onBack}><ArrowLeft size={15} aria-hidden /> Use a snippet</button>}
       {more}
       {panel !== 'app' && <div className="switcher" role="group" aria-label="Show the settings as">
         <button aria-pressed={!asJson} onClick={() => asJson && onPanel(form)}><ListChecks size={15} aria-hidden /> Form</button>
@@ -284,7 +283,7 @@ export function SettingsView({ site, open, setOpen, panel: wanted, onPanel, onSa
               <ul>{(wrong.length > 0 ? wrong : said).map((p, i) => <li key={i}>{p.text}</li>)}</ul>
             </div>
           )}
-          {Editor ? <Editor key={`${panel} ${file}`} {...props} /> : panel === 'ai' ? <AiSettings /> : panel === 'advise' ? <Improve {...props} onPanel={toPanel} /> : panel === 'app' ? app : asJson ? <JsonEditor key={file} path={file} value={current} readOnly={!site.canPush} nonce={nonce} at={form === 'scripts' ? SCRIPTS : PANELS.find((p) => p.id === form)?.key} onChange={(text) => props.onEdit(() => text)} /> : <AllSettings {...props} search={search} onPanel={(label) => toPanel(panels.find((p) => p.label === label)?.id ?? 'general')} />}
+          {Editor ? <Editor key={`${panel} ${file}`} {...props} /> : panel === 'ai' ? <AiSettings /> : panel === 'advise' ? <Improve {...props} onPanel={toPanel} /> : panel === 'app' ? app : asJson ? <JsonEditor key={file} path={file} value={current} readOnly={!site.canPush} nonce={nonce} at={form === 'scripts' ? SCRIPTS : PANELS.find((p) => p.id === form)?.key} onChange={(text) => props.onEdit(() => text)} /> : <AllSettings {...props} search={search} onPanel={(label) => label === 'Snippets' ? onSnippets() : toPanel(panels.find((p) => p.label === label)?.id ?? 'general')} />}
         </div>
       </div>
       {dirty && (

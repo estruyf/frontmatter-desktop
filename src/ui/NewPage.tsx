@@ -12,17 +12,22 @@ interface Props {
   /** Every page there is, including new ones that are not saved yet. */
   paths: string[];
   folder: string;
+  /** The code of the language of the list, when it shows only that. */
+  language: string;
   onClose: () => void;
   onCreate: (path: string, text: string, made?: string[]) => void;
   workspace: Workspace;
 }
 
-export function NewPage({ site, paths, folder: wanted, workspace, onClose, onCreate }: Props) {
+export function NewPage({ site, paths, folder: wanted, language: spoken, workspace, onClose, onCreate }: Props) {
   const { config } = site;
-  const folders = config.folders.filter((f) => !f.disableCreation && !f.path.includes('*'));
+  const all = config.folders.filter((f) => !f.disableCreation && !f.path.includes('*'));
+  // A folder has a place for each language, which is a choice of its own. The main one is first.
+  const folders = all.filter((f) => !f.translation);
+  const [language, setLanguage] = useState(spoken);
   const ref = useRef<HTMLDialogElement>(null);
   const [title, setTitle] = useState('');
-  const [folderIndex, setFolderIndex] = useState(() => Math.max(0, folders.findIndex((f) => `${f.title}${f.locale ? ` (${f.locale})` : ''}` === wanted)));
+  const [folderIndex, setFolderIndex] = useState(() => Math.max(0, folders.findIndex((f) => f.title === wanted)));
   const [typeName, setTypeName] = useState('');
   const [error, setError] = useState('');
   /** The placeholder whose script runs now, and the one that did not work. */
@@ -44,7 +49,8 @@ export function NewPage({ site, paths, folder: wanted, workspace, onClose, onCre
     };
   }, []);
 
-  const folder = folders[folderIndex];
+  const languages = all.filter((f) => f.source !== undefined && f.source === folders[folderIndex]?.source).sort((a, b) => Number(!!a.translation) - Number(!!b.translation));
+  const folder = languages.find((f) => f.language === language) ?? folders[folderIndex];
   const types = folder ? typesFor(folder, config) : [];
   const type = types.find((t) => t.name === typeName) ?? types[0];
   let path = '';
@@ -124,7 +130,8 @@ export function NewPage({ site, paths, folder: wanted, workspace, onClose, onCre
         ) : (
           <>
             <label className="field first">What is it called?<input value={title} disabled={!!running} onChange={(e) => (setTitle(e.target.value), setFailed(null))} autoFocus /></label>
-            {choice('Where does it go?', folders.map((f) => `${f.title}${f.locale ? ` (${f.locale})` : ''}`), folderIndex, setFolderIndex)}
+            {choice('Where does it go?', folders.map((f) => f.title), folderIndex, setFolderIndex)}
+            {choice('In which language?', languages.map((f) => f.locale!), languages.indexOf(folder), (i) => setLanguage(languages[i].language!))}
             {choice('What kind of page is it?', types.map((t) => t.name), types.indexOf(type), (i) => setTypeName(types[i].name))}
             {(problem || error) ? <p className="hint bad" role="alert">{problem || error}</p> : <p className="hint">{path ? <>The file will be <code>{path}</code></> : 'You can change the title later.'}</p>}
             {needed.length > 0 && !mayRun && <p className="hint">{needed.map((p) => `{{${p.id}}}`).join(', ')} {needed.length === 1 ? 'needs a script' : 'need scripts'} of the site, so what {needed.length === 1 ? 'it fills' : 'they fill'} in starts empty. {site.local ? 'Trust this folder to let that run.' : 'That works in the desktop app.'}</p>}

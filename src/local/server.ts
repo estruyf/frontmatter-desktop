@@ -444,7 +444,7 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
       case 'POST local/terms': {
         const given = await body(req);
         const to = text(given.to, 200).trim();
-        await (await project(given.repo)).saveTerms(text(given.kind, 200), names(given.from), to || null);
+        await (await project(given.repo)).saveTerms(text(given.kind, 200), names(given.from), to || null, names(given.add).map((n) => text(n, 200).trim()).filter(Boolean));
         return { ok: true };
       }
       case 'POST local/links':

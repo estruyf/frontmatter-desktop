@@ -5,7 +5,9 @@ import { createSlug } from '../core/create';
 import { isDateOnly, parseDate, toInput } from '../core/dates';
 import { asList, contentTypeFor, dateFieldOf, draftState } from '../core/fields';
 import { parseFile } from '../core/frontmatter';
+import { languagesOf } from '../core/languages';
 import { pageOf, statusName, statusOf } from '../core/list';
+import { translationsOf } from '../core/move';
 import { basename, dirname } from '../core/paths';
 import type { FileChange, PageFile, Site, SiteConfig } from '../core/types';
 import { saveAll, searchText, smallUrl } from './api';
@@ -13,13 +15,15 @@ import type { PendingRun } from './App';
 import { BulkEdit } from './BulkEdit';
 import { Confirm } from './Confirm';
 import { type CardPart, CardSlot, useHasCards } from './extensibility';
-import { MovePage, PageMenu } from './PageActions';
+import { type Move, MovePage, PageMenu } from './PageActions';
 import { Pager } from './Pager';
 import { SelectionBar, useSelection } from './Selection';
 import { imageUrl, type Saved, store, stored } from './site';
 
 /** Cards are large, and each has a picture to load. */
 const PER_PAGE = { cards: 24, list: 50 };
+/** How many languages there is room for on a page in the list. */
+const MOST = 4;
 
 const cache = new WeakMap<PageFile, { config: SiteConfig; summary: ReturnType<typeof read> }>();
 export function summarise(page: PageFile, site: Site) {
@@ -82,7 +86,12 @@ function read(page: PageFile, site: Site) {
     day: date ? toInput(date, true, isDateOnly(value) ? config.timezone : options.timezone) : '',
     draft: draftState(data, config),
     published: !!page.sha,
-    folder: folder ? `${folder.title}${folder.locale ? ` (${folder.locale})` : ''}` : '',
+    folder: folder?.title ?? '',
+    language: folder?.language ?? '',
+    locale: folder?.locale ?? '',
+    /** Not in the main language of the site. */
+    translation: !!folder?.translation,
+    others: translationsOf(page.path, config),
     tags,
     categories,
     words: [title, description, page.path, ...tags, ...categories].join(' ').toLowerCase(),
@@ -105,6 +114,8 @@ function Marked({ text, words }: { text: string; words: string[] }) {
 export interface ListQuery {
   q?: string;
   folder?: string;
+  /** The code of a language, or with `!` before it the pages that are not in it yet. */
+  lang?: string;
   tag?: string;
   status?: string;
   sort?: string;
@@ -127,7 +138,7 @@ interface Props {
   onOpen: (path: string) => void;
   /** In a tab of its own. */
   onTab: (path: string) => void;
-  onCreate: (path: string, text: string) => void;
+  onTranslate: (path: string, to: string) => void;
   onNew: () => void;
   canRun: boolean;
   onRun: (run: PendingRun) => void;
@@ -136,11 +147,11 @@ interface Props {
   /** Several pages were changed: what to say about it. */
   onChanged: (said: string) => void;
   onPins: (pins: string[]) => void;
-  onMoved: (from: string, to: string) => Promise<void>;
+  onMoved: (moves: Move[]) => Promise<void>;
 }
 
-export function ContentList({ site, pages: files, query, onQuery, unsaved, offline, online, onOpen, onTab, onCreate, onNew, canRun, onRun, onDeleted, onSaved, onChanged, onPins, onMoved }: Props) {
-  const { q = '', folder = '', tag = '', status = '', sort = 'date', by = '' } = query;
+export function ContentList({ site, pages: files, query, onQuery, unsaved, offline, online, onOpen, onTab, onTranslate, onNew, canRun, onRun, onDeleted, onSaved, onChanged, onPins, onMoved }: Props) {
+  const { q = '', folder = '', lang = '', tag = '', status = '', sort = 'date', by = '' } = query;
   const { filters } = site.config;
   const [layout, setLayout] = useState<'cards' | 'list'>(() => stored('layout', 'list'));
   const [editing, setEditing] = useState(false);
@@ -156,6 +167,8 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, offli
   const [moving, setMoving] = useState<{ page: Summary; how: 'rename' | 'title' | 'move' } | null>(null);
 
   const pages = useMemo(() => files.map((p) => summarise(p, site)), [files, site]);
+  const languages = useMemo(() => languagesOf(site.config), [site.config]);
+  const there = useMemo(() => new Set(files.map((p) => p.path)), [files]);
   const folders = useMemo(() => {
     const counts = new Map<string, number>();
     pages.forEach((p) => counts.set(p.folder, (counts.get(p.folder) ?? 0) + 1));
@@ -186,13 +199,17 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, offli
   const words = useMemo(() => q.toLowerCase().split(/\s+/).filter(Boolean), [q]);
   /** The piece of text it was found by, when the words are not in what the list shows anyway. */
   const foundIn = (p: Summary) => (texts?.[p.path] && !words.every((w) => p.words.includes(w)) ? texts[p.path] : '');
+  const main = languages[0]?.code;
   const drafts = useMemo(() => new Set(site.drafts.map((d) => d.path)), [site.drafts]);
   // Everything that matches, by status, so that the counts are about what you look for.
   const { found, states } = useMemo(() => {
     const names = site.config.draftField.type === 'choice' ? [...new Set(pages.flatMap((p) => (p.draft ? [`is:${p.draft}`] : []))), 'none'] : ['published', 'draft', 'scheduled'];
     const states = new Map(['', ...names, 'changes'].map((s) => [s, { all: 0, found: [] as typeof pages }]));
+    const missing = lang.startsWith('!') ? lang.slice(1) : '';
+    // One in the main language stands for its translations.
+    const inLanguage = (p: Summary) => !lang || (missing ? p.others.some((o) => o.code === missing && !there.has(o.path)) && !(p.translation && p.others.some((o) => o.code === main && there.has(o.path))) : p.language === lang);
     for (const p of pages) {
-      const matches = (!folder || p.folder === folder) && (!tag || p.tags.includes(tag) || p.categories.includes(tag)) && own.every((f) => !f.value || valuesOf(p, f.name).includes(f.value)) && (words.every((w) => p.words.includes(w)) || (!!texts && p.path in texts));
+      const matches = inLanguage(p) && (!folder || p.folder === folder) && (!tag || p.tags.includes(tag) || p.categories.includes(tag)) && own.every((f) => !f.value || valuesOf(p, f.name).includes(f.value)) && (words.every((w) => p.words.includes(w)) || (!!texts && p.path in texts));
       const status = statusOf(p, site.config);
       for (const s of ['', ...(status ? [status] : []), ...(drafts.has(p.path) || unsaved.includes(p.path) || offline.has(p.path) ? ['changes'] : [])]) {
         const state = states.get(s)!;
@@ -218,7 +235,7 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, offli
     }
     const compare = order[sort] ?? order.date;
     return { states, found: [...(states.get(status) ?? states.get('')!).found].sort((a, b) => compare(a, b) || a.title.localeCompare(b.title)) };
-  }, [pages, words, texts, folder, tag, own, status, sort, drafts, unsaved, offline, site.config]);
+  }, [pages, words, texts, folder, lang, main, there, tag, own, status, sort, drafts, unsaved, offline, site.config]);
   const shown = pageOf(found, PER_PAGE[layout], query.page);
 
   const everything = useMemo(() => found.map((p) => p.path), [found]);
@@ -228,7 +245,7 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, offli
   // In the hosted app a page can also have a draft, so there it is deleted from the page itself.
   const canDelete = !!site.local && site.canPush;
 
-  const start = !q && !folder && !tag && !by && !status && shown.page === 1;
+  const start = !q && !folder && !lang && !tag && !by && !status && shown.page === 1;
   const pinned = useMemo(() => {
     const byPath = new Map(pages.map((p) => [p.path, p]));
     return (site.pins ?? []).flatMap((path) => byPath.get(path) ?? []);
@@ -245,6 +262,10 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, offli
       next.delete(name);
     }
     return next.toString();
+  };
+  const languageLabel = (code: string) => {
+    const title = languages.find((l) => l.code === code.replace('!', ''))?.title ?? code.replace('!', '');
+    return code.startsWith('!') ? `Not in ${title} yet` : `In ${title}`;
   };
   /** What makes the list shorter now, and how to undo it. */
   const active: Array<{ what: string; off: ListQuery }> = [
@@ -266,6 +287,21 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, offli
       : [online ? 'Online' : 'Published', 'online'];
     return <span className={`state ${tone}`}><span className={`dot ${tone}`} aria-hidden />{name}</span>;
   };
+  /** Which languages a page is in, and which it could be in. The one that is looked for is always there. */
+  const spoken = (p: Summary) => {
+    const others = p.others.map((o) => ({ ...o, there: there.has(o.path), wanted: lang === `!${o.code}` })).sort((a, b) => Number(b.wanted) - Number(a.wanted));
+    return languages.length > 1 && (
+      <div className="page-languages" role="group" aria-label={`Languages of ${p.title}`} style={roomForLanguages}>
+        {p.language && <span className="language" title={p.locale}>{p.language}</span>}
+        {others.slice(0, MOST - 1).map((o) => o.there
+          ? <button key={o.code} className="language" title={`Open in ${o.locale}`} aria-label={`Open in ${o.locale}`} onClick={() => onOpen(o.path)}>{o.code}</button>
+          : site.canPush && <button key={o.code} className={`language absent${o.wanted ? ' wanted' : ''}`} title={`Translate to ${o.locale}`} aria-label={`Translate to ${o.locale}`} onClick={() => onTranslate(p.path, o.path)}>+ {o.code}</button>)}
+        {others.length >= MOST && <span className="muted" title="The others are in the menu of the page">+{others.length - MOST + 1}</span>}
+      </div>
+    );
+  };
+  // As wide in every row, so that the columns before it are in line.
+  const roomForLanguages = { '--languages': `${[...languages].sort((a, b) => b.code.length - a.code.length).slice(0, MOST).reduce((n, l) => n + l.code.length * 0.5 + 2.2, languages.length > MOST ? 1.5 : 0)}rem` } as React.CSSProperties;
   /** The button for the menu of a page. A pinned page has two: `pin` is the one above the list. */
   const actions = (p: Summary, pin = false) => (
     <div className="page-actions">
@@ -306,6 +342,13 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, offli
           ))}
         </div>
         <span className="grow" />
+        {(languages.length > 1 || lang) && (
+          <select aria-label="Language" value={lang} onChange={(e) => change({ lang: e.target.value })}>
+            <option value="">All languages</option>
+            {languages.map((l) => <option key={l.code} value={l.code}>{languageLabel(l.code)}</option>)}
+            <optgroup label="To translate">{languages.map((l) => <option key={l.code} value={`!${l.code}`}>{languageLabel(`!${l.code}`)}</option>)}</optgroup>
+          </select>
+        )}
         {(scripts.length > 0 || canDelete) && found.length > 0 && <button className="button" aria-pressed={selection.on} onClick={() => (selection.on ? selection.stop() : selection.start())}><CheckSquare size={16} /> Select</button>}
         <button className="button" aria-expanded={filtering} aria-controls="list-filters" onClick={() => setFiltering(!filtering)}><ListFilter size={16} /> Filter and sort{active.length > 0 && <span className="count">{active.length}</span>}</button>
         <div className="switcher" role="group" aria-label="Layout">
@@ -395,6 +438,7 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, offli
                 </button>
               )}
               {(layout === 'cards' || footers) && slot('Footer', p)}
+              {!selection.on && spoken(p)}
               {!selection.on && actions(p)}
             </li>
           );
@@ -431,14 +475,14 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, offli
           onClose={closeMenu}
           onOpen={onOpen}
           onTab={onTab}
-          onCreate={onCreate}
+          onTranslate={onTranslate}
           onRun={onRun}
           onPins={onPins}
           onMove={(page, how) => setMoving({ page, how })}
           onDelete={canDelete ? (page) => setDeleting([page]) : undefined}
         />
       )}
-      {moving && <MovePage site={site} page={moving.page} how={moving.how} pages={pages} onClose={() => setMoving(null)} onMoved={onMoved} />}
+      {moving && <MovePage site={site} page={moving.page} how={moving.how} pages={pages} unsaved={unsaved} onClose={() => setMoving(null)} onMoved={onMoved} />}
       {deleting && (
         <Confirm
           title={deleting.length === 1 ? `Delete “${deleting[0].title}”?` : `Delete ${deleting.length} pages?`}
