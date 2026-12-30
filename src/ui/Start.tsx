@@ -98,7 +98,7 @@ export function Start({ list, onPick, onChange }: { list: RepoList; onPick: (rep
               <li key={r.name} className="row">
                 <button className="grow" onClick={() => onPick(r)}>
                   <SiteIcon repo={r} />
-                  <span className="grow"><strong>{r.title ?? r.name}</strong><br /><span className="muted page-path">{r.folder}</span></span>
+                  <span className="grow"><strong>{r.title ?? r.name}</strong> <span className="muted page-path">{r.folder}</span></span>
                   {r.pushedAt && <span className="hint opened">{ago(r.pushedAt)}</span>}
                   <ChevronRight size={16} aria-hidden />
                 </button>

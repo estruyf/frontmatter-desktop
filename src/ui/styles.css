@@ -129,6 +129,8 @@ textarea { resize: vertical; field-sizing: content; min-height: 4.2em; max-heigh
 .start .repos button.grow { gap: 16px; padding: 18px 8px 18px 18px; }
 .start .repos button.grow:hover { background: none; }
 .start .repos strong { font-size: 1.1rem; }
+/* A long path takes more lines in a small window: they have the height of its own small text. */
+.start .repos .page-path { display: block; margin-top: 2px; line-height: 1.45; }
 .site-icon { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 10px; overflow: hidden; color: #0e131f; background: #15c2cb; font-size: 1.3rem; font-weight: 750; }
 .site-icon:has(img) { background: none; }
 .site-icon img { width: 100%; height: 100%; object-fit: contain; }
