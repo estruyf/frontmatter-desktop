@@ -81,8 +81,9 @@ The app looks for a new version when it starts and every few hours, and tells yo
 
 ## Your content and your computer
 
-- Everything happens on your computer, in the folder of your site. Publishing sends it to your own Git repository, with the sign-in Git already has.
+- You work on your own computer, in the folder of your site. Publishing sends it to your own Git repository, with the sign-in Git already has.
 - Showing your site and running scripts runs the code of that site. Only do that for sites you trust.
+- Once a day the app adds one to a counter at [visitorbadge.io](https://visitorbadge.io), to know how many people use it. Nothing about you or your sites is sent along, though that service sees your IP address, as every website does. Turn it off under **App preferences**.
 - If you use an AI tool, the text you ask about goes to the company behind that tool.
 
 ## Not supported yet

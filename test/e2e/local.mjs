@@ -4074,6 +4074,7 @@ const scenarios = {
     assert.ok(await panel.getByRole('radio', { name: 'Same as this computer' }).isChecked());
     await panel.getByRole('radio', { name: 'Dark' }).check();
     assert.equal(await color(), DARK);
+    await panel.getByRole('checkbox', { name: /Help count/ }).uncheck();
     await panel.getByLabel('Size of the text you write').selectOption('larger');
     await page.waitForFunction(() => document.documentElement.dataset.size === 'larger');
     await page.screenshot({ path: `${OUT}local-app-settings.png` });
@@ -4084,7 +4085,7 @@ const scenarios = {
     for (let i = 0; i < 50 && !(existsSync(join(t.dataDir, 'preferences.json')) && kept().size === 'larger'); i++) {
       await page.waitForTimeout(50);
     }
-    assert.deepEqual(kept(), { autosave: 'off', theme: 'dark', size: 'larger', updates: 'on', channel: 'stable' });
+    assert.deepEqual(kept(), { autosave: 'off', theme: 'dark', size: 'larger', updates: 'on', channel: 'stable', count: 'off' });
     assert.match(await (await page.request.get(`${t.app.origin}/app`)).text(), /data-theme="dark" data-size="larger"/);
     await page.reload();
     assert.equal(await color(), DARK);
@@ -4099,7 +4100,7 @@ const scenarios = {
     assert.equal(await page.locator('.cm-scroller').evaluate((s) => getComputedStyle(s).fontSize), '22px');
     // Nothing that is not a choice gets in the page.
     await page.evaluate(() => fetch('/api/local/preferences', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ theme: '"><script>', size: 7 }) }));
-    assert.deepEqual(kept(), { autosave: 'off', theme: 'light', size: 'larger', updates: 'on', channel: 'stable' });
+    assert.deepEqual(kept(), { autosave: 'off', theme: 'light', size: 'larger', updates: 'on', channel: 'stable', count: 'off' });
     // The first screen has it too.
     await page.goto(`${t.app.origin}/app`);
     await page.getByRole('button', { name: 'App preferences' }).click();

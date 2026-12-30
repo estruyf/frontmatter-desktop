@@ -16,16 +16,19 @@ export interface Preferences {
   /** Look for a new version of the app by itself. */
   updates: (typeof SWITCH)[number];
   channel: UpdateChannel;
+  /** Be counted as someone who uses the app; see `desktop/usage.ts`. */
+  count: (typeof SWITCH)[number];
 }
 
 /** Whatever was given or saved, with the usual choice for what is missing or unknown. */
-export function readPreferences(given: unknown, usual: Preferences = { theme: 'system', size: 'normal', autosave: 'on', updates: 'on', channel: 'stable' }): Preferences {
-  const { theme, size, autosave, updates, channel } = (given && typeof given === 'object' ? given : {}) as Partial<Preferences>;
+export function readPreferences(given: unknown, usual: Preferences = { theme: 'system', size: 'normal', autosave: 'on', updates: 'on', channel: 'stable', count: 'on' }): Preferences {
+  const { theme, size, autosave, updates, channel, count } = (given && typeof given === 'object' ? given : {}) as Partial<Preferences>;
   return {
     theme: THEMES.includes(theme!) ? theme! : usual.theme,
     size: SIZES.includes(size!) ? size! : usual.size,
     autosave: SWITCH.includes(autosave!) ? autosave! : usual.autosave,
     updates: SWITCH.includes(updates!) ? updates! : usual.updates,
     channel: CHANNELS.includes(channel!) ? channel! : usual.channel,
+    count: SWITCH.includes(count!) ? count! : usual.count,
   };
 }

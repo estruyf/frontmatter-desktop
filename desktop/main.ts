@@ -10,6 +10,7 @@ import { startLocal } from '../src/local/server';
 import { useShellEnv } from '../src/local/shell';
 import { contextItems } from './context-menu';
 import { Updater, whyDisabled } from './updater';
+import { countUsage } from './usage';
 
 /** The computer's own dialog. Hidden files are shown when the one that is set now is hidden too. */
 async function ask(title: string, from: string | undefined, { properties = [], ...more }: OpenDialogOptions): Promise<string | null> {
@@ -151,14 +152,16 @@ const closeWindow = () =>
     window.close();
   }).finally(() => (stayed = null));
 
+// Only an app that was made to be released has this file, which says where its releases are.
+const isReleased = () => app.isPackaged && existsSync(join(process.resourcesPath, 'app-update.yml'));
+
 function startUpdater(preferences: Preferences): Updater {
   const feed = process.env.FM_UPDATE_FEED;
   return new Updater({
     version: app.getVersion(),
     channel: preferences.channel,
     auto: preferences.updates === 'on',
-    // Only an app that was made to be released has this file, which says where its releases are.
-    disabledReason: whyDisabled({ off: !!process.env.FM_DISABLE_UPDATES, feed: !!feed, packaged: app.isPackaged, hasFeed: existsSync(join(process.resourcesPath, 'app-update.yml')) }),
+    disabledReason: whyDisabled({ off: !!process.env.FM_DISABLE_UPDATES, feed: !!feed, packaged: app.isPackaged, hasFeed: isReleased() }),
     marker: join(app.getPath('userData'), 'update.json'),
     feed,
     onState: () => void window?.webContents.executeJavaScript('window.frontMatterUpdates?.()').catch(() => {}),
@@ -230,6 +233,7 @@ if (!app.requestSingleInstanceLock()) {
   void app.whenReady().then(async () => {
     await useShellEnv();
     let updater: Updater | undefined;
+    let count = false;
     local = await startLocal({
       dataDir: app.getPath('userData'),
       ui: join(import.meta.dirname, 'ui'),
@@ -241,6 +245,7 @@ if (!app.requestSingleInstanceLock()) {
         // Also for the menus and dialogs of the system.
         prefer: (preferences) => {
           nativeTheme.themeSource = preferences.theme;
+          count = preferences.count === 'on';
           updater ??= startUpdater(preferences);
           updater.choose({ auto: preferences.updates === 'on', channel: preferences.channel });
         },
@@ -252,6 +257,9 @@ if (!app.requestSingleInstanceLock()) {
     show();
     updater!.start();
     app.on('will-quit', () => updater!.stop());
+    if (isReleased()) {
+      countUsage({ file: join(app.getPath('userData'), 'counted'), wanted: () => count });
+    }
   }).catch((e: Error) => {
     // Without this there would be an icon in the Dock and nothing else.
     dialog.showErrorBox('Front Matter could not start', e.message);
