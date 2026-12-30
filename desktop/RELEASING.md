@@ -3,7 +3,7 @@
 Releases work as those of Seshboard. You publish a release on GitHub, and [release.yml](../.github/workflows/release.yml) builds the app, signs it, has Apple check ("notarize") it, and attaches it. From then on:
 
 - people download the `.dmg` from the releases page;
-- `brew install --cask estruyf/tap/front-matter` installs it;
+- `brew install --cask estruyf/tap/front-matter` installs it, or `front-matter@beta` for a test version;
 - apps that are already installed offer it as an update.
 
 `npm run package` makes an app for your own Mac only. That one does not update itself.
@@ -47,7 +47,7 @@ On `dev`:
 
 A repair that can't wait: commit it on `main`, release it from there, and merge `main` back into `dev`.
 
-**A test version** goes only to people who chose **Test versions too** in the preferences. Publish a *pre-release* with a tag like `v0.2.0-beta.1` on `dev`, of a version that is not released yet. Leave the changelog and `package.json` as they are: the version comes from the tag, and the notes from Unreleased.
+**A test version** goes only to people who chose **Test versions too** in the preferences, or who installed one themselves: from the releases page, or with the cask `front-matter@beta`. Publish a *pre-release* with a tag like `v0.2.0-beta.1` on `dev`, of a version that is not released yet. Leave the changelog and `package.json` as they are: the version comes from the tag, and the notes from Unreleased.
 
 ## How updates work
 
@@ -59,7 +59,7 @@ To see the messages without a release, make a folder with a `latest-mac.yml`, se
 
 ## Homebrew
 
-[homebrew/front-matter.rb](../homebrew/front-matter.rb) is where the cask is edited. Every release puts its version and checksum in a copy, and sends that to `estruyf/homebrew-tap`. Don't edit it there. If a release missed it:
+[homebrew/front-matter.rb](../homebrew/front-matter.rb) is where the cask is edited. Every release puts its version and checksum in a copy, and sends that to `estruyf/homebrew-tap`. A test version goes to `front-matter@beta`, which is made from the same file. That one stays at the last test version after a release: the app updates itself from there. Don't edit it there. If a release missed it:
 
 ```sh
 VERSION=0.1.0 HOMEBREW_TAP_TOKEN=<token> ./homebrew/publish-cask.sh --push

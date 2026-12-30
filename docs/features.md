@@ -20,4 +20,4 @@ The short version is in the [README](../README.md). [PARITY.md](../PARITY.md) co
 - **Site settings**: page types, folders and the general settings in `frontmatter.json`. A folder without that file gets a setup screen, on one page, with what was found filled in. AI can suggest page types, fields and folders, during setup or later with **Improve with AI**.
 - **Scripts**: your custom scripts, with questions, field updates and the files they make.
 - **AI**: suggestions for fields, changes in the text and a chat beside the page, through a tool you already have, such as Claude Code or GitHub Copilot CLI.
-- **Updates**: the app says when there is a new version, and downloads and installs it when you choose to. Under App preferences you can turn that off, or get test versions too.
+- **Updates**: the app says when there is a new version, and downloads and installs it when you choose to. Under App preferences you can turn that off, or get test versions too. An app that was installed as a test version gets them from the start.

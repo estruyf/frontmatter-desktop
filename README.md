@@ -64,6 +64,19 @@ You need a Mac with Apple silicon and macOS 13 or later.
 
 Releases are signed, and checked by Apple.
 
+### Test versions
+
+These come before a release, so you can try what is next. They can have mistakes, so keep your site in Git.
+
+- **You have the app already**: choose **Test versions too** under **App preferences → Updates**. The app then offers them as an update.
+- **You don't have it yet**: get the `.dmg` of the newest version marked **Pre-release** on the [releases page](https://github.com/estruyf/frontmatter-desktop/releases), or use Homebrew:
+
+  ```sh
+  brew install --cask estruyf/tap/front-matter@beta
+  ```
+
+  The app then keeps getting test versions, and each release too. To go back, choose **Released versions** in the same place: you keep the version you have until a newer one is released. With Homebrew, `front-matter` and `front-matter@beta` can't be installed at the same time.
+
 To publish you need [Git](https://git-scm.com), and to see your own site you need [Node.js](https://nodejs.org) or whatever your site is built with. The first time, the app looks for Git and Node.js, and helps you get what is missing.
 
 ## Get started

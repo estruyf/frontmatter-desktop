@@ -15,7 +15,7 @@ import { ConfigError, NoConfigError } from '../core/config';
 import { isMedia, isPdf, isSafePath, isWritablePath, mediaMime } from '../core/paths';
 import { type Preferences, readPreferences } from '../core/preferences';
 import type { FileChange, Settled, SiteConfig } from '../core/types';
-import { COMMANDS, type UpdateCommand, type UpdateState } from '../core/updates';
+import { channelOf, COMMANDS, type UpdateCommand, type UpdateState } from '../core/updates';
 import { locate } from './files';
 import { AiError, aiStatus, createAi } from './aiApi';
 import type { AiToolSpec } from './ai/tools';
@@ -116,7 +116,19 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
   /** Kept by the app and not by the window, which forgets it when its address changes. */
   const seenFile = join(dataDir, 'checked.json');
   const preferencesFile = join(dataDir, 'preferences.json');
-  let preferences = readPreferences(await readFile(preferencesFile, 'utf8').then(JSON.parse).catch(() => null));
+  const saved: Partial<Preferences> | null = await readFile(preferencesFile, 'utf8').then(JSON.parse).catch(() => null);
+  let preferences = readPreferences(saved);
+  const keepPreferences = async (next: Preferences) => {
+    await mkdir(dataDir, { recursive: true });
+    await writeFile(`${preferencesFile}.tmp`, JSON.stringify(next));
+    await rename(`${preferencesFile}.tmp`, preferencesFile);
+    preferences = next;
+  };
+  // Who installs a test version wants the next one too. Kept, so that it stays that way after a release.
+  if (channelOf(version) === 'beta' && !saved?.channel) {
+    const next: Preferences = { ...preferences, channel: 'beta' };
+    await keepPreferences(next).catch(() => (preferences = next));
+  }
   host.prefer?.(preferences);
 
   const project = async (id: unknown): Promise<Project> => {
@@ -368,10 +380,7 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
       }
       case 'POST local/preferences': {
         const next = readPreferences(await body(req), preferences);
-        await mkdir(dataDir, { recursive: true });
-        await writeFile(`${preferencesFile}.tmp`, JSON.stringify(next));
-        await rename(`${preferencesFile}.tmp`, preferencesFile);
-        preferences = next;
+        await keepPreferences(next);
         host.prefer?.(next);
         return next;
       }

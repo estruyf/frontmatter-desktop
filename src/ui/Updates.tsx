@@ -3,7 +3,7 @@
 import { ArrowDownToLine, X } from 'lucide-react';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { ago } from '../core/ago';
-import { isBusy, releaseUrl, type UpdateChannel, type UpdateCommand, updateMessage, type UpdateState, updateStatus } from '../core/updates';
+import { channelOf, isBusy, releaseUrl, type UpdateChannel, type UpdateCommand, updateMessage, type UpdateState, updateStatus } from '../core/updates';
 import { getUpdates, runUpdate } from './api';
 import { prefer, usePreferences } from './preferences';
 
@@ -100,7 +100,7 @@ export function UpdateSettings({ className }: { className: string }) {
               <option value="stable">Released versions</option>
               <option value="beta">Test versions too</option>
             </select>
-            <span className="hint">Test versions come first, and can have mistakes.</span>
+            <span className="hint">{channel === 'stable' && channelOf(state.currentVersion) === 'beta' ? 'You have a test version now. It stays until a newer version is released.' : 'Test versions come first, and can have mistakes.'}</span>
           </label>
         </>
       )}

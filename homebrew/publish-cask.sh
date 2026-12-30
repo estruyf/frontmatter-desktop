@@ -9,7 +9,8 @@
 #                       or else the one on the release
 #   HOMEBREW_TAP_TOKEN  may write to the tap; --push needs it
 #
-# homebrew/front-matter.rb is where the cask is edited. The one in the tap is made from it.
+# homebrew/front-matter.rb is where the cask is edited. The ones in the tap are made from it: a
+# version like 1.2.3-beta.4 goes to front-matter@beta, and any other to front-matter.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -35,8 +36,21 @@ if [ ! -f "$ZIP" ]; then
 fi
 sha="$(shasum -a 256 "$ZIP" | cut -d' ' -f1)"
 
-cask="$WORK/front-matter.rb"
+NAME=front-matter
+[[ "$VERSION" == *-beta.* ]] && NAME=front-matter@beta
+cask="$WORK/$NAME.rb"
 sed -e "s|^  version \".*\"$|  version \"$VERSION\"|" -e "s|^  sha256 \".*\"$|  sha256 \"$sha\"|" homebrew/front-matter.rb > "$cask"
+if [ "$NAME" == "front-matter@beta" ]; then
+  # The app updates itself to the release after it, so this one only changes with a test version.
+  sed -e 's|^cask "front-matter" do$|cask "front-matter@beta" do|' \
+    -e 's|front-matter@beta"$|front-matter"|' \
+    -e 's|^    url :url$|    skip "Set by the release workflow"|' -e '/^    strategy :github_latest$/d' "$cask" > "$cask.new"
+  mv "$cask.new" "$cask"
+  if ! grep -q '^cask "front-matter@beta" do$' "$cask" || ! grep -q 'conflicts_with cask: "estruyf/tap/front-matter"$' "$cask" || ! grep -q '^    skip ' "$cask"; then
+    echo "The cask for test versions could not be made from homebrew/front-matter.rb." >&2
+    exit 1
+  fi
+fi
 # Otherwise a cask that was edited could go out with the version or checksum of before.
 if ! grep -q "^  version \"$VERSION\"$" "$cask" || ! grep -q "^  sha256 \"$sha\"$" "$cask"; then
   echo "The version and checksum could not be put in homebrew/front-matter.rb." >&2
@@ -55,12 +69,12 @@ fi
 
 git clone --quiet --depth 1 "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/$TAP.git" "$WORK/tap"
 mkdir -p "$WORK/tap/Casks"
-cp "$cask" "$WORK/tap/Casks/front-matter.rb"
-git -C "$WORK/tap" add Casks/front-matter.rb
+cp "$cask" "$WORK/tap/Casks/$NAME.rb"
+git -C "$WORK/tap" add "Casks/$NAME.rb"
 if git -C "$WORK/tap" diff --cached --quiet; then
   echo "$TAP already has $VERSION."
   exit 0
 fi
-git -C "$WORK/tap" -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit --quiet -m "front-matter $VERSION"
+git -C "$WORK/tap" -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit --quiet -m "$NAME $VERSION"
 git -C "$WORK/tap" push --quiet
 echo "Sent $VERSION to $TAP."

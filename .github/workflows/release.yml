@@ -171,9 +171,9 @@ jobs:
             gh release upload "$TAG" "$FEED-mac.yml" --clobber --repo "$GITHUB_REPOSITORY"
           fi
 
-      # Only for a release: a cask has one version, and it is for everyone.
+      # A release goes to front-matter, and a test version to front-matter@beta.
       - name: Update the Homebrew cask
-        if: env.FEED == 'latest'
+        if: env.FEED != 'none'
         env:
           HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: |

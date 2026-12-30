@@ -4743,6 +4743,11 @@ const scenarios = {
     assert.equal(updates.commands.at(-1), 'dismiss');
     await page.waitForFunction(() => window.frontMatterPreferences?.());
     await page.getByRole('dialog', { name: 'App preferences' }).getByText('This is version 0.2.0.').waitFor();
+    // Going back from a test version: nothing older is installed.
+    await tell({ status: 'idle', currentVersion: '0.3.0-beta.1', updatedTo: null });
+    await panel.getByText('Test versions come first, and can have mistakes.').waitFor();
+    await panel.getByLabel('Versions').selectOption('stable');
+    await panel.getByText('It stays until a newer version is released.').waitFor();
     assert.equal(await page.evaluate(() => fetch('/api/local/updates', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"command":"other"}' }).then((r) => r.status)), 400);
   },
 

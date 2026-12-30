@@ -18,6 +18,7 @@ What changed for people who use the app. The part of a version becomes the notes
   - You see the new size before you save, can keep the original, and can do it for a whole selection.
 - **Site settings** lists the sections of a long form under its name, and marks the one you are looking at.
 - A setting that you turn off is left out of the settings file when off is what it is anyway, instead of written as `false`.
+- **Test versions** can be installed directly: from the releases page, or with `brew install --cask estruyf/tap/front-matter@beta`. The app then keeps getting them, until you choose released versions in the preferences.
 - The bottom of the sidebar no longer gets cut off when there are changes from others to bring in.
 
 ## [0.1.0] - 2026-12-30

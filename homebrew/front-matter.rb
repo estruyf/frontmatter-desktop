@@ -15,6 +15,7 @@ cask "front-matter" do
   # The app updates itself, so `brew upgrade` leaves it alone, unless it is asked with `--greedy`.
   # macOS 13 is what Electron needs. When that changes (LSMinimumSystemVersion), this has to follow.
   auto_updates true
+  conflicts_with cask: "estruyf/tap/front-matter@beta"
   depends_on arch: :arm64
   depends_on macos: :ventura
 
