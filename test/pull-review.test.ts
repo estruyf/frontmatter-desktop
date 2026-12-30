@@ -8,7 +8,8 @@ import { compareUrl, gitHubRepo, holdOf, mergeWay, readPull, readReview, reviewB
 import type { GitRules } from '../src/core/types';
 import { gitState, sync } from '../src/local/git';
 import { checkReview, leaveReview, reviewState, sendForReview } from '../src/local/review';
-import { answerReview, listReviews, mergeReview, reviewAsset, reviewDetail, reviewFile } from '../src/local/reviews';
+import { answerReview, headToRun, listReviews, mergeReview, reviewAsset, reviewDetail, reviewFile } from '../src/local/reviews';
+import { checkoutInto, furnish } from '../src/local/reviewSite';
 import { fakeGitHub } from './e2e/github.mjs';
 
 const made: string[] = [];
@@ -163,6 +164,54 @@ describe('a review', () => {
     await checkReview(t.site, rules);
     expect((await gitState(t.site)).git).toBe(true);
     expect(existsSync(join(t.site, 'a.md'))).toBe(true);
+  });
+});
+
+describe('the copy a review runs in', () => {
+  it('has the files of the review, with the packages and variables of the site', async () => {
+    const t = place();
+    t.put('package.json', '{"dependencies":{"x":"1"}}');
+    t.put('.gitignore', 'node_modules\n.env*\n');
+    git(t.site, 'add', '-A');
+    git(t.site, 'commit', '-qm', 'Packages');
+    git(t.site, 'push', '-q');
+    t.put('.env', 'KEY=mine');
+    mkdirSync(join(t.site, 'node_modules', 'x'), { recursive: true });
+    mkdirSync(join(t.site, 'node_modules', '.vite'));
+    t.put('node_modules/x/index.js', '1');
+    writeFileSync(join(t.site, '.git', 'hooks', 'post-checkout'), `#!/bin/sh\ntouch "${t.base}/hook-ran"\n`, { mode: 0o755 });
+    t.hub.open('bo/loaf', 'Loaf', (copy: string) => writeFileSync(join(copy, 'a.md'), 'theirs\n'));
+    t.hub.open('bo/deps', 'Other packages', (copy: string) => writeFileSync(join(copy, 'package.json'), '{"dependencies":{"x":"2"}}'));
+    t.put('a.md', 'mine\n');
+    const make = async (number: number) => {
+      const { head } = await reviewDetail(t.site, number, t.tools);
+      const dir = join(t.base, `copy-${number}`);
+      mkdirSync(dir);
+      await checkoutInto(dir, t.site, head);
+      await furnish(dir, t.site, '');
+      return dir;
+    };
+    const one = await make(11);
+    expect(readFileSync(join(one, 'a.md'), 'utf8')).toBe('theirs\n');
+    expect(readFileSync(join(one, '.env'), 'utf8')).toBe('KEY=mine');
+    expect([existsSync(join(one, 'node_modules/x/index.js')), existsSync(join(one, 'node_modules/.vite')), existsSync(join(t.site, 'node_modules/.vite'))]).toEqual([true, false, true]);
+    expect(git(one, 'status', '--porcelain')).toBe('');
+    // What it writes there stays there.
+    writeFileSync(join(one, 'node_modules/x/index.js'), '2');
+    expect([t.read('node_modules/x/index.js'), t.read('a.md'), git(t.site, 'worktree', 'list').split('\n').length]).toEqual(['1', 'mine\n', 1]);
+    // With other packages it has to install its own.
+    expect(existsSync(join(await make(12), 'node_modules'))).toBe(false);
+    expect(existsSync(join(t.base, 'hook-ran'))).toBe(false);
+  });
+
+  it('is not made for a review from outside, or an older version', async () => {
+    const t = place();
+    t.hub.open('bo/loaf', 'Loaf', (copy: string) => writeFileSync(join(copy, 'a.md'), 'theirs\n'));
+    const { head } = await reviewDetail(t.site, 11, t.tools);
+    await headToRun(t.site, 11, head, t.tools);
+    await expect(headToRun(t.site, 11, git(t.site, 'rev-parse', 'HEAD'), t.tools)).rejects.toThrow(/added to it since/);
+    t.hub.change(11, { isCrossRepository: true });
+    await expect(headToRun(t.site, 11, head, t.tools)).rejects.toThrow(/anyone can make/);
   });
 });
 

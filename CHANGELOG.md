@@ -6,6 +6,7 @@ What changed for people who use the app. The part of a version becomes the notes
 
 - **Reviews, for teams on GitHub.** Let someone look at changes before they are online. The publish screen asks once whether you want that; yes counts for everyone who works on the site. What you send becomes a pull request, and the app shows whether it is approved, changes are asked for, or it is in.
   - **Reviews** in the sidebar shows what waits for you. Read what changed in each page, or how it reads, without changing your own folder. Then comment, ask for changes, approve, or merge it.
+  - **On the site** runs your site with the changes of a review, in a copy on your computer. The app asks first, as it runs the code of the review, and shows which code files are different.
   - Opening and answering reviews from the app needs [GitHub's own tool](https://cli.github.com), signed in. Without it, the app sends the changes and gives you the link to finish on GitHub.
 
 ## [0.1.0] - 2026-12-30

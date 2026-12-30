@@ -154,6 +154,10 @@ export const getReviews = (ref: Ref) => call<ReviewList>(`/api/git/reviews?${que
 export const getReviewDetail = (ref: Ref, number: number) => call<ReviewDetail>(`/api/git/review-detail?${query(ref, { number: String(number) })}`);
 export const getReviewFile = (ref: Ref, from: string, to: string, path: string) => call<FileComparison>(`/api/git/review-file?${query(ref, { from, to, path })}`);
 export const reviewAssetUrl = (ref: Ref, commit: string, path: string) => `/api/git/review-asset?${query(ref, { commit, path })}`;
+/** The site with the changes of a review, running in a copy. Null when none runs. */
+export const getReviewSite = <T>(ref: Ref, after: number) => call<{ site: T | null }>(`/api/git/review-site?${query(ref, { after: String(after) })}`);
+export const openReviewSite = (ref: Ref, run: { number: number; head: string; root: string; start: string; prepare: string; variables?: string }) => post('/api/git/review-site', { ...place(ref), ...run });
+export const stopReviewSite = (ref: Ref) => post('/api/git/review-site-stop', place(ref));
 export const answerReview = (ref: Ref, answer: { number: number; head: string; answer: 'approved' | 'changes' | 'comment'; text: string }) => post('/api/git/review-answer', { ...place(ref), ...answer });
 /** `merged` is false when GitHub does it a bit later. */
 export const mergeReview = (ref: Ref, number: number, head: string) => post<{ merged: boolean }>('/api/git/review-merge', { ...place(ref), number, head });

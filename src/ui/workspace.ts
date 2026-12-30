@@ -11,7 +11,7 @@ export interface Line {
   source: string;
   text: string;
 }
-interface Status {
+export interface Status {
   phase: 'installing' | 'ready' | 'failed';
   error: string | null;
   server: { state: 'off' | 'starting' | 'running' | 'failed'; base: string; error: string | null };

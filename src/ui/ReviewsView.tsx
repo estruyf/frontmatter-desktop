@@ -5,16 +5,20 @@ import { ArrowLeft, ExternalLink } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { previewPath } from '../core/create';
+import { folderFor } from '../core/config';
 import { contentTypeFor } from '../core/fields';
 import { parseFile } from '../core/frontmatter';
-import { basename, isImage } from '../core/paths';
+import { basename, isImage, isMedia } from '../core/paths';
 import type { Remark, ReviewDetail, ReviewItem, ReviewList } from '../core/review';
 import type { FileComparison, Site } from '../core/types';
 import { answerReview, getReviewDetail, getReviewFile, getReviews, mergeReview, reviewAssetUrl } from './api';
 import { Confirm } from './Confirm';
 import { summarise } from './ContentList';
 import { answerOf } from './review';
+import { useReviewSite } from './reviewSite';
 import { imageUrl } from './site';
+import { SiteFrame } from './SiteFrame';
 import { count, FileChanges, LISTED, type OtherVersions, StatePill } from './sync';
 import { WritingPreview } from './WritingPreview';
 
@@ -160,7 +164,9 @@ function OneReview({ site, number, reviews, onNumber, onMerged, onSetUp }: Omit<
   const [busy, setBusy] = useState('');
   const [merging, setMerging] = useState(false);
   const [wanted, setWanted] = useState('');
-  const [reads, setReads] = useState(false);
+  const [show, setShow] = useState<'changes' | 'text' | 'site'>('changes');
+  const [starting, setStarting] = useState(false);
+  const running = useReviewSite(site, number, show === 'site');
   const [page, setPage] = useState<{ path: string; file: FileComparison } | null>(null);
   const turn = useRef(0);
   const latest = useRef(site);
@@ -227,6 +233,16 @@ function OneReview({ site, number, reviews, onNumber, onMerged, onSetUp }: Omit<
   };
   const after = current && isPage(current.path) && page?.path === current.path ? page.file.after : null;
   const open = found.state === 'open';
+  const reads = show === 'text' && !!after;
+  /** Where the page is on the site; the start for a file that is no page. */
+  const live = () => {
+    if (!current || !after) {
+      return '/';
+    }
+    const { data } = parseFile(after);
+    return previewPath(current.path, data, contentTypeFor(data, current.path, site.config), folderFor(current.path, site.config), site.config);
+  };
+  const code = files.filter((f) => !isPage(f.path) && !isMedia(f.path) && !site.config.dataFiles.some((d) => d.file === f.path));
   const pill = pillOf(found);
 
   const act = async (what: string, run: () => Promise<string>) => {
@@ -268,7 +284,7 @@ function OneReview({ site, number, reviews, onNumber, onMerged, onSetUp }: Omit<
               <ul aria-label="Changed files">
                 {shown.map((f) => (
                   <li key={f.path}>
-                    <button type="button" title={f.path} aria-current={f === current || undefined} onClick={() => (setWanted(f.path), setReads(false))}>
+                    <button type="button" title={f.path} aria-current={f === current || undefined} onClick={() => (setWanted(f.path), show === 'text' && setShow('changes'))}>
                       <strong>{titleOf(f.path)}</strong>
                       <StatePill state={f.state} />
                       {about.some((r) => r.path === f.path) && <span className="hint wide-hint">{count(about.filter((r) => r.path === f.path).length, 'comment')}</span>}
@@ -303,15 +319,31 @@ function OneReview({ site, number, reviews, onNumber, onMerged, onSetUp }: Omit<
             <section key={current.path} className="sheet changes-file" aria-label={current.path}>
               <header className="row wrap">
                 <div className="grow"><h2>{titleOf(current.path)}</h2><p className="page-path">{current.path}</p></div>
-                {after && (
+                {(after || site.runner) && (
                   <div className="segments" role="group" aria-label="Show">
-                    <button type="button" aria-pressed={!reads} onClick={() => setReads(false)}>What changed</button>
-                    <button type="button" aria-pressed={reads} onClick={() => setReads(true)}>How it reads</button>
+                    <button type="button" aria-pressed={!reads && show !== 'site'} onClick={() => setShow('changes')}>What changed</button>
+                    {after && <button type="button" aria-pressed={reads} onClick={() => setShow('text')}>How it reads</button>}
+                    {site.runner && <button type="button" aria-pressed={show === 'site'} onClick={() => setShow('site')}>On the site</button>}
                   </div>
                 )}
               </header>
               {/* It stays there, so that going back to it does not read it again. */}
-              <div hidden={reads && !!after} className="stack"><FileChanges site={site} path={current.path} readable={isPage(current.path) ? nameOf(current.path) : undefined} other={other} /></div>
+              <div hidden={reads || show === 'site'} className="stack"><FileChanges site={site} path={current.path} readable={isPage(current.path) ? nameOf(current.path) : undefined} other={other} /></div>
+              {show === 'site' && (found.outside ? <p className="notice" role="note">This review comes from a copy of the repository, which anyone can make. The app does not run code from there. You can still read what changed.</p> : (
+                <div className="stack review-site">
+                  {running.head && running.head !== found.head && <div className="notice" role="note">This is an earlier version. Something was added to the review since.<div className="row"><button type="button" className="button" onClick={() => setStarting(true)}>Run the new version…</button></div></div>}
+                  <SiteFrame
+                    workspace={{ ...running, open: async () => setStarting(true) }} path={live()}
+                    intro={{ title: 'See the site with these changes', text: 'It runs on this computer, in a copy. Your own folder stays as it is, and nothing goes online.', action: 'Run it…' }}
+                  />
+                  {running.head && (
+                    <div className="row wrap">
+                      <button type="button" className="button" onClick={() => void running.stop()}>Stop</button>
+                      <details><summary>What the site says while it runs</summary><pre className="log" tabIndex={0} aria-label="Log">{running.lines.map((l) => <span key={l.n}>{l.text}{'\n'}</span>)}</pre></details>
+                    </div>
+                  )}
+                </div>
+              ))}
               {reads && after && (
                 <WritingPreview text={parseFile(after).body} mdx={/\.mdx$/i.test(current.path)} images={{ urlFor: (value) => {
                   // A picture that comes with the review is not in the folder.
@@ -325,10 +357,25 @@ function OneReview({ site, number, reviews, onNumber, onMerged, onSetUp }: Omit<
           {whole.length > 0 && <section className="sheet review-text" aria-label="What people said"><h2>What people said</h2><Remarks of={whole} label="Comments" /></section>}
         </div>
       </div>
+      {starting && (
+        <Confirm title="Run the site with these changes?" action="Run it" onClose={() => setStarting(false)} onConfirm={() => running.start(found.head)}>
+          <p>This starts the site from the review, by {found.mine ? 'you' : found.author || 'someone'}, on your computer. Only do that when you trust who made it: the code of a site can do everything you can do here.</p>
+          {code.length > 0 && (
+            <div className="notice" role="note">
+              Not only pages and pictures are different. Look at {code.length === 1 ? 'this file' : 'these files'} first:
+              <ul>{code.slice(0, 8).map((f) => <li key={f.path} className="page-path">{f.path}</li>)}{code.length > 8 && <li>and {code.length - 8} more</li>}</ul>
+            </div>
+          )}
+          <p className="hint">It gets the same start settings and .env files as your own site.</p>
+        </Confirm>
+      )}
       {merging && (
         <Confirm title={`Merge “${found.title}”?`} action="Merge" onClose={() => setMerging(false)} onConfirm={async () => {
           const { merged } = await mergeReview(site, number, found.head);
           setSaid(merged ? `It is on “${found.into}” now. Your site shows it once it is built again.` : 'GitHub merges it when everything it waits for is done.');
+          if (merged && running.head) {
+            void running.stop();
+          }
           await load();
           reviews.look();
           onMerged();

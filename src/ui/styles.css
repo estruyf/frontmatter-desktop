@@ -967,6 +967,9 @@ dialog.media.history { width: min(1040px, calc(100vw - 32px)); }
 .remarks > li { display: grid; gap: 4px; padding-left: 14px; border-left: 3px solid var(--line); }
 .remarks > li > p { margin: 0; }
 .changes-file > .remarks { padding-top: 16px; border-top: 1px solid var(--line); }
+.review-site .frame:not(.off) { height: calc(100vh - var(--header) - 220px); }
+.review-site details { flex: 1 1 260px; min-width: 0; }
+.review-site summary { cursor: pointer; color: var(--muted); font-size: .92rem; }
 .review-pictures { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }
 .review-pictures figure { display: grid; gap: 6px; align-content: start; margin: 0; }
 /* What is not online yet: the list and the button stay in view next to what is different. */

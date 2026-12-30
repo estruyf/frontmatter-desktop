@@ -109,6 +109,8 @@ export interface ReviewItem extends Pull {
   forMe: boolean;
   /** Its writer says that it is not finished. */
   draft: boolean;
+  /** From a copy of the repository, which anyone can make. */
+  outside: boolean;
   branch: string;
   into: string;
   updated: string;
@@ -153,7 +155,7 @@ export function readReview(raw: Raw, me: string): ReviewItem {
   const mine = !!me && author === me;
   const asked = list(raw.reviewRequests).some((r) => r.login === me);
   const answered = list(raw.latestReviews).some((r) => login(r.author) === me && (r.state === 'APPROVED' || r.state === 'CHANGES_REQUESTED'));
-  return { ...pull, author, mine, draft: raw.isDraft === true, forMe: !mine && raw.isDraft !== true && (asked || !answered), branch: String(raw.headRefName ?? ''), into: String(raw.baseRefName ?? ''), updated: String(raw.updatedAt ?? '') };
+  return { ...pull, author, mine, draft: raw.isDraft === true, outside: raw.isCrossRepository === true, forMe: !mine && raw.isDraft !== true && (asked || !answered), branch: String(raw.headRefName ?? ''), into: String(raw.baseRefName ?? ''), updated: String(raw.updatedAt ?? '') };
 }
 
 /** What people said about it as a whole, and `inline`: about a line. The oldest first. */

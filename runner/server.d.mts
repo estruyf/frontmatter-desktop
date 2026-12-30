@@ -14,6 +14,8 @@ export class Workspace {
   constructor(dir: string);
   dir: string;
   phase: string;
+  error: string | null;
+  log(source: string, text: string): void;
   spec: RunSpec | null;
   jobs: Map<string, unknown>;
   preview: Server;

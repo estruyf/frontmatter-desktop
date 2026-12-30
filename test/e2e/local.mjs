@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { cpus, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -3600,6 +3600,64 @@ const scenarios = {
     t.expected = /422/;
   },
 
+  async 'reviews: the site runs with the changes, in a copy that goes away again'(t) {
+    const { page, hub } = t;
+    const other = hub.open('bo/summer', 'Loaf for the summer', (copy) => {
+      writeFileSync(join(copy, LOAF), `${readFileSync(join(copy, LOAF), 'utf8')}\nLess water in the summer.\n`);
+      writeFileSync(join(copy, 'scripts/serve.mjs'), `// Theirs\nimport { writeFileSync } from 'node:fs';\nwriteFileSync('ran-in.txt', process.cwd());\n${readFileSync(join(copy, 'scripts/serve.mjs'), 'utf8')}`);
+    });
+    hub.open('stranger/x', 'From a stranger', (copy) => writeFileSync(join(copy, LOAF), 'x\n'), { isCrossRepository: true });
+    const site = page.frameLocator('iframe[title="Your site"]');
+    const copies = () => readdirSync(realpathSync(tmpdir())).filter((n) => n.startsWith('frontmatter-review-')).map((n) => join(realpathSync(tmpdir()), n)).filter((d) => { try { return readFileSync(join(d, LOAF), 'utf8').includes('water in the summer') && readFileSync(join(d, '.git/objects/info/alternates'), 'utf8').startsWith(realpathSync(t.folder)); } catch { return false; } });
+    // The own site runs at the same time.
+    await tab(t, 'Preview');
+    await page.getByRole('button', { name: 'Start the site' }).click();
+    await site.getByText(/country loaf/i).first().waitFor({ timeout: 20000 });
+    await tab(t, 'Reviews');
+    await page.getByRole('button', { name: /Loaf for the summer/ }).click();
+    const file = page.getByRole('region', { name: LOAF });
+    await file.getByText('Less water in the summer.').waitFor();
+    await file.getByRole('button', { name: 'On the site' }).click();
+    assert.equal(copies().length, 0);
+    await file.getByRole('button', { name: 'Run it…' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Run the site with these changes?' });
+    await dialog.getByText('scripts/serve.mjs').waitFor();
+    await page.screenshot({ path: `${OUT}local-review-run-ask.png` });
+    await dialog.getByRole('button', { name: 'Run it', exact: true }).click();
+    await site.getByText('Less water in the summer.').waitFor({ timeout: 20000 });
+    await page.screenshot({ path: `${OUT}local-review-run.png` });
+    const [copy] = copies();
+    assert.equal(readFileSync(join(copy, 'ran-in.txt'), 'utf8'), copy);
+    assert.equal(git(t.folder, 'status', '--porcelain').trim(), '');
+    assert.equal(git(t.folder, 'worktree', 'list').trim().split('\n').length, 1);
+    // It still runs after looking elsewhere, and says so when there is something newer.
+    writeFileSync(join(other.copy, LOAF), readFileSync(join(other.copy, LOAF), 'utf8').replace('Less water', 'Ten grams less water'));
+    other.again('As asked');
+    await page.getByRole('button', { name: 'All reviews' }).click();
+    await page.getByRole('button', { name: /Loaf for the summer/ }).click();
+    await file.getByRole('button', { name: 'On the site' }).click();
+    await page.getByText('This is an earlier version.').waitFor();
+    await page.getByRole('button', { name: 'Run the new version…' }).click();
+    await dialog.getByRole('button', { name: 'Run it', exact: true }).click();
+    await site.getByText('Ten grams less water in the summer.').waitFor({ timeout: 20000 });
+    assert.ok(!existsSync(copy));
+    assert.equal(copies().length, 1);
+    await page.getByRole('button', { name: 'Stop', exact: true }).click();
+    await page.getByRole('button', { name: 'Run it…' }).waitFor();
+    for (let i = 0; copies().length > 0 && i < 40; i++) {
+      await page.waitForTimeout(100);
+    }
+    assert.equal(copies().length, 0);
+    // The own site is still there.
+    await tab(t, 'Preview');
+    await site.getByText(/country loaf/i).first().waitFor();
+    await tab(t, 'Reviews');
+    await page.getByRole('button', { name: /From a stranger/ }).click();
+    await page.getByRole('button', { name: 'On the site' }).click();
+    await page.getByText('The app does not run code from there.').waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Run it…' }).count(), 0);
+  },
+
   async 'reviews: who may only read can answer, and signing in comes first'(t) {
     const { page, hub } = t;
     hub.onlyReads();
@@ -4927,6 +4985,7 @@ const options = {
   'pull request: without the tool of GitHub it is finished there': { github: true, patch: reviewed },
   'pull request: no is remembered here, and the setting turns it on': { github: true },
   'reviews: read one of someone else, ask for changes, approve and merge': { github: true, patch: reviewed },
+  'reviews: the site runs with the changes, in a copy that goes away again': { github: true, patch: reviewed },
   'reviews: who may only read can answer, and signing in comes first': { github: true, patch: reviewed },
   'pull request: a site that is not on GitHub publishes as usual': { remote: true, patch: reviewed },
   'publish: saved changes go to the repository': { remote: true },

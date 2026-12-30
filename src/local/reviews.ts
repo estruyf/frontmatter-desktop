@@ -8,7 +8,7 @@ import { gitBinary } from './files';
 import { GitError, gitState, remoteOf, run } from './git';
 import { gh, type Place, placeOf, type Ran, type Tools } from './review';
 
-const FIELDS = 'number,title,url,state,author,isDraft,headRefName,baseRefName,updatedAt,reviewDecision,latestReviews,reviewRequests,statusCheckRollup,mergeable,headRefOid';
+const FIELDS = 'number,title,url,state,author,isDraft,headRefName,baseRefName,updatedAt,reviewDecision,latestReviews,reviewRequests,statusCheckRollup,mergeable,headRefOid,isCrossRepository';
 const LARGE = 1_000_000;
 const SHA = /^[0-9a-f]{40,64}$/;
 const STATE: Record<string, GitChange['state']> = { A: 'new', D: 'deleted' };
@@ -142,6 +142,22 @@ export async function answerReview(root: string, { number: given, head, answer, 
   const done = await gh(tools, root, ['api', '--method', 'POST', `repos/${repo}/pulls/${number}/reviews`, '-f', `commit_id=${head}`, '-f', `event=${event}`, '-f', `body=${text.trim()}`]);
   if (!done.ok) {
     throw new GitError(`GitHub did not take the answer: ${reason(done)}`);
+  }
+}
+
+/** Whether this version may run here. A review from a copy of the repository can be from anyone. */
+export async function headToRun(root: string, given: number, head: string, tools: Tools = {}): Promise<void> {
+  const number = numbered(given);
+  const { repo } = await find(root);
+  const now = read<Raw>(await gh(tools, root, ['pr', 'view', number, '--repo', repo, '--json', 'headRefOid,isCrossRepository']));
+  if (now.isCrossRepository !== false) {
+    throw new GitError('This review comes from a copy of the repository, which anyone can make. The app does not run code from there.');
+  }
+  if (!SHA.test(head) || now.headRefOid !== head) {
+    throw new GitError('Something was added to it since you opened it. Look at that first.');
+  }
+  if (!(await run(root, ['cat-file', '-e', `${head}^{commit}`])).ok) {
+    throw new GitError('The changes could not be read from GitHub with Git, so they can’t run here.');
   }
 }
 

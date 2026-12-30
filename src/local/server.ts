@@ -22,6 +22,7 @@ import type { AiToolSpec } from './ai/tools';
 import { changeOf, GitError, gitState, history, pull, sync, undoChange, versionAt } from './git';
 import { listBranches, switchBranch } from './branches';
 import { checkReview, leaveReview, reviewState, sendForReview } from './review';
+import { ReviewSites } from './reviewSite';
 import { answerReview, listReviews, mergeReview, reviewAsset, reviewDetail, reviewFile } from './reviews';
 import { applyCombine, lookCombine } from './combine';
 import { checkLinks } from './links';
@@ -107,6 +108,7 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
   const registry = new Registry(dataDir);
   const ai = createAi({ dataDir, tools: aiTools });
   const workspaces = new Map<string, Workspace>();
+  const reviewSites = new ReviewSites();
   const user = userInfo().username || 'local';
   const signIn = new GitHubSignIn(env, !env);
   /** Kept by the app and not by the window, which forgets it when its address changes. */
@@ -274,6 +276,27 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
     return path;
   };
   const text = (v: unknown, max = 2000) => (typeof v === 'string' ? v.slice(0, max) : '');
+
+  /** A folder inside the site, as the window gives it. */
+  const inner = (v: unknown) => {
+    const root = text(v);
+    if (root.startsWith('/') || root.split(/[/\\]/).includes('..')) {
+      throw new BadRequest('Unknown folder.');
+    }
+    return root;
+  };
+  /** How the site is started here. */
+  const runSpec = (given: Record<string, unknown>) => {
+    let variables: Record<string, string> = {};
+    try {
+      variables = given.variables ? (JSON.parse(Buffer.from(text(given.variables, 400_000), 'base64').toString('utf8')) as Record<string, string>) : {};
+    } catch {
+      throw new BadRequest('The saved variables can no longer be read. Enter them again under Preview → Details → Start settings.');
+    }
+    return { root: inner(given.root), env: variables, start: text(given.start), prepare: text(given.prepare, 5000) };
+  };
+  // The other name for this computer, so the site and the app don't share cookies.
+  const previewAt = (req: IncomingMessage, at: number | null) => (at ? `http://${(req.headers.host ?? '').startsWith('localhost') ? '127.0.0.1' : 'localhost'}:${at}` : null);
 
   const names = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
 
@@ -639,6 +662,19 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
         res.end(bytes);
         return undefined;
       }
+      case 'GET git/review-site': {
+        const status = reviewSites.status((await project(query.get('repo'))).id, Number(query.get('after')) || 0);
+        return { site: status && { ...status, previewPort: undefined, preview: previewAt(req, status.previewPort) } };
+      }
+      case 'POST git/review-site': {
+        const given = await body(req);
+        const p = await project(given.repo);
+        await reviewSites.open(p.id, p.root, Number(given.number), text(given.head, 64), runSpec(given), { env });
+        return { ok: true };
+      }
+      case 'POST git/review-site-stop':
+        await reviewSites.stop((await project((await body(req)).repo)).id);
+        return { ok: true };
       case 'POST git/review-answer': {
         const given = await body(req);
         await answerReview((await project(given.repo)).root, { number: Number(given.number), head: text(given.head, 64), answer: text(given.answer, 20), text: text(given.text, 20_000) }, { env });
@@ -676,9 +712,7 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
       const ws = await workspace(await project(query.get('repo')));
       if (action === 'status') {
         const status = ws.status(Number(query.get('after')) || 0);
-        // The other name for this computer, so the site and the app don't share cookies.
-        const other = (req.headers.host ?? '').startsWith('localhost') ? '127.0.0.1' : 'localhost';
-        return { ...status, previewPort: undefined, preview: status.previewPort ? `http://${other}:${status.previewPort}` : null };
+        return { ...status, previewPort: undefined, preview: previewAt(req, status.previewPort) };
       }
       if (action === 'job') {
         return ws.jobs.get(query.get('id') ?? '') ?? { done: true, error: 'This script run is not known here.' };
@@ -688,24 +722,10 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
       const given = await body(req);
       const p = await project(given.repo);
       const ws = await workspace(p);
-      const rootOf = () => {
-        const root = text(given.root);
-        if (root.split('/').includes('..')) {
-          throw new BadRequest('Unknown folder.');
-        }
-        return root;
-      };
       switch (action) {
-        case 'open': {
-          let env: Record<string, string> = {};
-          try {
-            env = given.variables ? (JSON.parse(Buffer.from(text(given.variables, 400_000), 'base64').toString('utf8')) as Record<string, string>) : {};
-          } catch {
-            throw new BadRequest('The saved variables can no longer be read. Enter them again under Preview → Details → Start settings.');
-          }
-          ws.open({ root: rootOf(), env, start: text(given.start), prepare: text(given.prepare, 5000) });
+        case 'open':
+          ws.open(runSpec(given));
           return { skipped: [] };
-        }
         case 'variables': {
           const values = Object.entries((given.values as Record<string, unknown>) ?? {});
           if (values.length > 100 || !values.every(([k, v]) => /^[A-Za-z_][A-Za-z0-9_]{0,99}$/.test(k) && typeof v === 'string' && v.length <= 20_000)) {
@@ -763,13 +783,14 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
   const close = async () => {
     signIn.stop();
     await ai.closeAll().catch(() => {});
-    await Promise.all(
-      [...workspaces.values()].map(async (ws) => {
+    await Promise.all([
+      reviewSites.close(),
+      ...[...workspaces.values()].map(async (ws) => {
         await ws.close();
         ws.preview.closeAllConnections();
         ws.preview.close();
       }),
-    );
+    ]);
     server.closeAllConnections();
     await new Promise((r) => server.close(r));
   };

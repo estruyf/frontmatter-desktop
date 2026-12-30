@@ -34,7 +34,7 @@ const change = (number, more) => write(pulls.map((p) => (p.number === number ? {
 const shown = (p) => {
   const headRefOid = p.state === 'OPEN' ? head(p.branch) : p.headRefOid;
   git('update-ref', 'refs/pull/' + p.number + '/head', headRefOid);
-  return { isDraft: false, updatedAt: '2026-12-30T10:00:00Z', mergeStateStatus: 'CLEAN', ...p, headRefOid, headRefName: p.branch, baseRefName: p.base, baseRefOid: head(p.base) };
+  return { isDraft: false, isCrossRepository: false, updatedAt: '2026-12-30T10:00:00Z', mergeStateStatus: 'CLEAN', ...p, headRefOid, headRefName: p.branch, baseRefName: p.base, baseRefOid: head(p.base) };
 };
 const [what, to] = args;
 if (what === 'api' && to === 'user') { console.log('ann'); process.exit(0); }
