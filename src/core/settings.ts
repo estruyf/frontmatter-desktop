@@ -192,7 +192,7 @@ export const workspacePath = (path: string) => `[[workspace]]/${plainPath(path)}
 const CHANGEABLE = new Set([
   '$schema', TYPES, FOLDERS, SNIPPETS, MEDIA_TYPES,
   ...['content.i18n', 'content.publicFolder', 'content.autoUpdateDate', 'content.defaultFileType', 'content.draftField', 'framework.id', 'framework.startCommand', 'preview.host', 'preview.pathName',
-    'preview.trailingSlash', 'website.host', 'global.timezone', 'taxonomy.dateFormat', 'taxonomy.seoTitleLength', 'taxonomy.seoDescriptionLength', 'templates.prefix',
+    'preview.trailingSlash', 'website.host', 'global.timezone', 'taxonomy.dateFormat', 'taxonomy.seoTitleLength', 'taxonomy.seoDescriptionLength', 'templates.prefix', IMAGE_RULES,
     CARD.title, CARD.description, CARD.date, CARD.state, CARD.tags].map((k) => `frontMatter.${k}`),
 ]);
 /** Parts of a content type that run something. */

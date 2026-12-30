@@ -2531,6 +2531,38 @@ const scenarios = {
     assert.match(read(t, LOAF), /"value":"Our loaf"\}\]\} -->\n!\[\]\(\/images\/loaf\.svg\)\n\*Our loaf\*\n<!-- FM:Snippet:End -->\n$/);
   },
 
+  async 'fill in snippets: the text shows what goes where, and an image can be chosen'(t) {
+    const { page, context } = t;
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await tab(t, 'Snippets');
+    await page.getByRole('button', { name: /^Captioned image/ }).click();
+    const dialog = page.getByRole('dialog', { name: 'Captioned image' });
+    const result = dialog.locator('.result');
+    await dialog.getByRole('heading', { name: 'Fill in “Captioned image”' }).waitFor();
+    assert.equal(await result.innerText(), '![](Address)\n*Caption*');
+    await dialog.getByText(/^Still empty.*Address, Caption\.$/).waitFor();
+    assert.equal(await page.evaluate(() => document.activeElement.closest('[data-field]')?.dataset.field), 'mediaUrl');
+    assert.equal(await result.locator('.now').innerText(), 'Address');
+    await page.screenshot({ path: `${OUT}snippet-fill-empty.png` });
+    // A marked place goes to its field.
+    await result.getByText('Caption').click();
+    await page.keyboard.type('Our loaf');
+    assert.equal(await result.locator('.filled.now').innerText(), 'Our loaf');
+    await dialog.getByRole('button', { name: 'Choose…' }).click();
+    await page.getByRole('dialog', { name: 'Choose an image or another file' }).getByRole('button', { name: /loaf\.svg/ }).click();
+    await result.getByText('/images/loaf.svg').waitFor();
+    assert.equal(await dialog.getByText(/^Still empty/).count(), 0);
+    await page.screenshot({ path: `${OUT}snippet-fill-done.png` });
+    await dialog.getByRole('button', { name: 'Copy', exact: true }).click();
+    await page.getByRole('status').filter({ hasText: 'is copied' }).waitFor();
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), '![](/images/loaf.svg)\n*Our loaf*');
+    // Empty places are left out, and their names are not copied.
+    await page.getByRole('button', { name: /^Captioned image/ }).click();
+    await dialog.getByRole('button', { name: 'Copy', exact: true }).click();
+    await dialog.waitFor({ state: 'detached' });
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), '![]()\n**');
+  },
+
   async 'build snippets: of the words that are selected in a page'(t) {
     const { page } = t;
     await openLoaf(t);

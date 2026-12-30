@@ -16,16 +16,18 @@ import { MediaDialog } from './MediaDialog';
 import { type Saved, shaOf } from './site';
 import { useTyped } from './typed';
 
-/** Lets the image fields of a data file choose from the site, or add one to it. */
+/** Lets the image fields of a data file, or a snippet, choose from the site, or add one to it. */
 export function DataImages({ site, file, onSaved, children }: { site: Site; file: string; onSaved: Saved; children: ReactNode }) {
-  const [choosing, setChoosing] = useState<{ done: (picked: Picked) => void } | null>(null);
+  const [choosing, setChoosing] = useState<{ done: (picked: Picked) => void; all: boolean } | null>(null);
   const { config } = site;
-  const images = useMemo(() => site.media.map((m) => m.path).filter(isImage), [site.media]);
+  const media = useMemo(() => site.media.map((m) => m.path), [site.media]);
+  const images = useMemo(() => media.filter(isImage), [media]);
+  const offered = choosing?.all ? media : images;
   const urlOf = (path: string) => assetUrl(site, path, shaOf(site, path) ?? '');
   const picked = (path: string): Picked => ({ path, value: imageValue(path, file, DEFAULT_CONTENT_TYPE, config), url: urlOf(path) });
   const add = async (image: File, folder = config.staticFolder): Promise<Picked> => {
-    checkUpload(image.name, image.size);
-    const path = uploadPath(folder, image.name, (p) => images.includes(p));
+    checkUpload(image.name, image.size, !!site.local);
+    const path = uploadPath(folder, image.name, (p) => media.includes(p));
     const files: FileChange[] = [{ path, baseSha: null, base64: await toBase64(image) }];
     const { shas } = await saveFiles(site, files, `Add ${image.name}`);
     onSaved(files, shas);
@@ -39,14 +41,14 @@ export function DataImages({ site, file, onSaved, children }: { site: Site; file
       const found = resolveImage(v, file, config, (p) => images.includes(p));
       return found && urlOf(found);
     },
-    choose: (done) => setChoosing({ done }),
+    choose: (done, all = false) => setChoosing({ done, all }),
     add,
   };
   const take = (p: Picked) => (choosing!.done(p), setChoosing(null));
   return (
     <ImagesContext value={value}>
       {children}
-      {choosing && <MediaDialog images={images.map((path) => ({ path, url: urlOf(path) }))} all={false} {...mediaFolders(images, file, DEFAULT_CONTENT_TYPE, config)} onPick={(p) => take(picked(p))} onUpload={async (f, folder) => take(await add(f, folder))} onClose={() => setChoosing(null)} />}
+      {choosing && <MediaDialog images={offered.map((path) => ({ path, url: urlOf(path) }))} all={choosing.all} {...mediaFolders(offered, file, DEFAULT_CONTENT_TYPE, config)} onPick={(p) => take(picked(p))} onUpload={async (f, folder) => take(await add(f, folder))} onClose={() => setChoosing(null)} />}
     </ImagesContext>
   );
 }

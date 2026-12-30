@@ -84,6 +84,32 @@ export function piecesOf(body: string): Piece[] {
   }
   return at < body.length ? [...pieces, { text: body.slice(at) }] : pieces;
 }
+
+/** What the snippet becomes, and which parts of it were filled in: `name` is there for those,
+ *  also when nothing is filled in yet. Null when a part is not closed. */
+export function filledPieces(snippet: Snippet, values: Record<string, string>): Array<{ text: string; name?: string }> | null {
+  const text = tryRender(snippet, values);
+  if (text === null) {
+    return null;
+  }
+  const [open, close] = tagsOf(snippet);
+  const names: string[] = [];
+  const body = readBody(snippet.body, [open, close]).replace(BLANK, (_, inner: string) => {
+    const { name, part } = readTag(inner);
+    const tag = `${open}${inner}${close}`;
+    return name && !part ? `\uE002${names.push(name) - 1}\uE003${tag}\uE004` : tag;
+  });
+  const marked = tryRender({ ...snippet, body }, values) ?? '';
+  const pieces: Array<{ text: string; name?: string }> = [];
+  let at = 0;
+  for (const m of marked.matchAll(/\uE002(\d+)\uE003([^\uE004]*)\uE004/g)) {
+    pieces.push({ text: marked.slice(at, m.index) }, { text: m[2], name: names[Number(m[1])] });
+    at = m.index + m[0].length;
+  }
+  pieces.push({ text: marked.slice(at) });
+  // What is shown is always what is copied.
+  return pieces.map((p) => p.text).join('') === text ? pieces.filter((p) => p.text || p.name) : [{ text }];
+}
 const namesIn = (body: string) => [...new Set(piecesOf(body).filter((p) => p.name && !p.part).map((p) => p.name!))];
 
 const asText = (c: string | Choice) => (typeof c === 'string' ? c : c?.title || c?.id || '');

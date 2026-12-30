@@ -12,7 +12,7 @@ import { type ApiError, getSettings, saveSettings } from './api';
 import { Confirm } from './Confirm';
 import { Switch, Text } from './Form';
 import { imageUrl } from './site';
-import { SnippetInputs } from './SnippetsView';
+import { FillIn } from './SnippetsView';
 import { SnippetText } from './SnippetText';
 import { WritingPreview } from './WritingPreview';
 
@@ -293,9 +293,8 @@ function Try({ form, site }: { form: SnippetForm; site: Site }) {
   return (
     <aside className="form-preview" aria-label="Try it">
       <h3>Try it</h3>
-      {snippet.fields.length > 0 || blanksOf(form).length > 0 ? <SnippetInputs snippet={snippet} config={site.config} values={values} onChange={(name, value) => setGiven((g) => ({ ...g, [name]: value }))} /> : <p className="hint">There is nothing to fill in yet.</p>}
-      <h3>In your page</h3>
-      {text === null ? <p className="notice bad">A part of the text has a start but no end, or the other way around.</p> : text.trim() ? <pre className="result">{text}</pre> : <p className="hint">Type a text, and you see here what it becomes.</p>}
+      {blanksOf(form).length === 0 && <p className="hint">There is nothing to fill in yet.</p>}
+      {text === null ? <p className="notice bad">A part of the text has a start but no end, or the other way around.</p> : form.body.trim() ? <FillIn snippet={snippet} config={site.config} values={values} onChange={(name, value) => setGiven((g) => ({ ...g, [name]: value }))} heading={<h3>In your page</h3>} /> : <p className="hint">Type a text, and you see here what it becomes.</p>}
       {plain && text && <><h3>How it reads</h3><div className="reads"><WritingPreview text={text} mdx={false} images={{ urlFor: (v) => imageUrl(site, v, '') }} /></div></>}
     </aside>
   );

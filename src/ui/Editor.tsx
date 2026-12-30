@@ -770,7 +770,7 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
                 <RawToggle on onToggle={() => setLayout({ raw: false })} />
                 {view === 'focus' && <button className="ghost focus-toggle" aria-label="Leave focus" title="Leave focus (Esc)" onClick={() => leaveFocus.current()}><Minimize2 size={16} /></button>}
               </>} />
-            ) : <MarkdownEditor key={draft.revision} site={site} path={path} onRaw={() => setLayout({ raw: true })} steps={steps} above={titleField && <div className="page-heading">{fieldsOf([titleField])}</div>} focus={view === 'focus'} onFocus={() => (view === 'focus' ? leaveFocus.current() : setView('focus'))} typing={layout.typewriter} onTyping={(typewriter) => setLayout({ typewriter })} formatted={layout.formatted} onFormatted={(formatted) => setLayout({ formatted })} value={draft.body} readOnly={!site.canPush} nonce={nonce} onChange={(body) => update((d) => ({ ...d, body }))} onMedia={(picked, insert) => {
+            ) : <MarkdownEditor key={draft.revision} site={site} path={path} onRaw={() => setLayout({ raw: true })} steps={steps} above={titleField && <div className="page-heading">{fieldsOf([titleField])}</div>} focus={view === 'focus'} onFocus={() => (view === 'focus' ? leaveFocus.current() : setView('focus'))} typing={layout.typewriter} onTyping={(typewriter) => setLayout({ typewriter })} formatted={!layout.markdown} onFormatted={(formatted) => setLayout({ markdown: !formatted })} value={draft.body} readOnly={!site.canPush} nonce={nonce} onChange={(body) => update((d) => ({ ...d, body }))} onMedia={(picked, insert) => {
               if (mediaSnippets.length > 0) {
                 setAdding((list) => [...list, { picked, insert }]);
               } else {

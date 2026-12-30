@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { SettingsSource } from '../src/core/dataForm';
 import { readSettings, snippetFrom, SNIPPETS } from '../src/core/settings';
-import { addSnippet, blanksOf, changeSnippet, forgetSnippet, formFrom, formOf, newBlank, piecesOf, placeOfSnippet, problemsIn, readBody, type SnippetForm, snippetOf, startsFor, tagFor, withoutBlank, writeBody } from '../src/core/snippetForm';
+import { addSnippet, blanksOf, changeSnippet, filledPieces, forgetSnippet, formFrom, formOf, newBlank, piecesOf, placeOfSnippet, problemsIn, readBody, type SnippetForm, snippetOf, startsFor, tagFor, withoutBlank, writeBody } from '../src/core/snippetForm';
 import { renderSnippet, snippetDefaults, tryRender } from '../src/core/snippets';
 
 const source = (text: string, path = 'frontmatter.json', split = false): SettingsSource => ({ path, text, split, raw: readSettings(text)! });
@@ -124,6 +124,24 @@ describe('a snippet as a form', () => {
       const snippet = added(form);
       expect(tryRender(snippet, snippetDefaults(snippet, 'words')), start.title).not.toBeNull();
       expect(formOf(snippet).body).toBe(form.body);
+    }
+  });
+
+  it('says which parts of the text were filled in, and which are still to do', () => {
+    const image = snippetFrom({ [SNIPPETS]: { Image: { body: '{{< caption-new "[[&mediaUrl]]" "[[caption]]" >}}', isMediaSnippet: true } } }, 'Image');
+    expect(filledPieces(image, { mediaUrl: '', caption: 'A "loaf"' })).toEqual([
+      { text: '{{< caption-new "' }, { text: '', name: 'mediaUrl' }, { text: '" "' }, { text: 'A &quot;loaf&quot;', name: 'caption' }, { text: '" >}}' },
+    ]);
+    const optional = snippetFrom({ [SNIPPETS]: { Link: { body: 'a[[#to]] to [[{to}]][[/to]][[^to]] nowhere[[/to]]' } } }, 'Link');
+    expect(filledPieces(optional, { to: '' })).toEqual([{ text: 'a nowhere' }]);
+    expect(filledPieces(optional, { to: 'b' })).toEqual([{ text: 'a to ' }, { text: 'b', name: 'to' }]);
+    expect(filledPieces({ ...optional, body: '[[#to]]' }, {})).toBeNull();
+    // Always the same text as the one that is used, for every one to start from.
+    for (const start of [...startsFor('hugo'), ...startsFor('astro')]) {
+      const snippet = snippetOf(formFrom(start));
+      const values = snippetDefaults(snippet, 'words');
+      expect(filledPieces(snippet, values)!.map((p) => p.text).join(''), start.title).toBe(tryRender(snippet, values));
+      expect(filledPieces(snippet, values)!.some((p) => p.name), start.title).toBe(true);
     }
   });
 

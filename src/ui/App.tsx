@@ -957,7 +957,7 @@ export function App({ nonce, user, extended, local = false }: { nonce: string; u
         } : undefined} />
       ) : view === 'snippets' ? (
         <SnippetsView site={site} nonce={nonce} draft={snippetDraft} setDraft={setSnippetDraft}
-          onSettings={(path, text) => (setSettings(null), onSettings(path, text))} toSettings={unsavedSettings ? () => go({ repo, branch, view: 'settings' }) : undefined} />
+          onSettings={(path, text) => (setSettings(null), onSettings(path, text))} onSaved={onSaved} toSettings={unsavedSettings ? () => go({ repo, branch, view: 'settings' }) : undefined} />
       ) : view === 'data' ? (
         <DataView site={site} onSaved={onSaved} kept={dataEdit} onEdit={setDataEdit} draft={dataDraft} setDraft={setDataDraft}
           // The settings screen reads them again: what it had is older now.

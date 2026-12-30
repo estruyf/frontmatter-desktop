@@ -196,7 +196,7 @@ export interface SiteConfig {
   root: string;
   folders: PageFolder[];
   contentTypes: ContentType[];
-  fieldGroups: Array<{ id: string; fields: Field[] }>;
+  fieldGroups: Array<{ id: string; title?: string; description?: string; fields: Field[] }>;
   /** Repo-relative folder that is served from the site root. */
   staticFolder: string;
   /** Asset paths are written relative to the content file (Astro `src/assets`). */
@@ -244,6 +244,8 @@ export interface SiteConfig {
   templatesFolder: string;
   /** Empty for a site where every file has the usual title, caption and description. */
   mediaTypes: MediaType[];
+  /** What happens to an image that is added. Undefined: it stays as it is. */
+  imageRules?: ImageRules;
   /** Settings the site uses that only work in VS Code. Shown to the user. */
   notices: string[];
 }
