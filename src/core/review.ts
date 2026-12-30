@@ -99,3 +99,90 @@ export function readPull(raw: Raw): Pull {
     clash: raw.mergeable === 'CONFLICTING', head: String(raw.headRefOid ?? ''),
   };
 }
+
+/** One in the list of reviews. */
+export interface ReviewItem extends Pull {
+  author: string;
+  /** Opened by whoever looks at it now. */
+  mine: boolean;
+  /** Nobody else has to do something first: it waits for whoever looks at it now. */
+  forMe: boolean;
+  /** Its writer says that it is not finished. */
+  draft: boolean;
+  branch: string;
+  into: string;
+  updated: string;
+}
+export interface ReviewList {
+  tool: ReviewState['tool'];
+  problem?: string;
+  /** The reviews on GitHub itself. */
+  link: string;
+  items: ReviewItem[];
+}
+
+/** Something that someone said. */
+export interface Remark {
+  by: string;
+  at: string;
+  text: string;
+  answer?: 'approved' | 'changes';
+  /** About one line of a file. `line` is null when that line is gone. */
+  path?: string;
+  line?: number | null;
+}
+export interface ReviewDetail extends ReviewItem {
+  text: string;
+  remarks: Remark[];
+  files: Array<{ path: string; state: GitChange['state'] }>;
+  /** The two versions that are compared. */
+  from: string;
+  /** Why the files can't be shown. */
+  unseen?: string;
+  /** Whether whoever looks may merge here, and if so what is in the way of it. */
+  mayMerge: boolean;
+  hold: string;
+}
+
+const login = (v: unknown) => String((v as Raw | null)?.login ?? '');
+
+/** `me`: the name on GitHub of whoever looks. */
+export function readReview(raw: Raw, me: string): ReviewItem {
+  const pull = readPull(raw);
+  const author = login(raw.author);
+  const mine = !!me && author === me;
+  const asked = list(raw.reviewRequests).some((r) => r.login === me);
+  const answered = list(raw.latestReviews).some((r) => login(r.author) === me && (r.state === 'APPROVED' || r.state === 'CHANGES_REQUESTED'));
+  return { ...pull, author, mine, draft: raw.isDraft === true, forMe: !mine && raw.isDraft !== true && (asked || !answered), branch: String(raw.headRefName ?? ''), into: String(raw.baseRefName ?? ''), updated: String(raw.updatedAt ?? '') };
+}
+
+/** What people said about it as a whole, and `inline`: about a line. The oldest first. */
+export function readRemarks(raw: Raw, inline: unknown): Remark[] {
+  const whole = list(raw.comments).map((c): Remark => ({ by: login(c.author), at: String(c.createdAt ?? ''), text: String(c.body ?? '') }));
+  const answers = list(raw.reviews).map((r): Remark => ({ by: login(r.author), at: String(r.submittedAt ?? ''), text: String(r.body ?? ''), ...(r.state === 'APPROVED' ? { answer: 'approved' as const } : r.state === 'CHANGES_REQUESTED' ? { answer: 'changes' as const } : {}) }));
+  const lines = list(inline).map((c): Remark => ({ by: login(c.user), at: String(c.created_at ?? ''), text: String(c.body ?? ''), path: String(c.path ?? ''), line: typeof c.line === 'number' ? c.line : null }));
+  return [...whole, ...answers, ...lines].filter((r) => r.text.trim() || r.answer).sort((a, b) => a.at.localeCompare(b.at));
+}
+
+/** Why it can't be merged yet, or ''. */
+export function holdOf(raw: Raw, { draft, clash, answer, into }: ReviewItem): string {
+  if (draft) {
+    return 'It is not finished yet: it is a draft on GitHub.';
+  }
+  if (clash) {
+    return `Someone else changed the same text on “${into}”. That has to be settled first.`;
+  }
+  if (raw.mergeStateStatus === 'BEHIND') {
+    return `“${into}” changed since. It has to be brought up to date on GitHub first.`;
+  }
+  if (raw.mergeStateStatus === 'BLOCKED') {
+    return answer === 'changes' ? 'Changes were asked for, so it can’t go in yet.' : raw.reviewDecision === 'REVIEW_REQUIRED' ? 'It needs an approval first.' : 'The rules of the repository don’t allow it yet, such as a check that has to go well.';
+  }
+  return '';
+}
+
+/** The way to merge that this person used last there, when the repository allows it. */
+export function mergeWay(raw: Raw): 'merge' | 'squash' | 'rebase' {
+  const ways = ([['merge', raw.mergeCommitAllowed], ['squash', raw.squashMergeAllowed], ['rebase', raw.rebaseMergeAllowed]] as const).filter(([, may]) => may === true).map(([way]) => way);
+  return ways.find((w) => w === String(raw.viewerDefaultMergeMethod).toLowerCase()) ?? ways[0] ?? 'merge';
+}

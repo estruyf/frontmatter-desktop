@@ -22,6 +22,7 @@ import type { AiToolSpec } from './ai/tools';
 import { changeOf, GitError, gitState, history, pull, sync, undoChange, versionAt } from './git';
 import { listBranches, switchBranch } from './branches';
 import { checkReview, leaveReview, reviewState, sendForReview } from './review';
+import { answerReview, listReviews, mergeReview, reviewAsset, reviewDetail, reviewFile } from './reviews';
 import { applyCombine, lookCombine } from './combine';
 import { checkLinks } from './links';
 import { BadRequest, ConflictError, type Project } from './project';
@@ -615,6 +616,37 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
         const p = await project((await body(req)).repo);
         const { config } = await p.load();
         return (syncing = syncing.catch(() => null).then(() => leaveReview(p.root, config.git, { env })));
+      }
+      case 'GET git/reviews':
+        return listReviews((await project(query.get('repo'))).root, { env });
+      case 'GET git/review-detail':
+        return reviewDetail((await project(query.get('repo'))).root, Number(query.get('number')), { env });
+      case 'GET git/review-file': {
+        const path = query.get('path') ?? '';
+        const found = isSafePath(path) ? await reviewFile((await project(query.get('repo'))).root, query.get('from') ?? '', query.get('to') ?? '', path) : null;
+        if (!found) {
+          throw new NotFound('This file could not be read. You can see it on GitHub.');
+        }
+        return found;
+      }
+      case 'GET git/review-asset': {
+        const path = query.get('path') ?? '';
+        const bytes = isSafePath(path) && isMedia(path) ? await reviewAsset((await project(query.get('repo'))).root, query.get('commit') ?? '', path) : null;
+        if (!bytes) {
+          throw new NotFound('This file could not be read. You can see it on GitHub.');
+        }
+        res.writeHead(200, { 'content-type': mediaMime(path), 'content-length': bytes.length, 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox", 'cache-control': 'private, max-age=31536000, immutable', 'x-content-type-options': 'nosniff' });
+        res.end(bytes);
+        return undefined;
+      }
+      case 'POST git/review-answer': {
+        const given = await body(req);
+        await answerReview((await project(given.repo)).root, { number: Number(given.number), head: text(given.head, 64), answer: text(given.answer, 20), text: text(given.text, 20_000) }, { env });
+        return { ok: true };
+      }
+      case 'POST git/review-merge': {
+        const given = await body(req);
+        return { merged: await mergeReview((await project(given.repo)).root, Number(given.number), text(given.head, 64), { env }) };
       }
       case 'GET git/history':
         return history((await project(query.get('repo'))).root, pagePath(query.get('path')));

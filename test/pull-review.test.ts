@@ -4,10 +4,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { compareUrl, gitHubRepo, readPull, reviewBranch, reviewTitle } from '../src/core/review';
+import { compareUrl, gitHubRepo, holdOf, mergeWay, readPull, readReview, reviewBranch, reviewTitle } from '../src/core/review';
 import type { GitRules } from '../src/core/types';
 import { gitState, sync } from '../src/local/git';
 import { checkReview, leaveReview, reviewState, sendForReview } from '../src/local/review';
+import { answerReview, listReviews, mergeReview, reviewAsset, reviewDetail, reviewFile } from '../src/local/reviews';
 import { fakeGitHub } from './e2e/github.mjs';
 
 const made: string[] = [];
@@ -162,5 +163,74 @@ describe('a review', () => {
     await checkReview(t.site, rules);
     expect((await gitState(t.site)).git).toBe(true);
     expect(existsSync(join(t.site, 'a.md'))).toBe(true);
+  });
+});
+
+describe('the reviews of others', () => {
+  const opened = () => {
+    const t = place();
+    const one = t.hub.open('bo/loaf', 'Better loaf', (copy: string) => {
+      writeFileSync(join(copy, 'a.md'), 'better\n');
+      writeFileSync(join(copy, 'new.md'), 'new\n');
+      writeFileSync(join(copy, 'x.png'), Buffer.from([137, 80, 0, 1]));
+      rmSync(join(copy, 'b.md'));
+    }, { body: 'Please look.', reviewRequests: [{ login: 'ann' }], comments: [{ author: { login: 'cy' }, body: 'Nice', createdAt: '2026-12-02T00:00:00Z' }], inline: [{ user: { login: 'cy' }, body: 'Really?', path: 'a.md', line: 1, created_at: '2026-12-01T00:00:00Z' }] });
+    return { ...t, one };
+  };
+
+  it('lists them, and shows what is different without touching the folder', async () => {
+    const t = opened();
+    // The site went on in the meantime, which is not part of the review.
+    t.put('later.md', 'later\n');
+    git(t.site, 'add', '-A');
+    git(t.site, 'commit', '-qm', 'Later');
+    git(t.site, 'push', '-q');
+    t.hub.open('bo/draft', 'Not finished', (copy: string) => writeFileSync(join(copy, 'c.md'), 'c\n'), { isDraft: true });
+    t.put('a.md', 'mine\n');
+    const list = await listReviews(t.site, t.tools);
+    const refs = git(t.site, 'for-each-ref');
+    expect(list.items.map((i) => [i.number, i.title, i.author, i.mine, i.forMe])).toEqual(expect.arrayContaining([[11, 'Better loaf', 'bo', false, true], [12, 'Not finished', 'bo', false, false]]));
+    const one = await reviewDetail(t.site, 11, t.tools);
+    expect(one).toMatchObject({ text: 'Please look.', into: 'main', branch: 'bo/loaf', mayMerge: true, hold: '' });
+    expect(one.files).toEqual([{ path: 'a.md', state: 'changed' }, { path: 'b.md', state: 'deleted' }, { path: 'new.md', state: 'new' }, { path: 'x.png', state: 'new' }]);
+    expect(one.remarks.map((r) => [r.by, r.path])).toEqual([['cy', 'a.md'], ['cy', undefined]]);
+    expect(await reviewFile(t.site, one.from, one.head, 'a.md')).toEqual({ state: 'changed', before: 'one\n', after: 'better\n' });
+    expect(await reviewFile(t.site, one.from, one.head, 'b.md')).toMatchObject({ state: 'deleted', after: null });
+    expect(await reviewFile(t.site, one.from, one.head, 'x.png')).toMatchObject({ unreadable: 'binary' });
+    expect(await reviewAsset(t.site, one.head, 'x.png')).toEqual(Buffer.from([137, 80, 0, 1]));
+    expect(await reviewFile(t.site, 'HEAD', one.head, 'a.md')).toBeNull();
+    expect([t.on(), t.read('a.md'), git(t.site, 'for-each-ref')]).toEqual(['main', 'mine\n', refs]);
+    expect((await reviewDetail(t.site, 12, t.tools)).hold).toMatch(/draft/);
+  });
+
+  it('answers the version that was looked at, and merges only that', async () => {
+    const t = opened();
+    const seen = await reviewDetail(t.site, 11, t.tools);
+    await expect(answerReview(t.site, { number: 11, head: seen.head, answer: 'changes', text: ' ' }, t.tools)).rejects.toThrow(/what has to change/);
+    await answerReview(t.site, { number: 11, head: seen.head, answer: 'changes', text: '@file and "quotes"' }, t.tools);
+    expect(await reviewDetail(t.site, 11, t.tools)).toMatchObject({ answer: 'changes', by: ['ann'], remarks: expect.arrayContaining([expect.objectContaining({ by: 'ann', answer: 'changes', text: '@file and "quotes"' })]) });
+    writeFileSync(join(t.one.copy, 'a.md'), 'even better\n');
+    t.one.again('As asked');
+    await expect(answerReview(t.site, { number: 11, head: seen.head, answer: 'approved', text: '' }, t.tools)).rejects.toThrow(/added to it since/);
+    await expect(mergeReview(t.site, 11, seen.head, t.tools)).rejects.toThrow(/did not merge it/);
+    const now = await reviewDetail(t.site, 11, t.tools);
+    await answerReview(t.site, { number: 11, head: now.head, answer: 'approved', text: '' }, t.tools);
+    expect((await listReviews(t.site, t.tools)).items[0]).toMatchObject({ answer: 'approved' });
+    expect(await mergeReview(t.site, 11, now.head, t.tools)).toBe(true);
+    expect(git(t.remote, 'show', 'main:a.md')).toBe('even better');
+    expect((await listReviews(t.site, t.tools)).items).toEqual([]);
+    await expect(reviewDetail(t.site, 99, t.tools)).rejects.toThrow(/PullRequest/);
+    t.hub.signOut();
+    expect(await listReviews(t.site, t.tools)).toMatchObject({ tool: 'signin', items: [] });
+  });
+
+  it('says what is in the way of a merge', () => {
+    const hold = (raw: object) => holdOf(raw as never, readReview({ baseRefName: 'main', ...raw }, 'ann'));
+    expect(hold({ mergeStateStatus: 'CLEAN' })).toBe('');
+    expect(hold({ mergeStateStatus: 'BLOCKED', reviewDecision: 'REVIEW_REQUIRED' })).toMatch(/approval/);
+    expect(hold({ mergeStateStatus: 'BEHIND' })).toMatch(/up to date/);
+    expect(hold({ mergeable: 'CONFLICTING', mergeStateStatus: 'DIRTY' })).toMatch(/same text/);
+    expect(mergeWay({ mergeCommitAllowed: true, squashMergeAllowed: true, viewerDefaultMergeMethod: 'SQUASH' })).toBe('squash');
+    expect(mergeWay({ mergeCommitAllowed: false, rebaseMergeAllowed: true, viewerDefaultMergeMethod: 'MERGE' })).toBe('rebase');
   });
 });

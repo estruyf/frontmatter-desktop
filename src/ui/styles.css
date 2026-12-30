@@ -945,6 +945,30 @@ dialog.media.history { width: min(1040px, calc(100vw - 32px)); }
 .review-status h2 { margin: 0; font-size: 1.15rem; overflow-wrap: anywhere; }
 .review-status p { margin: 0; }
 .review-status > .row { margin-top: 4px; }
+/* The reviews on GitHub: what waits, and one of them with what people said. */
+.pill.bad { background: var(--bad-soft); border-color: var(--bad-soft); color: var(--ink); }
+.reviews > section { width: 100%; }
+.reviews section > h2 { margin: 0 0 10px; font-size: 1.05rem; }
+.review-rows { margin: 0; padding: 0; list-style: none; overflow: hidden; }
+.review-rows li + li { border-top: 1px solid var(--line); }
+.review-rows button { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; width: 100%; padding: 13px 18px; text-align: left; }
+.review-rows button:hover { background: var(--accent-soft); }
+.review-rows button > span:first-child { display: grid; gap: 2px; min-width: 0; flex: 1 1 240px; }
+.review-rows strong { font-weight: 600; overflow-wrap: anywhere; }
+.review-back { display: inline-flex; align-items: center; gap: 6px; justify-self: start; align-self: start; }
+.reviews h1 { overflow-wrap: anywhere; }
+.review-text { max-width: 760px; padding: 16px 20px; }
+.changes-body .review-text { max-width: none; padding: 20px 24px; }
+.said { display: grid; gap: 8px; line-height: 1.6; overflow-wrap: anywhere; min-width: 0; }
+.said p, .said pre { margin: 0; }
+.said pre { overflow: auto; padding: 10px; border-radius: 6px; background: var(--paper); font-size: .87rem; }
+.said ul { padding-left: 1.4em; list-style: disc; }
+.remarks { display: grid; gap: 16px; margin: 0; padding: 0; list-style: none; }
+.remarks > li { display: grid; gap: 4px; padding-left: 14px; border-left: 3px solid var(--line); }
+.remarks > li > p { margin: 0; }
+.changes-file > .remarks { padding-top: 16px; border-top: 1px solid var(--line); }
+.review-pictures { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }
+.review-pictures figure { display: grid; gap: 6px; align-content: start; margin: 0; }
 /* What is not online yet: the list and the button stay in view next to what is different. */
 .changes-body { display: grid; grid-template-columns: minmax(280px, 360px) minmax(0, 1fr); gap: 24px; width: 100%; align-items: start; }
 .changes-side { position: sticky; top: calc(var(--header) + 24px); display: flex; flex-direction: column; gap: 14px; max-height: calc(100vh - var(--header) - 128px); }

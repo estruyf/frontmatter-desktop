@@ -1,5 +1,5 @@
 import type { Preferences } from '../core/preferences';
-import type { Pull, ReviewState } from '../core/review';
+import type { Pull, ReviewDetail, ReviewList, ReviewState } from '../core/review';
 import type { UpdateCommand, UpdateState } from '../core/updates';
 import { isInside } from '../core/paths';
 import type { BranchList, CombineState, FileChange, FileComparison, FileVersion, GitState, MediaMeta, Need, PageFile, Settled, SettingsInfo, Site, SiteAnswer } from '../core/types';
@@ -149,6 +149,14 @@ export interface Sent {
 export const sendReview = (ref: Ref, review: { title: string; text: string; only: string[] }) => post<Sent>('/api/git/review', { ...place(ref), ...review });
 /** Back to the branch the site is made from. What was not sent goes along. */
 export const leaveReview = (ref: Ref) => post<GitState>('/api/git/review-leave', place(ref));
+/** The reviews that are open on GitHub, and all of one. */
+export const getReviews = (ref: Ref) => call<ReviewList>(`/api/git/reviews?${query(ref)}`);
+export const getReviewDetail = (ref: Ref, number: number) => call<ReviewDetail>(`/api/git/review-detail?${query(ref, { number: String(number) })}`);
+export const getReviewFile = (ref: Ref, from: string, to: string, path: string) => call<FileComparison>(`/api/git/review-file?${query(ref, { from, to, path })}`);
+export const reviewAssetUrl = (ref: Ref, commit: string, path: string) => `/api/git/review-asset?${query(ref, { commit, path })}`;
+export const answerReview = (ref: Ref, answer: { number: number; head: string; answer: 'approved' | 'changes' | 'comment'; text: string }) => post('/api/git/review-answer', { ...place(ref), ...answer });
+/** `merged` is false when GitHub does it a bit later. */
+export const mergeReview = (ref: Ref, number: number, head: string) => post<{ merged: boolean }>('/api/git/review-merge', { ...place(ref), number, head });
 export const getHistory = (ref: Ref, path: string) => call<{ git: boolean; versions: FileVersion[] }>(`/api/git/history?${query(ref, { path })}`);
 export const getVersion = ({ path, commit }: FileVersion, ref: Ref) => call<{ text: string }>(`/api/git/version?${query(ref, { path, commit })}`).then((v) => v.text);
 export const getChange = (ref: Ref, path: string) => call<FileComparison>(`/api/git/change?${query(ref, { path })}`);

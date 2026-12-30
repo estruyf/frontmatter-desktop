@@ -101,9 +101,9 @@ function story(pull: Pull, base: string): string[] {
   const who = and(pull.by);
   return [
     pull.answer === 'changes' ? `${who || 'Someone'} asked for changes. Make them here, and add them to the review.`
-      : pull.answer === 'approved' ? `${who || 'Someone'} approved it. It goes online when someone merges it on GitHub.`
+      : pull.answer === 'approved' ? `${who || 'Someone'} approved it. It goes online when someone merges it.`
         : 'Nobody has said yes or no yet.',
-    ...(pull.comments > 0 ? [`There ${pull.comments === 1 ? 'is 1 comment' : `are ${pull.comments} comments`} on GitHub.`] : []),
+    ...(pull.comments > 0 ? [`There ${pull.comments === 1 ? 'is 1 comment' : `are ${pull.comments} comments`} on it.`] : []),
     ...(pull.checks === 'failing' ? ['A check on GitHub went wrong, such as building the site.'] : pull.checks === 'running' ? ['The checks on GitHub are still running.'] : []),
     ...(pull.clash ? [`Someone else changed the same text on “${base}”. That has to be settled on GitHub before it can go in.`] : []),
   ];
@@ -114,7 +114,7 @@ const Out = ({ href, children, primary }: { href: string; children: string; prim
 );
 
 /** The review this folder is on, or what is in the way of one. */
-export function ReviewStatus({ review, way, sync, onLeave, onSetUp }: { review: Review; way: Way; sync: Sync; onLeave: () => Promise<void>; onSetUp: () => void }) {
+export function ReviewStatus({ review, way, sync, onLeave, onSee, onSetUp }: { review: Review; way: Way; sync: Sync; onLeave: () => Promise<void>; onSee: (number: number) => void; onSetUp: () => void }) {
   const { state, error } = review;
   const [leaving, setLeaving] = useState(false);
   const [problem, setProblem] = useState('');
@@ -168,7 +168,7 @@ export function ReviewStatus({ review, way, sync, onLeave, onSetUp }: { review: 
       {problem && <p className="notice bad" role="alert">{problem}</p>}
       <div className="row wrap">
         {done && back}
-        {pull ? <Out href={pull.url}>{`Open #${pull.number} on GitHub`}</Out> : sentHere && <Out href={link} primary={tool !== 'ok'}>Open the review on GitHub</Out>}
+        {pull ? <><button type="button" className="button" onClick={() => onSee(pull.number)}>See the review</button><Out href={pull.url}>{`Open #${pull.number} on GitHub`}</Out></> : sentHere && <Out href={link} primary={tool !== 'ok'}>Open the review on GitHub</Out>}
         {!done && back}
       </div>
       {sync.changes.length > 0 && <p className="hint">{done ? `You have ${count(sync.changes.length, 'change')} that did not go with it. They come along to “${base}”.` : `When you go back to “${base}”, what you did not send comes along.`}</p>}

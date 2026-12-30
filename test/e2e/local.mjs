@@ -3449,7 +3449,7 @@ const scenarios = {
     hub.change(11, { latestReviews: [{ author: { login: 'bo' }, state: 'CHANGES_REQUESTED' }], comments: [{}], statusCheckRollup: [{ status: 'COMPLETED', conclusion: 'SUCCESS' }] });
     await again();
     await status.getByText('bo asked for changes.').waitFor();
-    await status.getByText('There is 1 comment on GitHub.').waitFor();
+    await status.getByText('There is 1 comment on it.').waitFor();
     await page.screenshot({ path: `${OUT}local-review-changes.png` });
     await tab(t, 'Pages');
     await page.getByLabel('Your site online').getByText('Changes asked for').waitFor();
@@ -3526,6 +3526,97 @@ const scenarios = {
     await page.getByRole('region', { name: 'Unsaved settings' }).getByRole('button', { name: 'Save…' }).click();
     await page.getByRole('dialog', { name: 'Save the settings' }).getByRole('button', { name: 'Save', exact: true }).click();
     await page.getByRole('button', { name: 'Review and send' }).waitFor();
+  },
+
+  async 'reviews: read one of someone else, ask for changes, approve and merge'(t) {
+    const { page, hub } = t;
+    const remote = join(t.folder, '..', 'site.git');
+    const other = hub.open('bo/summer', 'Loaf for the summer', (copy) => {
+      writeFileSync(join(copy, LOAF), `${readFileSync(join(copy, LOAF), 'utf8')}\nLess water in the summer.\n\n![A loaf](summer.png)\n`);
+      writeFileSync(join(copy, 'content/journal/kefir.md'), '---\ntitle: Kefir at home\n---\n\nStart small.\n');
+      mkdirSync(join(copy, 'public/images'), { recursive: true });
+      writeFileSync(join(copy, 'public/images/summer.png'), PNG);
+    }, {
+      body: 'For **next week**.\n\n![tracker](https://elsewhere.example/x.png)', reviewRequests: [{ login: 'ann' }],
+      comments: [{ author: { login: 'cy' }, body: 'I like it.', createdAt: '2026-12-29T10:00:00Z' }],
+      inline: [{ user: { login: 'cy' }, body: 'How much less?', path: LOAF, line: 20, created_at: '2026-12-29T11:00:00Z' }],
+      statusCheckRollup: [{ status: 'COMPLETED', conclusion: 'SUCCESS' }],
+    });
+    hub.open('bo/later', 'An idea for later', (copy) => writeFileSync(join(copy, 'content/journal/later.md'), 'Later\n'), { isDraft: true });
+    const before = git(t.folder, 'rev-parse', 'HEAD');
+    await page.reload();
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: /^Reviews\s*1$/ }).click();
+    await page.getByRole('region', { name: 'Others' }).getByText('Not finished').waitFor();
+    await page.screenshot({ path: `${OUT}local-reviews.png` });
+    await page.getByRole('region', { name: 'Waiting for you' }).getByRole('button', { name: /Loaf for the summer/ }).click();
+    const file = page.getByRole('region', { name: LOAF });
+    await file.getByText('Less water in the summer.').waitFor();
+    await file.getByText('How much less?').waitFor();
+    await page.getByRole('region', { name: 'What people said' }).getByText('I like it.').waitFor();
+    assert.equal(await page.locator('main img[src*="elsewhere"]').count(), 0);
+    await page.screenshot({ path: `${OUT}local-review-one.png`, fullPage: true });
+    await file.getByRole('button', { name: 'How it reads' }).click();
+    const picture = file.getByRole('img', { name: 'A loaf' });
+    await picture.waitFor();
+    await page.waitForFunction((img) => img.complete && img.naturalWidth === 1, await picture.elementHandle());
+    await page.screenshot({ path: `${OUT}local-review-reads.png` });
+    await page.getByRole('button', { name: /kefir\.md/ }).click();
+    await page.getByRole('heading', { level: 2, name: 'Kefir at home' }).waitFor();
+    await page.getByRole('button', { name: /summer\.png/ }).click();
+    await page.getByRole('img', { name: /summer\.png, it becomes/ }).waitFor();
+    // Nothing of it is in the folder.
+    assert.equal(git(t.folder, 'status', '--porcelain').trim(), '');
+    assert.equal(git(t.folder, 'rev-parse', 'HEAD'), before);
+    const form = page.getByRole('form', { name: 'Your answer' });
+    assert.ok(await form.getByRole('button', { name: 'Ask for changes' }).isDisabled());
+    await form.getByLabel('What do you think?').fill('How much water?');
+    await form.getByRole('button', { name: 'Ask for changes' }).click();
+    await page.getByText('You asked for changes.').waitFor();
+    await page.getByRole('region', { name: 'What people said' }).getByText('How much water?').waitFor();
+    // Something new since it was opened is not approved unseen.
+    writeFileSync(join(other.copy, LOAF), readFileSync(join(other.copy, LOAF), 'utf8').replace('Less water', 'Ten grams less water'));
+    other.again('As asked');
+    await form.getByRole('button', { name: 'Approve' }).click();
+    await form.getByRole('alert').filter({ hasText: 'Something was added to it' }).waitFor();
+    await page.getByRole('button', { name: /country-loaf|country loaf/i }).first().click();
+    await file.getByText('Ten grams less water in the summer.').waitFor();
+    await form.getByRole('button', { name: 'Approve' }).click();
+    await page.getByText('You approved it.').waitFor();
+    await form.getByRole('button', { name: 'Merge into “main”…' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Merge “Loaf for the summer”?' });
+    await page.screenshot({ path: `${OUT}local-review-merge.png` });
+    await dialog.getByRole('button', { name: 'Merge', exact: true }).click();
+    await page.getByText('It is on “main” now.').waitFor();
+    assert.match(git(remote, 'show', `main:${LOAF}`), /Ten grams less water/);
+    // It is not here yet, and the sidebar offers that.
+    await page.getByRole('button', { name: /^Bring in \d+ changes? from others$/ }).waitFor();
+    await page.setViewportSize({ width: 390, height: 800 });
+    await page.waitForTimeout(400);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'fits a narrow window');
+    await page.screenshot({ path: `${OUT}local-review-one-390.png` });
+    await page.getByRole('button', { name: 'All reviews' }).click();
+    await page.getByRole('region', { name: 'Others' }).waitFor();
+    assert.equal(await page.getByRole('region', { name: 'Waiting for you' }).count(), 0);
+    t.expected = /422/;
+  },
+
+  async 'reviews: who may only read can answer, and signing in comes first'(t) {
+    const { page, hub } = t;
+    hub.onlyReads();
+    hub.open('ann/mine', 'My own', (copy) => writeFileSync(join(copy, LOAF), '---\ntitle: Mine\n---\n'), { author: { login: 'ann' } });
+    await tab(t, 'Reviews');
+    await page.getByRole('region', { name: 'Yours' }).getByRole('button', { name: /My own/ }).click();
+    const form = page.getByRole('form', { name: 'Your answer' });
+    await form.getByLabel('Say something about it').fill('Ready.');
+    assert.equal(await form.getByRole('button', { name: 'Approve' }).count(), 0);
+    assert.equal(await form.getByRole('button', { name: /^Merge/ }).count(), 0);
+    await form.getByRole('button', { name: 'Comment', exact: true }).click();
+    await page.getByText('Your comment is on GitHub.').waitFor();
+    hub.signOut();
+    await page.getByRole('button', { name: 'All reviews' }).click();
+    await page.reload();
+    await page.getByText('has to be signed in').waitFor();
+    await page.getByRole('main').getByRole('button', { name: 'Sign in' }).waitFor();
   },
 
   async 'pull request: a site that is not on GitHub publishes as usual'(t) {
@@ -4835,6 +4926,8 @@ const options = {
   'pull request: asked once, sent, looked at, accepted, and back': { github: true },
   'pull request: without the tool of GitHub it is finished there': { github: true, patch: reviewed },
   'pull request: no is remembered here, and the setting turns it on': { github: true },
+  'reviews: read one of someone else, ask for changes, approve and merge': { github: true, patch: reviewed },
+  'reviews: who may only read can answer, and signing in comes first': { github: true, patch: reviewed },
   'pull request: a site that is not on GitHub publishes as usual': { remote: true, patch: reviewed },
   'publish: saved changes go to the repository': { remote: true },
   'publish: look at each change, leave one out, undo one': { remote: true },

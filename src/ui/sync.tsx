@@ -178,8 +178,13 @@ function Readable({ passages }: { passages: Passage[] }) {
 }
 
 /** What is different in one file, read when it is shown. `moment`: another one reads it again.
- *  `readable`: it is a page, with this to name its details. */
-export function FileChanges({ site, path, moment, readable }: { site: Site; path: string; moment?: string; readable?: (field: string) => string }) {
+ *  `readable`: it is a page, with this to name its details.
+ *  `other`: versions that are not in the folder, and where a picture is in each of them. */
+export interface OtherVersions {
+  read: (path: string) => Promise<FileComparison>;
+  picture: (path: string, which: 'before' | 'after') => string;
+}
+export function FileChanges({ site, path, moment, readable, other }: { site: Site; path: string; moment?: string; readable?: (field: string) => string; other?: OtherVersions }) {
   const [found, setFound] = useState<FileComparison | null>(null);
   const [error, setError] = useState('');
   const [lines, setLines] = useState(false);
@@ -187,17 +192,21 @@ export function FileChanges({ site, path, moment, readable }: { site: Site; path
   const [opened] = useState(() => String(Date.now()));
   useEffect(() => {
     let current = true;
-    getChange(site, path).then((c) => current && (setFound(c), setError('')), (e: Error) => current && setError(e.message));
+    (other ? other.read(path) : getChange(site, path)).then((c) => current && (setFound(c), setError('')), (e: Error) => current && setError(e.message));
     return () => {
       current = false;
     };
-  }, [site, path, moment]);
+  }, [site, path, moment, other]);
   const passages = useMemo(() => (found && readable && !found.unreadable ? readChanges(found.before ?? '', found.after ?? '', readable) : null), [found]); // eslint-disable-line react-hooks/exhaustive-deps
   if (error) {
     return <div className="notice bad" role="alert">{error}</div>;
   }
   if (!found) {
     return <p role="status">Reading the file…</p>;
+  }
+  if (isImage(path) && other) {
+    const sides = ([['before', 'It was'], ['after', 'It becomes']] as const).filter(([side]) => found.state !== (side === 'before' ? 'new' : 'deleted'));
+    return <div className="review-pictures">{sides.map(([side, label]) => <figure key={side}>{sides.length > 1 && <figcaption className="hint">{label}</figcaption>}<img className="review-image" src={other.picture(path, side)} alt={`${path}, ${label.toLowerCase()}`} /></figure>)}</div>;
   }
   if (isImage(path) && found.state !== 'deleted') {
     return <img className="review-image" src={assetUrl(site, path, moment ?? opened)} alt={path} />;

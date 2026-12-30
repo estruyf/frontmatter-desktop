@@ -1,7 +1,7 @@
 // The way around the app: where to write, what to reuse, and the site itself. At the bottom it
 // always says whether the site shows what is written here.
 
-import { CalendarDays, ChartColumn, ChevronsUpDown, Cloud, CloudUpload, Download, GitBranch, HardDrive, House, FileText, Image, ListTree, MessageSquareText, MonitorPlay, PanelLeftClose, PanelLeftOpen, Plus, RefreshCw, Save, Search, Settings, SlidersHorizontal, Tags, TextQuote } from 'lucide-react';
+import { CalendarDays, ChartColumn, ChevronsUpDown, Cloud, CloudUpload, Download, GitBranch, HardDrive, House, FileText, GitPullRequest, Image, ListTree, MessageSquareText, MonitorPlay, PanelLeftClose, PanelLeftOpen, Plus, RefreshCw, Save, Search, Settings, SlidersHorizontal, Tags, TextQuote } from 'lucide-react';
 import { type ReactNode, useEffect, useState, useSyncExternalStore } from 'react';
 import type { Site } from '../core/types';
 import { openFeedback } from './Feedback';
@@ -17,6 +17,7 @@ export const SCREENS = [
   ['taxonomy', 'Tags', Tags, 'Reuse'],
   ['snippets', 'Snippets', TextQuote, 'Reuse'],
   ['data', 'Site data', ListTree, 'Reuse'],
+  ['reviews', 'Reviews', GitPullRequest, 'Your site'],
   ['site', 'Preview', MonitorPlay, 'Your site'],
   ['insights', 'Insights', ChartColumn, 'Your site'],
   ['settings', 'Site settings', SlidersHorizontal, 'Your site'],
@@ -74,10 +75,12 @@ interface Props {
   onFind: () => void;
   onLeave: () => void;
   onPreferences?: () => void;
+  /** Changes to this site are reviewed first. */
+  reviews: boolean;
   children: ReactNode;
 }
 
-export function Sidebar({ site, rail, onRail, name, view, counts, running, checking, onView, onNew, onFind, onLeave, onPreferences, children }: Props) {
+export function Sidebar({ site, rail, onRail, name, view, counts, running, checking, onView, onNew, onFind, onLeave, onPreferences, reviews, children }: Props) {
   return (
     <aside className="sidebar" id="sidebar" aria-label="Sidebar">
       <div className="sidebar-top" />
@@ -99,7 +102,7 @@ export function Sidebar({ site, rail, onRail, name, view, counts, running, check
         {GROUPS.map((group) => (
           <div key={group} role={group ? 'group' : undefined} aria-label={group || undefined}>
             {group && <p aria-hidden>{group}</p>}
-            {SCREENS.filter(([id, , , of]) => of === group && (id !== 'site' || running)).map(([id, label, Icon]) => (
+            {SCREENS.filter(([id, , , of]) => of === group && (id !== 'site' || running) && (id !== 'reviews' || reviews)).map(([id, label, Icon]) => (
               <button key={id} title={rail ? label : undefined} aria-current={view === id ? 'page' : undefined} onClick={() => onView(id)}>
                 <Icon size={17} aria-hidden /> <span className="grow">{label}</span>
                 {!!counts[id] && <span className="muted">{counts[id].toLocaleString()}</span>}

@@ -46,6 +46,7 @@ import { SiteView } from './SiteView';
 import { fromText, hasWork, newSnippet, type SnippetDraft } from './SnippetBuilder';
 import { SnippetsView } from './SnippetsView';
 import { answerOf, useReview } from './review';
+import { ReviewsView, useReviews } from './ReviewsView';
 import { type Choice, changesOf, count, EVERYTHING, told } from './sync';
 import { InsightsView } from './InsightsView';
 import { add, nextTo, NO_TABS, only, rename, step, type Tabs } from './tabs';
@@ -67,6 +68,8 @@ interface Route extends ListQuery {
   /** The site's own filters of the content list, as `name=value` pairs. */
   by?: string;
   file?: string;
+  /** The number of the review that is open. */
+  review?: string;
 }
 const readRoute = (): Route => Object.fromEntries(new URLSearchParams(location.search));
 const address = (route: Route) => {
@@ -237,7 +240,8 @@ export function App({ nonce, user, extended }: { nonce: string; user: string; ex
   // stops, so that nobody is asked again and again.
   const linked = !!localSite && !!git?.repos.some((r) => r.remote && r.upstream);
   /** Whether changes are looked at first, and how that goes. */
-  const review = useReview(localSite, !!git?.git && (!!localSite?.config.git.review || (view === 'changes' && !file)), git?.repos.find((r) => r.path === '')?.branch);
+  const review = useReview(localSite, !!git?.git && (!!localSite?.config.git.review || ((view === 'changes' || view === 'reviews') && !file)), git?.repos.find((r) => r.path === '')?.branch);
+  const reviews = useReviews(localSite, !!review.state?.on, view === 'reviews' && !file);
   /** Sites on this computer where someone said no to reviews. */
   const [direct, setDirect] = useState(() => stored<string[]>('publish-directly', []));
   const latestSite = useRef(localSite);
@@ -565,7 +569,7 @@ export function App({ nonce, user, extended }: { nonce: string; user: string; ex
     ...Object.keys(drafts).filter((p) => isDirty(drafts[p])).map((path) => ({ path, draft: drafts[path] })),
   ];
   const counts: Record<string, number | undefined> = site
-    ? { content: pages.length, media: site.media.length, snippets: site.config.snippets.length, data: site.config.dataFiles.length }
+    ? { content: pages.length, media: site.media.length, snippets: site.config.snippets.length, data: site.config.dataFiles.length, reviews: reviews.list?.items.filter((r) => r.forMe).length }
     : {};
   /** Files came in from elsewhere: read the folder again. Pages with edits keep them. */
   const received = (from: Site) => {
@@ -717,7 +721,7 @@ export function App({ nonce, user, extended }: { nonce: string; user: string; ex
       ...(git?.git ? [{ id: 'branch', label: 'Switch branch', kind: 'Action', hint: 'Or make a new one', first: true, run: toBranches }] : []),
       ...(data && workspace.available ? scriptsFor(from.config.scripts, contentTypeFor(data, file!, from.config)).map((s, i): Command => ({ id: `script ${i}`, label: s.title, kind: 'Script', hint: 'For this page', run: () => setRun({ script: s, targets: [{ path: file!, data }] }) })) : []),
       ...(waysOut(from).map((w): Command => ({ id: `folder ${w.label}`, label: w.label, kind: 'Action', hint: from.local.folder, run: () => void w.run().catch((e: Error) => setStale(e.message)) }))),
-      ...SCREENS.filter(([id]) => id !== 'site' || workspace.available).map(([id, label]): Command => ({ id: `view ${id}`, label, kind: 'Screen', first: true, run: () => go({ repo, branch, view: id }) })),
+      ...SCREENS.filter(([id]) => (id !== 'site' || workspace.available) && (id !== 'reviews' || review.state?.on)).map(([id, label]): Command => ({ id: `view ${id}`, label, kind: 'Screen', first: true, run: () => go({ repo, branch, view: id }) })),
       ...PANELS.map((p): Command => ({ id: `panel ${p.id}`, label: p.label, kind: 'Settings', hint: p.hint, run: () => go({ repo, branch, view: 'settings', panel: p.id }) })),
       ...(THEMES.filter((t) => t !== theme).map((t): Command => ({ id: `theme ${t}`, label: `Colors: ${THEME_NAMES[t][0].toLowerCase()}`, kind: 'Settings', hint: t === 'system' ? 'Light or dark mode, as the computer is' : `${THEME_NAMES[t][0]} mode`, run: () => void prefer({ theme: t }).catch((e: Error) => setStale(e.message)) }))),
       ...summaries.filter((p) => !recent.includes(p.path)).map((p) => page(p.path, p.title)),
@@ -767,6 +771,7 @@ export function App({ nonce, user, extended }: { nonce: string; user: string; ex
           counts={counts}
           running={workspace.available ? workspace.state : undefined}
           checking={checked !== place && !stale}
+          reviews={!!review.state?.on || view === 'reviews'}
           onView={(to) => go({ repo, branch, view: to })}
           onNew={newPage}
           onFind={() => (setAround(false), setFinding(''))}
@@ -971,7 +976,18 @@ export function App({ nonce, user, extended }: { nonce: string; user: string; ex
           {...sending(site)} said={published} onOpen={openFile} onLost={setPullError} review={review}
           ask={site.config.git.review === undefined && !direct.includes(site.repo) ? { yes: () => wantReviews(site), no: () => (setDirect([...direct, site.repo]), store('publish-directly', [...direct, site.repo])) } : null}
           onLeave={() => toBase(site)}
+          onSee={(n) => go({ repo, branch, view: 'reviews', review: String(n) })}
           onSetUp={() => go({ repo, branch, view: 'settings', panel: 'app' })}
+        />
+      ) : view === 'reviews' && review.state && !review.state.on ? (
+        <main className="list stack"><h1>Reviews</h1><p>{review.state.why ?? 'This site does not ask for reviews. You can turn that on under Site settings, Basics.'}</p></main>
+      ) : view === 'reviews' ? (
+        <ReviewsView
+          site={site} reviews={reviews} number={Number(route.review) || null}
+          onNumber={(n) => go({ repo, branch, view: 'reviews', review: n ? String(n) : undefined })}
+          onSetUp={() => go({ repo, branch, view: 'settings', panel: 'app' })}
+          // What went in is not here yet, and it can be the review this folder is on.
+          onMerged={() => (review.look(), void getGit(site, true).then(setGit, () => {}))}
         />
       ) : (view === 'combine') ? (
         <CombineView site={site} onBack={() => go({ repo, branch, view: 'changes' })} onDone={(state) => {

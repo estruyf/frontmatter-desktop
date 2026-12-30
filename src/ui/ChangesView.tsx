@@ -16,11 +16,13 @@ interface Props extends SyncProps {
   ask: { yes: () => Promise<void>; no: () => void } | null;
   /** Back to the branch the site is made from. */
   onLeave: () => Promise<void>;
+  /** To what everyone said about a review. */
+  onSee: (number: number) => void;
   /** To where GitHub's tool is set up. */
   onSetUp: () => void;
 }
 
-export function ChangesView({ said, onOpen, onLost, review, ask, onLeave, onSetUp, ...props }: Props) {
+export function ChangesView({ said, onOpen, onLost, review, ask, onLeave, onSee, onSetUp, ...props }: Props) {
   const { site, unsaved } = props;
   const sync = useSync({ ...props, onLost });
   const { state, setState, error, changes, left, busy, working, remote, main } = sync;
@@ -85,7 +87,7 @@ export function ChangesView({ said, onOpen, onLost, review, ask, onLeave, onSetU
         {said && !error && way !== 'merged' && <p className="saved" role="status">{said}</p>}
         {!state && !error && <p role="status">Looking at what changed…</p>}
         {state && <SyncIntro sync={sync} unsaved={unsaved} where={way === 'direct' ? undefined : way === 'merged' ? 'What you sent was accepted.' : way === 'more' ? 'What you add here goes to the same review.' : nothingNew && !onBase ? 'Everything you kept here is on GitHub.' : `These are saved on this computer. Someone looks at them on GitHub before they are on ${about?.base ? `“${about.base}”` : 'your site'}.`} />}
-        {way !== 'direct' || site.config.git.review ? <ReviewStatus review={review} way={way} sync={sync} onLeave={onLeave} onSetUp={onSetUp} />
+        {way !== 'direct' || site.config.git.review ? <ReviewStatus review={review} way={way} sync={sync} onLeave={onLeave} onSee={onSee} onSetUp={onSetUp} />
           : ask && about?.possible && onBase && <AskReview base={about.base} onYes={ask.yes} onNo={ask.no} />}
       </div>
       <div className="changes-body">

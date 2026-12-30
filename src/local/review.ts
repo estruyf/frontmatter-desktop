@@ -14,14 +14,14 @@ export interface Tools {
   env?: NodeJS.ProcessEnv;
 }
 
-interface Ran {
+export interface Ran {
   tool: ReviewState['tool'];
   ok: boolean;
   out: string;
   err: string;
 }
 
-async function gh({ env }: Tools, cwd: string, args: string[]): Promise<Ran> {
+export async function gh({ env }: Tools, cwd: string, args: string[]): Promise<Ran> {
   const program = await findOnPath('gh', env ?? process.env, !env);
   if (!program) {
     return { tool: 'missing', ok: false, out: '', err: '' };
@@ -69,13 +69,13 @@ async function pullOf(tools: Tools, cwd: string, repo: string, branch: string): 
   return { tool: 'ok', pull: (await inside()) ? last : null };
 }
 
-interface Place {
+export interface Place {
   site: GitRepoState;
   repo: string;
   base: string;
 }
 /** Where reviews of this site go, or why it can't have any. */
-async function placeOf(root: string, state: GitState): Promise<Place | string> {
+export async function placeOf(root: string, state: GitState): Promise<Place | string> {
   const site = state.repos.find((r) => r.path === '');
   if (!state.git || !site) {
     return 'This folder is not a Git repository.';
