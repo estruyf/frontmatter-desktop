@@ -29,7 +29,7 @@ Fields such as the title, tags, dates and cover image are a form. Next to your t
 
 ### See what changes before it goes online
 
-What you save stays on your computer. When you are ready, you see which pages changed and which words, and choose what to publish. The app does the commit and the push. When someone else changed the same page, you combine the two versions.
+What you save stays on your computer. When you are ready, you see which pages changed and which words, and choose what to publish. The app does the commit and the push. When someone else changed the same page, you combine the two versions. On GitHub, a team can also have each change reviewed first.
 
 ![The publish screen, with one changed page and the added sentence marked in green](docs/screenshots/publish.webp)
 

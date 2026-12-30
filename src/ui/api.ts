@@ -1,4 +1,5 @@
 import type { Preferences } from '../core/preferences';
+import type { Pull, ReviewState } from '../core/review';
 import type { UpdateCommand, UpdateState } from '../core/updates';
 import { isInside } from '../core/paths';
 import type { BranchList, CombineState, FileChange, FileComparison, FileVersion, GitState, MediaMeta, Need, PageFile, Settled, SettingsInfo, Site, SiteAnswer } from '../core/types';
@@ -135,6 +136,19 @@ export const getClashes = (ref: Ref) => post<CombineState>('/api/git/clashes', p
 export const combineGit = (ref: Ref, key: string, files: Settled[]) => post<{ state: GitState }>('/api/git/combine', { ...place(ref), key, files });
 /** `only`: the files to publish. The others stay as they are in the folder. */
 export const syncGit = (ref: Ref, message: string, only?: string[]) => post<{ steps: SyncStep[]; state: GitState }>('/api/git/sync', { ...place(ref), message, only });
+/** Whether changes to this site can be reviewed on GitHub, and how the review of this branch goes. */
+export const getReview = (ref: Ref) => call<ReviewState>(`/api/git/review?${query(ref)}`);
+export interface Sent {
+  state: GitState;
+  steps: SyncStep[];
+  pull: Pull | null;
+  /** Where to open it by hand. */
+  link: string;
+  problem?: string;
+}
+export const sendReview = (ref: Ref, review: { title: string; text: string; only: string[] }) => post<Sent>('/api/git/review', { ...place(ref), ...review });
+/** Back to the branch the site is made from. What was not sent goes along. */
+export const leaveReview = (ref: Ref) => post<GitState>('/api/git/review-leave', place(ref));
 export const getHistory = (ref: Ref, path: string) => call<{ git: boolean; versions: FileVersion[] }>(`/api/git/history?${query(ref, { path })}`);
 export const getVersion = ({ path, commit }: FileVersion, ref: Ref) => call<{ text: string }>(`/api/git/version?${query(ref, { path, commit })}`).then((v) => v.text);
 export const getChange = (ref: Ref, path: string) => call<FileComparison>(`/api/git/change?${query(ref, { path })}`);

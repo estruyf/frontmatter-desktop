@@ -39,7 +39,7 @@ function ask(program: string, args: string[], env: NodeJS.ProcessEnv, { input = 
 }
 
 /** Never a question in a terminal nobody sees, and never a window that asks for a password. */
-const quiet = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv => ({ ...toolEnv(env), GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', GCM_INTERACTIVE: 'never', LC_ALL: 'C' });
+export const quiet = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv => ({ ...toolEnv(env), GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', GCM_INTERACTIVE: 'never', LC_ALL: 'C' });
 
 /** Whether Git can sign in at GitHub, now and without asking. What it would sign in with is
  *  only looked at here: it is not kept, shown or sent. */

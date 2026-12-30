@@ -940,6 +940,11 @@ dialog.media.history { width: min(1040px, calc(100vw - 32px)); }
 .review-file > span { display: grid; }
 .review-all { justify-content: start; padding-left: 11px; cursor: pointer; }
 .review-top { flex-wrap: wrap; }
+/* The review the folder is on, or the question whether to have them. */
+.review-status { display: grid; gap: 10px; max-width: 760px; margin-top: 10px; padding: 18px 22px; }
+.review-status h2 { margin: 0; font-size: 1.15rem; overflow-wrap: anywhere; }
+.review-status p { margin: 0; }
+.review-status > .row { margin-top: 4px; }
 /* What is not online yet: the list and the button stay in view next to what is different. */
 .changes-body { display: grid; grid-template-columns: minmax(280px, 360px) minmax(0, 1fr); gap: 24px; width: 100%; align-items: start; }
 .changes-side { position: sticky; top: calc(var(--header) + 24px); display: flex; flex-direction: column; gap: 14px; max-height: calc(100vh - var(--header) - 128px); }

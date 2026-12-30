@@ -12,6 +12,7 @@ import { dirname, join } from 'node:path';
 import { parse as parseJsonc } from 'jsonc-parser';
 import { chromium } from 'playwright-core';
 import { startLocalApp } from '../../scripts/local.mjs';
+import { fakeGitHub } from './github.mjs';
 import { diskOf, editing, editingOptions } from './editing.mjs';
 import { onlySeen } from './seen.mjs';
 import { files } from './site.mjs';
@@ -38,7 +39,7 @@ const bare = (folder, at) => {
 /** Put the sample site in a folder, as a Git repository with one commit.
  *  `remote`: with a repository next to it to publish to. `submodule`: the pages are a
  *  repository of their own inside the site, as on a blog that keeps content apart. */
-function makeSite(folder, { withGit = true, without = [], only, remote = false, submodule = false, more = {}, patch } = {}) {
+function makeSite(folder, { withGit = true, without = [], only, remote = false, github = false, submodule = false, more = {}, patch } = {}) {
   const all = Object.entries({ ...(only ?? files), ...more, ...(patch ? { 'frontmatter.json': patch(files['frontmatter.json']) } : {}) }).filter(([path]) => !without.includes(path));
   const inContent = ([path]) => path.startsWith('content/');
   write(folder, submodule ? all.filter((f) => !inContent(f)) : all);
@@ -57,10 +58,12 @@ function makeSite(folder, { withGit = true, without = [], only, remote = false, 
     // As after a fresh clone: the content folder is on no branch.
     git(join(folder, 'content'), 'checkout', '-q', '--detach');
   }
-  if (remote || submodule) {
+  if (remote || github || submodule) {
     bare(folder, join(folder, '..', 'site.git'));
   }
 }
+/** The settings of the site ask for reviews. */
+const reviewed = (text) => text.replace('{', '{\n  "frontMatter.git.review": true,');
 /** Someone else publishes a change to a repository. */
 function elsewhere(remote, change) {
   const copy = `${remote}-other-${Math.random().toString(36).slice(2, 8)}`;
@@ -3409,6 +3412,133 @@ const scenarios = {
     assert.equal(await page.getByRole('dialog').getByRole('button', { name: /prices\.pdf|talk\.mp3/ }).count(), 0);
   },
 
+  async 'pull request: asked once, sent, looked at, accepted, and back'(t) {
+    const { page, hub } = t;
+    const on = () => git(t.folder, 'branch', '--show-current').trim();
+    const remote = join(t.folder, '..', 'site.git');
+    const status = page.getByRole('region', { name: 'Review', exact: true });
+    const again = async () => {
+      // Coming back from GitHub, a while after it was last asked.
+      await page.waitForTimeout(5100);
+      await page.evaluate(() => dispatchEvent(new Event('focus')));
+    };
+    await openLoaf(t);
+    await append(t, '\nFor the summer.');
+    await save(t);
+    let form = await publishing(t);
+    const question = page.getByRole('region', { name: 'Do you want reviews?' });
+    await question.waitFor();
+    await form.getByRole('button', { name: 'Publish 1 change' }).waitFor();
+    await page.screenshot({ path: `${OUT}local-review-ask.png` });
+    await question.getByRole('button', { name: 'Review changes first' }).click();
+    await question.waitFor({ state: 'detached' });
+    assert.equal(parseJsonc(read(t, 'frontmatter.json'))['frontMatter.git.review'], true);
+    await page.getByRole('heading', { level: 1, name: 'Send your changes for review' }).waitFor();
+    await form.getByLabel('Include frontmatter.json').waitFor();
+    await form.getByLabel('What did you change?').fill('Summer loaf');
+    await form.getByLabel('For who looks at it').fill('Is the tone right?');
+    await page.screenshot({ path: `${OUT}local-review-send.png` });
+    await form.getByRole('button', { name: 'Send for review' }).click();
+    await status.getByText('Waiting for review').waitFor();
+    await page.getByRole('main').getByText('Sent for review.').waitFor();
+    assert.equal(on(), 'review/summer-loaf');
+    assert.partialDeepStrictEqual(hub.read()[0], { title: 'Summer loaf', body: 'Is the tone right?', base: 'main' });
+    assert.doesNotMatch(git(remote, 'show', `main:${LOAF}`), /For the summer/);
+    assert.equal(await status.getByRole('link', { name: 'Open #11 on GitHub' }).getAttribute('href'), 'https://github.com/acme/site/pull/11');
+    // Someone wants something else.
+    hub.change(11, { latestReviews: [{ author: { login: 'bo' }, state: 'CHANGES_REQUESTED' }], comments: [{}], statusCheckRollup: [{ status: 'COMPLETED', conclusion: 'SUCCESS' }] });
+    await again();
+    await status.getByText('bo asked for changes.').waitFor();
+    await status.getByText('There is 1 comment on GitHub.').waitFor();
+    await page.screenshot({ path: `${OUT}local-review-changes.png` });
+    await tab(t, 'Pages');
+    await page.getByLabel('Your site online').getByText('Changes asked for').waitFor();
+    await openLoaf(t);
+    await append(t, ' Or the winter.');
+    await save(t);
+    form = await publishing(t);
+    await form.getByRole('button', { name: 'Add 1 change to the review' }).click();
+    await page.getByRole('main').getByText('Added to the review.').waitFor();
+    assert.match(git(remote, 'show', `review/summer-loaf:${LOAF}`), /Or the winter/);
+    assert.equal(hub.read().length, 1);
+    // It is in, and the next change starts from there.
+    hub.squash(11);
+    await again();
+    await status.getByText('Accepted').waitFor();
+    await page.screenshot({ path: `${OUT}local-review-accepted.png` });
+    await status.getByRole('button', { name: 'Go back to “main”' }).click();
+    await page.getByRole('button', { name: 'Branch: main' }).waitFor();
+    await status.waitFor({ state: 'detached' });
+    await page.getByLabel('Your site online').getByText('Everything is online').waitFor();
+    assert.equal(on(), 'main');
+    assert.match(read(t, LOAF), /Or the winter/);
+    assert.equal(git(t.folder, 'branch', '--list', 'review/*').trim(), '');
+    // It was answered, so nobody is asked again.
+    assert.equal(await question.count(), 0);
+  },
+
+  async 'pull request: without the tool of GitHub it is finished there'(t) {
+    const { page, hub } = t;
+    hub.signOut();
+    await openLoaf(t);
+    await append(t, '\nFor the summer.');
+    await save(t);
+    const form = await publishing(t);
+    assert.equal(await form.getByLabel('What did you change?').getAttribute('placeholder'), 'Change “Our country loaf, step by step”');
+    await form.getByRole('button', { name: 'Send for review' }).click();
+    await page.getByRole('main').getByText('Sent to GitHub.').waitFor();
+    const status = page.getByRole('region', { name: 'Review', exact: true });
+    await status.getByText('is not signed in').waitFor();
+    assert.match(await status.getByRole('link', { name: 'Open the review on GitHub' }).getAttribute('href'), /^https:\/\/github\.com\/acme\/site\/compare\/main\.\.\.review\/change-our-country-loaf-step-by-step\?expand=1/);
+    // All of it is sent, so there is nothing to press for that here.
+    assert.equal(await form.getByRole('button', { name: 'Send for review' }).count(), 0);
+    await page.screenshot({ path: `${OUT}local-review-by-hand.png` });
+    await page.setViewportSize({ width: 390, height: 800 });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'fits a narrow window');
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: `${OUT}local-review-by-hand-390.png` });
+    await page.setViewportSize({ width: 1360, height: 860 });
+    await status.getByRole('button', { name: 'Work on something else' }).or(status.getByRole('button', { name: 'Go back to “main”' })).click();
+    await page.getByRole('button', { name: 'Branch: main' }).waitFor();
+    // Still there for when it is opened: only the folder moved.
+    assert.match(git(t.folder, 'show', `review/change-our-country-loaf-step-by-step:${LOAF}`), /For the summer/);
+    assert.doesNotMatch(read(t, LOAF), /For the summer/);
+  },
+
+  async 'pull request: no is remembered here, and the setting turns it on'(t) {
+    const { page } = t;
+    await openLoaf(t);
+    await append(t, '\nFor the summer.');
+    await save(t);
+    await publishing(t);
+    const question = page.getByRole('region', { name: 'Do you want reviews?' });
+    await question.getByRole('button', { name: 'Publish directly' }).click();
+    await question.waitFor({ state: 'detached' });
+    await page.reload();
+    await page.getByRole('form', { name: 'Publish' }).getByRole('button', { name: 'Publish 1 change' }).waitFor();
+    assert.equal(await question.count(), 0);
+    assert.equal(git(t.folder, 'status', '--porcelain').trim(), `M ${LOAF}`);
+    await tab(t, 'Settings');
+    await part(t, /^Basics/);
+    await page.getByRole('region', { name: 'Publishing' }).scrollIntoViewIfNeeded();
+    await page.getByLabel('Someone looks at changes before they are online').check();
+    await page.screenshot({ path: `${OUT}local-review-setting.png` });
+    await page.getByRole('region', { name: 'Unsaved settings' }).getByRole('button', { name: 'Save…' }).click();
+    await page.getByRole('dialog', { name: 'Save the settings' }).getByRole('button', { name: 'Save', exact: true }).click();
+    await page.getByRole('button', { name: 'Review and send' }).waitFor();
+  },
+
+  async 'pull request: a site that is not on GitHub publishes as usual'(t) {
+    const { page } = t;
+    await openLoaf(t);
+    await append(t, '\nFor the summer.');
+    await save(t);
+    const form = await publishing(t);
+    await page.getByText('Reviews work for sites on GitHub, and this one is not there.').waitFor();
+    await form.getByRole('button', { name: 'Publish 1 change' }).click();
+    await page.getByRole('main').getByText(/^Published 1 change/).waitFor();
+  },
+
   async 'branches: make one, work on it, and go back'(t) {
     const { page } = t;
     const on = () => git(t.folder, 'branch', '--show-current').trim();
@@ -4702,6 +4832,10 @@ const options = {
     patch: (text) => text.replace('{', '{\n  "frontMatter.config.dynamicFilePath": "./frontmatter.config.js",'),
   },
   'branches: make one, work on it, and go back': { remote: true },
+  'pull request: asked once, sent, looked at, accepted, and back': { github: true },
+  'pull request: without the tool of GitHub it is finished there': { github: true, patch: reviewed },
+  'pull request: no is remembered here, and the setting turns it on': { github: true },
+  'pull request: a site that is not on GitHub publishes as usual': { remote: true, patch: reviewed },
   'publish: saved changes go to the repository': { remote: true },
   'publish: look at each change, leave one out, undo one': { remote: true },
   'changes: all of them on a page, for when there are many': { remote: true },
@@ -4863,12 +4997,13 @@ async function runOne([name, run], index) {
   const folder = join(base, String(index), 'site');
   mkdirSync(folder, { recursive: true });
   makeSite(folder, options[name]);
+  const hub = options[name]?.github ? fakeGitHub(join(base, String(index), 'hub'), join(base, String(index), 'site.git'), folder) : null;
   const machine = options[name]?.computer ? computer(join(base, String(index), 'computer')) : null;
   const launched = [];
   // Most scenarios are about what happens at the moment something is saved, so they do that themselves.
   mkdirSync(join(base, String(index), 'data'), { recursive: true });
   writeFileSync(join(base, String(index), 'data', 'preferences.json'), JSON.stringify({ autosave: options[name]?.autosave ? 'on' : 'off' }));
-  const app = await startLocalApp({ dataDir: join(base, String(index), 'data'), folder, env: machine?.env, launch: async (program, args, cwd) => void launched.push({ program, args, cwd }), host, aiTools: options[name]?.ai ? [{ id: 'test', name: 'Test tool', command: process.execPath, args: [new URL('../ai/fake-agent.mjs', import.meta.url).pathname, '--models', '--long-names'] }, { id: 'claude', name: 'Claude Code', command: process.execPath, args: [new URL('../ai/fake-claude.mjs', import.meta.url).pathname], speaks: 'claude' }, ...['copilot', 'gemini', 'antigravity'].map((id) => ({ id, name: id, command: 'not-installed-here', args: [] }))] : [{ id: 'copilot', name: 'x', command: 'not-installed-here', args: [] }, { id: 'gemini', name: 'x', command: 'not-installed-here', args: [] }, { id: 'antigravity', name: 'x', command: 'not-installed-here', args: [] }, { id: 'claude', name: 'x', command: 'not-installed-here', args: [] }] });
+  const app = await startLocalApp({ dataDir: join(base, String(index), 'data'), folder, env: machine?.env ?? hub?.env, launch: async (program, args, cwd) => void launched.push({ program, args, cwd }), host, aiTools: options[name]?.ai ? [{ id: 'test', name: 'Test tool', command: process.execPath, args: [new URL('../ai/fake-agent.mjs', import.meta.url).pathname, '--models', '--long-names'] }, { id: 'claude', name: 'Claude Code', command: process.execPath, args: [new URL('../ai/fake-claude.mjs', import.meta.url).pathname], speaks: 'claude' }, ...['copilot', 'gemini', 'antigravity'].map((id) => ({ id, name: id, command: 'not-installed-here', args: [] }))] : [{ id: 'copilot', name: 'x', command: 'not-installed-here', args: [] }, { id: 'gemini', name: 'x', command: 'not-installed-here', args: [] }, { id: 'antigravity', name: 'x', command: 'not-installed-here', args: [] }, { id: 'claude', name: 'x', command: 'not-installed-here', args: [] }] });
   const context = await browser.newContext({ viewport: { width: 1360, height: 860 } });
   if (!options[name]?.usual) {
     // Most scenarios type Markdown, and look at it.
@@ -4891,7 +5026,7 @@ async function runOne([name, run], index) {
       await page.getByRole('heading', { level: 1 }).waitFor();
     }
     const cookie = (await context.cookies()).map((c) => `${c.name}=${c.value}`).join('; ');
-    const t = { ...machine, launched, updates, page, context, app, disk: diskOf(folder), choice, asked, folder, cookie, dataDir: join(base, String(index), 'data') };
+    const t = { ...machine, hub, launched, updates, page, context, app, disk: diskOf(folder), choice, asked, folder, cookie, dataDir: join(base, String(index), 'data') };
     await run(t);
     assert.deepEqual(problems.filter((p) => !t.expected?.test(p)), [], 'errors in the browser console');
     console.log(`✓ ${name}`);

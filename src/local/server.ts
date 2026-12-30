@@ -21,6 +21,7 @@ import { AiError, aiStatus, createAi } from './aiApi';
 import type { AiToolSpec } from './ai/tools';
 import { changeOf, GitError, gitState, history, pull, sync, undoChange, versionAt } from './git';
 import { listBranches, switchBranch } from './branches';
+import { checkReview, leaveReview, reviewState, sendForReview } from './review';
 import { applyCombine, lookCombine } from './combine';
 import { checkLinks } from './links';
 import { BadRequest, ConflictError, type Project } from './project';
@@ -596,7 +597,24 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
         const p = await project(given.repo);
         const { config } = await p.load();
         // One at a time: two runs of Git in one folder get in each other's way.
-        return (syncing = syncing.catch(() => null).then(() => sync(p.root, config.git, text(given.message, 5000), Array.isArray(given.only) ? names(given.only) : undefined)));
+        return (syncing = syncing.catch(() => null).then(() => checkReview(p.root, config.git)).then(() => sync(p.root, config.git, text(given.message, 5000), Array.isArray(given.only) ? names(given.only) : undefined)));
+      }
+      case 'GET git/review': {
+        const p = await project(query.get('repo'));
+        const { config } = await p.load();
+        return reviewState(p.root, config.git, { env });
+      }
+      case 'POST git/review': {
+        const given = await body(req);
+        const p = await project(given.repo);
+        const { config } = await p.load();
+        const wanted = { title: text(given.title, 250), text: text(given.text, 20_000), only: Array.isArray(given.only) ? names(given.only) : undefined };
+        return (syncing = syncing.catch(() => null).then(() => sendForReview(p.root, config.git, wanted, { env })));
+      }
+      case 'POST git/review-leave': {
+        const p = await project((await body(req)).repo);
+        const { config } = await p.load();
+        return (syncing = syncing.catch(() => null).then(() => leaveReview(p.root, config.git, { env })));
       }
       case 'GET git/history':
         return history((await project(query.get('repo'))).root, pagePath(query.get('path')));

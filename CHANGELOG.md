@@ -2,6 +2,11 @@
 
 What changed for people who use the app. The part of a version becomes the notes of its release, and the app shows them with an update.
 
+## [Unreleased]
+
+- **Reviews, for teams on GitHub.** Let someone look at changes before they are online. The publish screen asks once whether you want that; yes counts for everyone who works on the site. What you send becomes a pull request, and the app shows whether it is approved, changes are asked for, or it is in.
+  - Opening a review from the app needs [GitHub's own tool](https://cli.github.com), signed in. Without it, the app sends the changes and gives you the link to finish on GitHub.
+
 ## [0.1.0] - 2026-12-30
 
 The first version of Front Matter as an app of its own, for Macs with Apple silicon. You don't need VS Code for it.

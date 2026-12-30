@@ -74,6 +74,10 @@ export function GeneralEditor({ site, info, sources, file, disabled, onEdit }: P
         {(draft?.type ?? 'boolean') === 'boolean' && <Switch label="That field says it is published instead" hint="For sites with “published: true”." checked={!!draft?.invert} disabled={disabled} onChange={(on) => setDraft({ invert: on || undefined })} />}
         <Switch label="Fill in the date of the last change when saving" checked={!!(get('content.autoUpdateDate') ?? config.autoUpdateDate)} disabled={disabled} onChange={(on) => set('content.autoUpdateDate', on)} />
       </section>
+      <section className="sheet entry stack" aria-label="Publishing">
+        <h2>Publishing</h2>
+        <Switch label="Someone looks at changes before they are online" hint="For a site on GitHub. What you send becomes a pull request, for everyone who works on this site." checked={!!(get('git.review') ?? config.git.review)} disabled={disabled} onChange={(on) => set('git.review', on)} />
+      </section>
       <section className="sheet entry stack" aria-label="Search engines">
         <h2>Search engines</h2>
         <p className="hint">Writers see a warning when a text is longer.</p>

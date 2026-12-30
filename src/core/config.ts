@@ -238,6 +238,7 @@ export function buildConfig(configPath: string, files: Record<string, string>, d
       commitMessage: get<string>('git.commitMessage') || 'Synced by Front Matter',
       requiresCommitMessage: array<string>(get('git.requiresCommitMessage')),
       disabledBranches: array<string>(get('git.disableOnBranches')),
+      review: typeof get('git.review') === 'boolean' ? get<boolean>('git.review') : undefined,
       submodule: {
         pull: get<boolean>('git.submodule.pull') ?? true,
         push: get<boolean>('git.submodule.push') ?? true,

@@ -261,6 +261,8 @@ export interface GitRules {
   requiresCommitMessage: string[];
   disabledBranches: string[];
   submodule: { pull: boolean; push: boolean; branch?: string; folder?: string };
+  /** Only this app reads it: changes go through a review on GitHub. Undefined: nobody said. */
+  review?: boolean;
 }
 
 export interface GitChange {

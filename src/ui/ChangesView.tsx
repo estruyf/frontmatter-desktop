@@ -2,14 +2,50 @@
 // is different in one of them next to it.
 
 import { useEffect, useRef, useState } from 'react';
-import { type ApiError, getGit } from './api';
+import { type ApiError, getGit, sendReview, syncGit } from './api';
 import { basename } from '../core/paths';
-import { ChooseAll, ConfirmUndo, Describe, FileChanges, LISTED, MoreChanges, NoChanges, StatePill, SyncButton, SyncError, SyncIntro, type SyncProps, useSync } from './sync';
+import { AskReview, DescribeReview, type Review, ReviewStatus, usualTitle, wayOf } from './review';
+import { ChooseAll, ConfirmUndo, count, Describe, FileChanges, LISTED, MoreChanges, NoChanges, StatePill, SyncButton, SyncError, SyncIntro, type SyncProps, useSync } from './sync';
 
-export function ChangesView({ said, onOpen, onLost, ...props }: SyncProps & { said: string; onOpen: (path: string) => void; onLost: (error: ApiError) => void }) {
+interface Props extends SyncProps {
+  said: string;
+  onOpen: (path: string) => void;
+  onLost: (error: ApiError) => void;
+  review: Review;
+  /** Say yes or no to reviews. Null: that was answered. */
+  ask: { yes: () => Promise<void>; no: () => void } | null;
+  /** Back to the branch the site is made from. */
+  onLeave: () => Promise<void>;
+  /** To where GitHub's tool is set up. */
+  onSetUp: () => void;
+}
+
+export function ChangesView({ said, onOpen, onLost, review, ask, onLeave, onSetUp, ...props }: Props) {
   const { site, unsaved } = props;
   const sync = useSync({ ...props, onLost });
   const { state, setState, error, changes, left, busy, working, remote, main } = sync;
+  const way = wayOf(site.config.git.review, review);
+  const about = review.state;
+  const onBase = !!about && about.branch === about.base;
+  /** On a branch of its own there can still be a review to open, when that can be done from here. */
+  const nothingNew = sync.chosen.length === 0 && sync.ahead === 0 && (onBase || (about?.tool !== 'ok' && !!main?.upstream));
+  const send = () => {
+    if (way === 'wait' || way === 'merged' || (way === 'new' && (nothingNew || !state))) {
+      return;
+    }
+    if (way === 'new') {
+      void sync.publish(async (only) => {
+        const sent = await sendReview(site, { title: sync.message.trim() || usualTitle(sync, about), text: sync.note, only });
+        review.onSent(sent, sent.state.repos.find((r) => r.path === '')?.branch ?? '');
+        return { ...sent, said: sent.pull ? 'Sent for review.' : 'Sent to GitHub.' };
+      });
+    } else {
+      void sync.publish(way === 'more' ? async (only) => {
+        const done = await syncGit(site, sync.message, only);
+        return { ...done, said: done.steps.some((s) => s.sent) ? 'Added to the review.' : undefined };
+      } : undefined).then((ok) => ok && way === 'more' && review.look());
+    }
+  };
   const shown = changes.slice(0, LISTED);
   const [wanted, setWanted] = useState('');
   /** The first one that goes along, until someone chooses. */
@@ -45,13 +81,15 @@ export function ChangesView({ said, onOpen, onLost, ...props }: SyncProps & { sa
   return (
     <main className="list changes">
       <div className="stack tight">
-        <h1>{remote || !state ? 'Put your changes online' : 'Keep a version'}</h1>
-        {said && !error && <p className="saved" role="status">{said}</p>}
+        <h1>{way === 'new' || way === 'wait' ? 'Send your changes for review' : way === 'more' || way === 'merged' ? 'Your review' : remote || !state ? 'Put your changes online' : 'Keep a version'}</h1>
+        {said && !error && way !== 'merged' && <p className="saved" role="status">{said}</p>}
         {!state && !error && <p role="status">Looking at what changed…</p>}
-        {state && <SyncIntro sync={sync} unsaved={unsaved} />}
+        {state && <SyncIntro sync={sync} unsaved={unsaved} where={way === 'direct' ? undefined : way === 'merged' ? 'What you sent was accepted.' : way === 'more' ? 'What you add here goes to the same review.' : nothingNew && !onBase ? 'Everything you kept here is on GitHub.' : `These are saved on this computer. Someone looks at them on GitHub before they are on ${about?.base ? `“${about.base}”` : 'your site'}.`} />}
+        {way !== 'direct' || site.config.git.review ? <ReviewStatus review={review} way={way} sync={sync} onLeave={onLeave} onSetUp={onSetUp} />
+          : ask && about?.possible && onBase && <AskReview base={about.base} onYes={ask.yes} onNo={ask.no} />}
       </div>
       <div className="changes-body">
-        <form className="changes-side" aria-label="Publish" onSubmit={(e) => (e.preventDefault(), void sync.publish())}>
+        <form className="changes-side" aria-label="Publish" onSubmit={(e) => (e.preventDefault(), send())}>
           {changes.length > 0 ? (
             <div className="sheet">
               {changes.length > 1 && <ChooseAll sync={sync} />}
@@ -75,11 +113,13 @@ export function ChangesView({ said, onOpen, onLost, ...props }: SyncProps & { sa
               </ul>
               <MoreChanges sync={sync} />
             </div>
-          ) : state && <NoChanges sync={sync} />}
-          {state && <Describe sync={sync} />}
+          ) : state && (way === 'more' && sync.nothing ? <p className="hint">There is nothing new to add to it.</p> : way !== 'merged' && <NoChanges sync={sync} />)}
+          {state && (way === 'new' ? !nothingNew && <DescribeReview sync={sync} state={about} /> : (way === 'direct' || way === 'more') && <Describe sync={sync} />)}
           <SyncError sync={sync} />
-          <SyncButton sync={sync} />
-          {remote && changes.length > 0 && (!main?.base || main.base === main.branch) && <p className="hint">Your site shows the changes once it is built again.</p>}
+          {way === 'new' ? (changes.length > 0 || !nothingNew) && <button className="button primary" disabled={busy || !state || nothingNew}>{busy ? 'Sending…' : 'Send for review'}</button>
+            : way === 'more' && sync.chosen.length > 0 ? <button className="button primary" disabled={busy || sync.blocked}>{busy ? 'Sending…' : `Add ${count(sync.chosen.length, 'change')} to the review`}</button>
+            : (way === 'direct' || way === 'more') && <SyncButton sync={sync} />}
+          {way === 'direct' && remote && changes.length > 0 && (!main?.base || main.base === main.branch) && <p className="hint">Your site shows the changes once it is built again.</p>}
         </form>
         {current && (
           <section key={current.path} className="sheet changes-file" aria-label={current.path}>

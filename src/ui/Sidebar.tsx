@@ -146,21 +146,25 @@ interface CardProps {
   onLatest?: () => void;
   /** The branch the folder is on, and to the others. `alone`: it was never published. */
   branch?: { name: string; alone: boolean; onOpen: () => void };
+  /** Changes are reviewed first. `said`: how the review goes that the folder is on. */
+  review?: { said: string };
 }
 const count = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
 
 /** Whether the site shows what is written here, in words, with the one thing to do about it. */
-export function PublishCard({ rail, said, unsaved, onSave, saveLabel, waiting, behind, ahead, to, busy, open, onReview, onLatest, branch }: CardProps) {
+export function PublishCard({ rail, said, unsaved, onSave, saveLabel, waiting, behind, ahead, to, busy, open, onReview, onLatest, branch, review }: CardProps) {
   const alone = !!branch?.alone && to === 'online';
   const mine = waiting > 0 || ahead > 0 || alone;
+  const action = to !== 'online' ? 'Review and keep a version' : !review ? 'Review and publish' : mine ? 'Review and send' : 'See the review';
   const text = to === 'none' ? 'Only on this computer'
     : waiting > 0 ? (to === 'online' ? `${count(waiting, 'change')} not online yet` : `${count(waiting, 'change')} since the last version`)
     : alone ? 'This branch is not online yet'
     : ahead > 0 && to === 'online' ? 'Not everything is online yet'
+    : review?.said ? review.said
     : to === 'online' ? 'Everything is online' : 'Every change is kept';
   if (rail) {
     const Icon = to === 'none' ? HardDrive : mine ? CloudUpload : Cloud;
-    const canReview = !open && to !== 'none' && mine;
+    const canReview = !open && to !== 'none' && (mine || !!review?.said);
     return (
       <section className="publish-icons" aria-label="Your site online">
         {said && <p className="visually-hidden" role="status">{said}</p>}
@@ -168,7 +172,7 @@ export function PublishCard({ rail, said, unsaved, onSave, saveLabel, waiting, b
         {unsaved > 0 && <button className="ghost" aria-label={saveLabel} title={saveLabel} onClick={onSave}><Save size={17} /></button>}
         {behind > 0 && onLatest && <button className="ghost" title={`Bring in ${count(behind, 'change')} from others`} aria-label={`Bring in ${count(behind, 'change')} from others`} disabled={busy} onClick={onLatest}><Download size={17} /><span className="badge" aria-hidden>{behind > 99 ? '99+' : behind}</span></button>}
         {canReview
-          ? <button className="ghost" aria-label={`${text}. ${to === 'online' ? 'Review and publish' : 'Review and keep a version'}`} title={`${text}. Click to look at ${waiting > 1 ? 'them' : 'it'}`} onClick={onReview}><Icon size={18} />{waiting > 0 && <span className="badge" aria-hidden>{waiting > 99 ? '99+' : waiting}</span>}</button>
+          ? <button className="ghost" aria-label={`${text}. ${action}`} title={`${text}. Click to look at ${waiting > 1 ? 'them' : 'it'}`} onClick={onReview}><Icon size={18} />{waiting > 0 && <span className="badge" aria-hidden>{waiting > 99 ? '99+' : waiting}</span>}</button>
           : <span className="ghost" role="img" aria-label={text} title={text}><Icon size={18} /></span>}
       </section>
     );
@@ -178,12 +182,12 @@ export function PublishCard({ rail, said, unsaved, onSave, saveLabel, waiting, b
       {said && <p className="saved" role="status">{said}</p>}
       {unsaved > 0 && <button className="button primary" onClick={onSave}>{saveLabel}</button>}
       <div className="row">
-        <span className={`dot ${mine ? 'waiting' : 'online'}`} aria-hidden />
+        <span className={`dot ${mine || review?.said ? 'waiting' : 'online'}`} aria-hidden />
         <strong className="grow">{busy ? 'Getting the latest…' : text}</strong>
         {onLatest && <button className="ghost" aria-label="Get latest" title="Look for changes from others, and bring them in" disabled={busy} onClick={onLatest}><RefreshCw size={14} aria-hidden /></button>}
       </div>
       {behind > 0 && onLatest && <button className="button" disabled={busy} onClick={onLatest}>Bring in {count(behind, 'change')} from others</button>}
-      {!open && to !== 'none' && mine && <button className="button accent" onClick={onReview}>{to === 'online' ? 'Review and publish' : 'Review and keep a version'}</button>}
+      {!open && to !== 'none' && (mine || review?.said) && <button className={`button${mine ? ' accent' : ''}`} onClick={onReview}>{action}</button>}
       {branch && <button className="branch" aria-label={`Branch: ${branch.name}`} title="Switch to another branch, or make one" onClick={branch.onOpen}><GitBranch size={14} aria-hidden /> <span className="grow">{branch.name}</span> <ChevronsUpDown size={13} aria-hidden /></button>}
     </section>
   );
