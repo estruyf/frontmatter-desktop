@@ -439,6 +439,10 @@ function toField(name: string, s: Shape, skipped: string[], parent: string): Par
         case 'string': case 'reference': return { type: listType(name) };
         case 'enum': return { type: 'choice', multiple: true, choices: s.item.options };
         case 'image': return { type: 'image', multiple: true };
+        case 'object': {
+          const fields = toFields(s.item.props ?? [], skipped, `${parent}${name}.`);
+          return fields.length > 0 ? { type: 'block', fields } : null;
+        }
         default: return null;
       }
     default: return null;

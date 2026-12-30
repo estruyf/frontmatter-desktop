@@ -25,7 +25,7 @@ interface Layout {
   typewriter: boolean;
   /** Show the marks of the Markdown in the text. */
   markdown: boolean;
-  /** Show the whole file, with its front matter. */
+  /** Show the front matter as it is written, instead of its fields. */
   raw: boolean;
   /** Use the whole window, instead of a column in the middle. */
   wide: boolean;

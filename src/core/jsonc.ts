@@ -104,6 +104,18 @@ export function swapWithNext(text: string, path: JSONPath, index: number): strin
   return text.slice(0, a.offset) + cut(b) + text.slice(end(a), b.offset) + cut(a) + text.slice(end(b));
 }
 
+/** Put an item of a list in another place. Comments stay where they are, as when it goes step by step. */
+export function moveItem(text: string, path: JSONPath, from: number, to: number): string {
+  let next = text;
+  for (let i = from; i < to; i++) {
+    next = swapWithNext(next, path, i);
+  }
+  for (let i = from; i > to; i--) {
+    next = swapWithNext(next, path, i - 1);
+  }
+  return next;
+}
+
 /** Give a key of an object another name, in place. */
 export function renameKey(text: string, path: JSONPath, to: string): string {
   const root = tree(text);

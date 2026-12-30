@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { whatIsWrong } from '../src/core/frontmatter';
+import { frontMatterInside, whatIsWrong } from '../src/core/frontmatter';
 import type { Site } from '../src/core/types';
 import { changed, HEAD, restore } from '../src/ui/pageHistory';
 import { afterSave, dataOf, filesFor } from '../src/ui/publish';
-import { asChanges, brokenIn, draftText, freshDraft, isDirty, wholeText, withText, withWhole } from '../src/ui/site';
+import { asChanges, brokenIn, draftText, freshDraft, isDirty, wholeText, withHead, withText, withWhole } from '../src/ui/site';
 
 const site = { config: { indentArrays: true, quoteStrings: false, commaSeparatedFields: [], autoUpdateDate: false } } as unknown as Site;
 const file = '---\ntitle: One # mine\ntags:\n  - a\n---\n\nText.\n';
@@ -73,5 +73,36 @@ describe('the whole file, typed by hand', () => {
     expect(isDirty(afterSave(sent, sent, '2', typed, null))).toBe(false);
     // Back to how it was, while it saves: that is a change too.
     expect(draftText(afterSave(sent, withWhole(sent, file, site), '2', typed, null), site)).toBe(file);
+  });
+});
+
+describe('only the front matter, typed by hand', () => {
+  const inside = (d: Parameters<typeof wholeText>[0]) => frontMatterInside(wholeText(d, site)).text;
+  it('leaves the text and the lines around it as they are', () => {
+    for (const text of [file, file.replace(/\n/g, '\r\n'), `\uFEFF${file}`, file.replace(/---$/m, '--- yaml'), '+++\ntitle = "One"\n+++\nText.\n', '---\ntitle: One\n---']) {
+      const d = freshDraft('1', text);
+      const next = withHead(d, `${inside(d)}\n# more`, site);
+      expect(next.body).toBe(d.body);
+      expect(draftText(next, site)!.replace(/\r?\n# more/, '')).toBe(text);
+      expect(inside(next)).toBe(`${inside(d)}\n# more`);
+      expect(isDirty(withHead(next, inside(d), site))).toBe(false);
+    }
+  });
+  it('can be the first of a page, and go away again', () => {
+    const d = freshDraft('1', 'Text.\n');
+    expect(inside(d)).toBe('');
+    const next = withHead(d, 'title: x', site);
+    expect(draftText(next, site)).toBe('---\ntitle: x\n---\nText.\n');
+    expect(next.body).toBe(d.body);
+    expect(isDirty(withHead(next, '', site))).toBe(false);
+  });
+  it('can be empty, and be filled in again', () => {
+    const d = withHead(freshDraft('1', file), '', site);
+    expect(draftText(d, site)).toBe('---\n---\n\nText.\n');
+    expect(draftText(withHead(d, 'a: 1\n', site), site)).toBe('---\na: 1\n\n---\n\nText.\n');
+  });
+  it('is on top of fields that changed before', () => {
+    const d = { ...freshDraft('1', file), changes: { title: 'Two' } };
+    expect(draftText(withHead(d, `${inside(d)}\nmood: happy`, site), site)).toMatch(/^---\ntitle: Two.*\ntags:\n {2}- a\nmood: happy\n---\n\nText\.\n$/);
   });
 });

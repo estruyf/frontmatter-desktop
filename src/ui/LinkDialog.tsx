@@ -15,7 +15,8 @@ interface Props {
   selection: string;
   /** Where it goes now, to change a link that is there. */
   address?: string;
-  onClose: (markdown?: string) => void;
+  /** With the link as Markdown, and what it is made of. */
+  onClose: (markdown?: string, link?: { text: string; url: string }) => void;
 }
 
 export function LinkDialog({ site, path, headings, selection, address, onClose }: Props) {
@@ -62,7 +63,7 @@ export function LinkDialog({ site, path, headings, selection, address, onClose }
         if (!href) return;
         const text = label.trim() || href;
         const destination = href.replace(/[\s()<>]/g, (c) => encodeURIComponent(c).replace('(', '%28').replace(')', '%29'));
-        onClose(`[${text}](${destination})`);
+        onClose(`[${text}](${destination})`, { text, url: destination });
       }}>
         <h2>{name}</h2>
         <input aria-label="URL" placeholder="Paste a URL or choose a page below" value={url} onChange={(e) => {

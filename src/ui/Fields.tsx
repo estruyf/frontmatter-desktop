@@ -1,13 +1,19 @@
 import { Suggest } from './ai';
 import { CustomField } from './extensibility';
-import { BlockField, DataFileField, FieldSiteContext, FileField, JsonField, RelationshipField } from './MoreFields';
+import { BlockField, changed, DataFileField, FieldSiteContext, FileField, JsonField, ListField, RecordsField, RelationshipField } from './MoreFields';
+import { Combo, MANY } from './Combo';
+import { HtmlField, MarkdownField } from './RichText';
+import { AddressField, ColorField } from './TextFields';
 import { ImageOff, ImagePlus, Play, RefreshCw, X } from 'lucide-react';
 import { type ReactNode, useContext, useId, useLayoutEffect, useRef, useState } from 'react';
 import { stringify } from 'yaml';
-import { expandFields, fieldActions, groupFields } from '../core/config';
+import { fieldActions, groupFields } from '../core/config';
 import { formatDate, fromInput, isDateOnly, parseDate, toInput } from '../core/dates';
+import { decodeEmoji, encodeEmoji } from '../core/emoji';
 import { asList, choicesOf, isEditableType, isEmpty, isVisible, optionsOf } from '../core/fields';
 import { misfitOf } from '../core/fits';
+import { isKeptEntry, recordsOf } from '../core/records';
+import { alsoChanges } from '../core/whenShown';
 import { hasSize, type ImageSize, imageSize, sizeText } from '../core/imageRules';
 import type { SuggestInput } from '../core/ai';
 import type { Field, FrontMatterData, SiteConfig } from '../core/types';
@@ -18,8 +24,8 @@ interface GroupProps {
   data: FrontMatterData;
   config: SiteConfig;
   disabled: boolean;
-  /** `undefined` removes the field from the file. */
-  onChange: (name: string, value: unknown) => void;
+  /** What changed, by name. `undefined` removes the field from the file. */
+  onChange: (changes: FrontMatterData) => void;
   onGenerateSlug?: (name: string) => void;
   depth?: number;
   /** All fields next to these, when they are not shown together: what one says can depend on another. */
@@ -27,10 +33,13 @@ interface GroupProps {
 }
 
 export function Fields({ fields, data, config, disabled, onChange, onGenerateSlug, depth = 0, among = fields }: GroupProps) {
+  /** What was in the fields that went away here, for when they are back. */
+  const kept = useRef(new Map<string, unknown>());
+  const change = (name: string, value: unknown) => onChange({ [name]: value, ...alsoChanges(among, data, name, value, kept.current) });
   return fields
     .filter((f) => isVisible(f, data, among))
     .map((field, i) => (
-      <FieldRow key={`${field.name}-${i}`} field={field} value={data[field.name]} config={config} disabled={disabled} onChange={(v) => onChange(field.name, v)} onGenerateSlug={onGenerateSlug} depth={depth} page={depth === 0 ? data : undefined} />
+      <FieldRow key={`${field.name}-${i}`} field={field} value={data[field.name]} config={config} disabled={disabled} onChange={(v) => change(field.name, v)} onGenerateSlug={onGenerateSlug} depth={depth} page={depth === 0 ? data : undefined} />
     ));
 }
 
@@ -93,15 +102,15 @@ function FieldRow(props: RowProps) {
     </div>
   );
   // A <label> would replace the name of the button inside, or point at nothing.
-  const group = (control: ReactNode) => (
+  const group = (control: ReactNode, extra?: ReactNode, below: ReactNode = actions) => (
     <div className="field" role="group" aria-labelledby={id} data-field={known}>
-      <span id={id} className="label">{name}</span>
+      {extra ? <div className="row"><span id={id} className="label grow">{name}</span>{extra}</div> : <span id={id} className="label">{name}</span>}
       {control}
-      {actions}
+      {below}
       {hint}
     </div>
   );
-  const choice = () => (field.multiple ? group : frame)(<ChoiceInput {...props} id={id} />);
+  const choice = () => (field.multiple && !isLong(field, config) ? group : frame)(<ChoiceInput {...props} id={id} />);
 
   if (!isEditableType(field) || (field.type !== 'fields' && isUnexpected(field, value))) {
     return group(
@@ -129,19 +138,18 @@ function FieldRow(props: RowProps) {
             config={config}
             disabled={disabled}
             depth={depth + 1}
-            onChange={(name, v) => {
-              const next = { ...object, [name]: v };
-              if (v === undefined) {
-                delete next[name];
-              }
+            onChange={(changes) => {
+              const next = changed(object, changes);
               onChange(Object.keys(next).length > 0 ? next : undefined);
             }}
           />
         </fieldset>
       );
     }
-    case 'json':
-      return frame(<JsonField {...props} id={id} />);
+    case 'json': {
+      const records = recordsOf(field, value, config);
+      return records ? <RecordsField {...props} records={records} label={label} known={known} /> : frame(<JsonField {...props} id={id} />);
+    }
     case 'file':
       return frame(<FileField {...props} id={id} />);
     case 'dataFile':
@@ -150,7 +158,7 @@ function FieldRow(props: RowProps) {
       return frame(<RelationshipField {...props} id={id} />);
     case 'block':
       return depth > 5 ? null : (
-        <BlockField {...props} label={label} known={known} render={(fields, data, change) => <Fields fields={expandFields(fields, config)} data={data} config={config} disabled={disabled} depth={depth + 1} onChange={change} />} />
+        <BlockField {...props} label={label} known={known} render={(fields, data, change) => <Fields fields={fields} data={data} config={config} disabled={disabled} depth={depth + 1} onChange={change} />} />
       );
     case 'customField':
       // Drawn by a script of the site; without it, the value can still be read and typed.
@@ -196,21 +204,32 @@ function FieldRow(props: RowProps) {
         (depth === 0 && suggest(field.type, field.type === 'taxonomy' ? label : field.type, (v) => !asList(value).includes(v) && onChange([...asList(value), v]), { known: optionsOf(field, config), current: asList(value), name: label })) || actions,
       );
     case 'list':
-      return frame(<TagInput {...props} id={id} options={[]} free />);
+      return frame(<ListField {...props} id={id} />);
     case 'image':
       return group(<ImageInput {...props} />);
     default: {
-      const text = typeof value === 'string' || typeof value === 'number' ? String(value) : '';
+      const codes = !!field.encodeEmoji && depth === 0;
+      const plain = typeof value === 'string' || typeof value === 'number' ? String(value) : '';
+      const text = codes ? decodeEmoji(plain) : plain;
       const slug = field.type === 'slug' || (field.type === 'string' && field.name === 'slug');
       const limit = depth > 0 ? 0 : field.name === config.seo.titleField ? config.seo.title : field.name === config.seo.descriptionField ? config.seo.description : 0;
-      const change = (v: string) => onChange(v);
+      const change = (v: string) => onChange(codes ? encodeEmoji(v) : v);
       const counter = limit > 0 && text && <span className={text.length > limit ? 'count over' : 'count'} title={`Search engines show about ${limit} characters`}>{text.length}/{limit}</span>;
-      const asks = depth > 0 ? null : field.name === config.seo.titleField ? 'title' : field.name === config.seo.descriptionField ? 'description' : null;
+      const asks: 'title' | 'description' | null = depth > 0 ? null : field.name === config.seo.titleField ? 'title' : field.name === config.seo.descriptionField ? 'description' : null;
+      const below = (asks && suggest(asks, `${asks}s`, change, { limit: limit || undefined })) || actions;
+      if (field.type === 'string' && asks !== 'title' && field.format) {
+        const Input = field.format === 'color' ? ColorField : AddressField;
+        return frame(<Input id={id} value={text} disabled={disabled} onChange={change} />);
+      }
+      if (field.type === 'string' && asks !== 'title' && field.wysiwyg) {
+        return <RichText id={id} markdown={field.wysiwyg === 'markdown'} value={text} disabled={disabled} onChange={change} frame={(control, extra) => group(control, extra, below)} />;
+      }
       return frame(
         depth === 0 && field.name === config.seo.titleField ? (
           <TitleInput id={id} value={text} disabled={disabled} onChange={change} />
         ) : field.single || field.type === 'slug' || (slug && !text.includes('\n')) ? (
-          <input id={id} value={text} disabled={disabled} onChange={(e) => change(e.target.value)} />
+          // One that only comes from the title still has its button.
+          <input id={id} value={text} disabled={disabled || (field.type === 'slug' && field.editable === false)} onChange={(e) => change(e.target.value)} />
         ) : (
           <textarea id={id} rows={2} value={text} disabled={disabled} onChange={(e) => change(e.target.value)} />
         ),
@@ -219,10 +238,21 @@ function FieldRow(props: RowProps) {
             <RefreshCw size={14} /> {text ? 'Update slug' : 'Generate slug'}
           </button>
         ) : counter,
-        (asks && suggest(asks, `${asks}s`, change, { limit: limit || undefined })) || actions,
+        below,
       );
     }
   }
+}
+
+/** A text with formatting, with a button to see how it is written in the file. */
+function RichText({ id, markdown, value, disabled, onChange, frame }: { id: string; markdown: boolean; value: string; disabled: boolean; onChange: (value: string) => void; frame: (control: ReactNode, extra: ReactNode) => ReactNode }) {
+  const [source, setSource] = useState(false);
+  const Text = markdown ? MarkdownField : HtmlField;
+  const kind = markdown ? 'Markdown' : 'HTML';
+  return frame(
+    <Text labelledBy={id} value={value} disabled={disabled} source={source} onChange={onChange} />,
+    <button type="button" className="ghost markdown-toggle" aria-pressed={source} title={source ? 'See the text as it reads' : `Show the ${kind} the text is written in`} onClick={() => setSource(!source)}>{kind}</button>,
+  );
 }
 
 /** A title is one line in the file, but can need more on the screen. */
@@ -261,15 +291,63 @@ function isUnexpected(field: Field, value: unknown): boolean {
       return false;
     case 'block':
       return !Array.isArray(value) || !value.every((v) => v && typeof v === 'object' && !Array.isArray(v));
+    case 'dataFile':
+      return ![value].flat().every((v) => simple(v) || isKeptEntry(field, v));
     default:
       return Array.isArray(value) ? !value.every(simple) : !simple(value);
   }
 }
 
+/** Too many to see at once, or more is possible than what is in the list. */
+const isLong = (field: Field, config: SiteConfig) => field.type === 'choice' && (!!field.searchable || !!field.freeform || choicesOf(field, config).length > MANY);
+
 function ChoiceInput({ field, value, config, disabled, onChange, id }: RowProps & { id: string }) {
   const choices = choicesOf(field, config);
   const selected = asRaw(value);
   const all = [...choices, ...selected.filter((s) => !choices.some((c) => String(c.id) === s)).map((s) => ({ id: s, title: s }))];
+  const at = useContext(FieldSiteContext);
+  const [busy, setBusy] = useState('');
+  const [problem, setProblem] = useState('');
+  if (isLong(field, config)) {
+    const pick = (id: string) => all.find((c) => String(c.id) === id)?.id ?? id;
+    const store = (next: string[]) => onChange(next.length === 0 ? undefined : field.multiple ? next.map(pick) : pick(next[0]));
+    const options = choices.map((c) => ({ value: String(c.id), label: c.title || String(c.id) }));
+    const put = (v: string) => (setProblem(''), store(field.multiple ? [...selected.filter((s) => s !== v), v] : [v]));
+    const others = field.freeform ? selected.filter((s) => !options.some((o) => o.value === s)) : [];
+    const remember = async (v: string) => {
+      setBusy(v);
+      setProblem('');
+      try {
+        await at!.onAddChoice!(field, v);
+      } catch (e) {
+        setProblem((e as Error).message);
+      }
+      setBusy('');
+    };
+    return (
+      <div className="stack tight">
+        {field.multiple && selected.length > 0 && (
+          <div className="tags">
+            {selected.map((s) => (
+              <span key={s} className="tag">
+                {all.find((c) => String(c.id) === s)?.title || s}
+                <button type="button" aria-label={`Remove ${all.find((c) => String(c.id) === s)?.title || s}`} disabled={disabled} onClick={() => store(selected.filter((x) => x !== s))}><X size={12} /></button>
+              </span>
+            ))}
+          </div>
+        )}
+        <Combo
+          id={id} disabled={disabled} value={field.multiple ? undefined : selected[0]} empty={field.multiple && selected.length > 0 ? 'Add another' : 'Choose…'}
+          options={field.multiple ? options.filter((o) => !selected.includes(o.value)) : options}
+          onChoose={put} onClear={field.multiple ? undefined : () => store([])} onOther={field.freeform ? put : undefined}
+        />
+        {at?.onAddChoice && !disabled && others.map((v) => (
+          <p key={v} className="hint">“{v}” is not in the list. <button type="button" className="link" disabled={!!busy} onClick={() => void remember(v)}>{busy === v ? 'Adding…' : 'Add it for next time'}</button></p>
+        ))}
+        {problem && <p className="hint bad" role="alert">{problem}</p>}
+      </div>
+    );
+  }
   if (field.multiple) {
     return (
       <div className="checks">
@@ -326,7 +404,7 @@ function DateField({ field, value, config, disabled, onChange, id, frame }: RowP
 function TagInput({ field, value, disabled, onChange, id, options, free, limit }: RowProps & { id: string; options: string[]; free: boolean; limit?: number }) {
   const [text, setText] = useState('');
   const [problem, setProblem] = useState('');
-  const list = field.type === 'list' ? asRaw(value) : asList(value);
+  const list = asList(value);
   const full = !!limit && limit > 0 && list.length >= limit;
 
   const store = (next: string[]) => {
@@ -375,7 +453,7 @@ function TagInput({ field, value, disabled, onChange, id, options, free, limit }
               }
             }}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' || (e.key === ',' && field.type !== 'list')) {
+              if (e.key === 'Enter' || e.key === ',') {
                 e.preventDefault();
                 add(text);
               } else if (e.key === 'Backspace' && !text && list.length) {

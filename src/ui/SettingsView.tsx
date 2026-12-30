@@ -1,19 +1,23 @@
-import { Braces, CreditCard, FileText, FolderTree, GitPullRequest, Image, Languages, ListChecks, Search, SlidersHorizontal, SunMoon, Settings as Cog, Sparkles, Terminal, WandSparkles as Wand } from 'lucide-react';
+import { Blocks, Braces, Captions, CreditCard, FileText, FolderTree, GitPullRequest, Image, Languages, ListChecks, Search, SlidersHorizontal, SunMoon, Settings as Cog, Sparkles, Terminal, WandSparkles as Wand } from 'lucide-react';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { type Advice, applyAdvice } from '../core/advise';
 import type { Collection } from '../core/astro';
 import { LANGUAGES } from '../core/languages';
 import { dirname, isInside, join } from '../core/paths';
-import { changedLines, findProblems, FOLDERS, originOf, type Problem, ownFolders, ownTypes, MEDIA_TYPES, plainPath, readSettings, SCRIPTS, TYPES, whatIsBroken } from '../core/settings';
+import { changedLines, FIELD_GROUPS, findProblems, FOLDERS, originOf, type Problem, ownFolders, ownTypes, MEDIA_TYPES, plainPath, readSettings, SCRIPTS, TYPES, whatIsBroken } from '../core/settings';
 import type { SettingsInfo, Site } from '../core/types';
 import { Advise } from './Advise';
 import { AiSettings, useAi } from './ai';
 import { AllSettings } from './AllSettings';
 import { type ApiError, getSettings, saveSettings } from './api';
+import { BlocksEditor } from './BlocksEditor';
 import { CardsEditor } from './CardsEditor';
+import { describeChanges } from '../core/describe';
+import { FieldWorldContext, worldOf } from './fieldWorld';
 import { FoldersEditor } from './FoldersEditor';
 import { Diff } from './Form';
 import { GeneralEditor } from './GeneralEditor';
+import { ImagesEditor } from './ImagesEditor';
 import { LanguagesEditor } from './LanguagesEditor';
 import { JsonEditor } from './JsonEditor';
 import { MediaTypesEditor } from './MediaTypesEditor';
@@ -58,26 +62,28 @@ interface Props {
 
 /** `key`: the setting the screen is about, which decides the file that it changes. */
 export const PANELS = [
-  { id: 'general', group: 'Your site', label: 'Basics', icon: Cog, hint: 'The address of your site, where images go, and how dates and new pages work.', key: '' },
+  { id: 'general', group: 'Your site', label: 'Basics', icon: Cog, hint: 'The address of your site, and how dates and new pages work.', key: '' },
+  { id: 'images', group: 'Your site', label: 'Images', icon: Image, hint: 'Where images go, and what happens to one that is added.', key: '' },
   { id: 'reviews', group: 'Your site', label: 'Reviews', icon: GitPullRequest, hint: 'Whether someone looks at changes before they are online.', key: 'frontMatter.git.review' },
   { id: 'ai', group: 'Your site', label: 'AI assistant', icon: Sparkles, hint: 'Which AI tool helps you with titles, descriptions and texts.', key: '' },
   { id: 'advise', group: 'Your site', label: 'Improve with AI', icon: Wand, hint: 'Suggestions for your page types, fields and folders. Nothing changes until you save.', key: '' },
   { id: 'types', group: 'Your pages', label: 'Page types', icon: FileText, hint: 'The form next to a page. Each kind of page, such as a post or a recipe, can have its own fields.', key: TYPES },
+  { id: 'blocks', group: 'Your pages', label: 'Blocks', icon: Blocks, hint: 'Fields that belong together and are used more than once, such as a quote or a step of a recipe.', key: FIELD_GROUPS },
   { id: 'folders', group: 'Your pages', label: 'Folders', icon: FolderTree, hint: 'The folders your pages are in. A folder that is not here, is not shown under Pages.', key: FOLDERS },
   { id: 'languages', group: 'Your pages', label: 'Languages', icon: Languages, hint: 'For a site with more than one language: which ones, and where their pages go.', key: LANGUAGES },
-  { id: 'media', group: 'Your pages', label: 'Image details', icon: Image, hint: 'What you can fill in for an image, a video or another file under Media, such as who took the picture.', key: MEDIA_TYPES },
+  { id: 'media', group: 'Your pages', label: 'Image details', icon: Captions, hint: 'What you can fill in for an image, a video or another file under Media, such as who took the picture.', key: MEDIA_TYPES },
   { id: 'cards', group: 'Your pages', label: 'Cards', icon: CreditCard, hint: 'What a page shows in the list under Pages, and the scripts on it.', key: '' },
   { id: 'scripts', group: 'Advanced', label: 'Scripts', icon: Terminal, hint: 'Small programs that do something with your pages or images, at the press of a button.', key: '' },
-  { id: 'all', group: 'Advanced', label: 'All settings', icon: SlidersHorizontal, hint: 'Everything Front Matter knows, by its own name. You need this only for something special.', key: '' },
+  { id: 'all', group: 'Advanced', label: 'All settings', icon: SlidersHorizontal, hint: 'Everything Front Matter knows. You need this only for something special.', key: '' },
   // A screen of its own: it belongs to the app and not to the site.
   { id: 'app', group: '', label: 'App preferences', icon: SunMoon, hint: 'Only for you, on this computer.', key: '' },
   // Not one of the forms, but all of them at once: the switch at the top shows it.
   { id: 'json', group: '', label: 'JSON', icon: Braces, hint: 'The settings as they are in the file. Comments and trailing commas are fine. What you change here is in the forms too.', key: '' },
 ] as const;
-const EDITORS = { general: GeneralEditor, reviews: ReviewSettings, folders: FoldersEditor, languages: LanguagesEditor, types: TypesEditor, media: MediaTypesEditor, cards: CardsEditor, scripts: ScriptsEditor };
+const EDITORS = { general: GeneralEditor, images: ImagesEditor, blocks: BlocksEditor, reviews: ReviewSettings, folders: FoldersEditor, languages: LanguagesEditor, types: TypesEditor, media: MediaTypesEditor, cards: CardsEditor, scripts: ScriptsEditor };
 
 /** Forms with sections, which are listed under their name. The others are lists of what someone made. */
-const LONG = ['general', 'cards', 'all'];
+const LONG = ['general', 'images', 'cards', 'all'];
 
 export function SettingsView({ site, open, setOpen, panel: wanted, onPanel, onSaved, app, nonce, onSnippets }: Props) {
   const shown = PANELS.find((p) => p.id === wanted) ?? PANELS[0];
@@ -252,7 +258,10 @@ export function SettingsView({ site, open, setOpen, panel: wanted, onPanel, onSa
     },
   };
 
+  const world = { ...worldOf(site, sources), edit: props.onEdit, toBlocks: panel === 'blocks' ? undefined : () => toPanel('blocks') };
+
   return (
+    <FieldWorldContext value={world}>
     <PickContext value={info.canPick && site.canPush ? { site, root: dirname(info.path) } : null}>
     <main className="list settings">
       {heading(
@@ -323,6 +332,7 @@ export function SettingsView({ site, open, setOpen, panel: wanted, onPanel, onSa
       {saving && <SaveDialog changed={changed} onSave={save} onReload={reload} onClose={() => setSaving(false)} />}
     </main>
     </PickContext>
+    </FieldWorldContext>
   );
 }
 
@@ -361,7 +371,8 @@ function SaveDialog({ changed, onSave, onReload, onClose }: { changed: Array<{ p
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
   // What is shown is what was saved, also when the save has changed what is current.
-  const [files] = useState(() => changed.map((f) => ({ path: f.path, lines: changedLines(f.saved, f.text) })));
+  const [files] = useState(() => changed.map((f) => ({ path: f.path, lines: changedLines(f.saved, f.text), words: describeChanges(readSettings(f.saved || '{}') ?? {}, readSettings(f.text) ?? {}) })));
+  const words = files.flatMap((f) => (f.words.length > 0 ? f.words : [`Only how “${f.path}” is written changes, such as its comments.`]));
   useEffect(() => ref.current?.showModal(), []);
   return (
     <dialog ref={ref} className="media" onClose={onClose} aria-label="Save the settings">
@@ -374,8 +385,12 @@ function SaveDialog({ changed, onSave, onReload, onClose }: { changed: Array<{ p
         }}
       >
         <h2>Save the settings</h2>
-        <p className="hint">These lines change, for everyone who works on this site, also in VS Code.</p>
-        {files.map((f) => <div key={f.path} className="stack tight">{files.length > 1 && <p className="page-path">{f.path}</p>}<Diff lines={f.lines} /></div>)}
+        <ul className="changed bullets" aria-label="What changes">{words.map((w, i) => <li key={i}>{w}</li>)}</ul>
+        <p className="hint">This is for everyone who works on this site, also in VS Code.</p>
+        <details>
+          <summary>Show details</summary>
+          <div className="stack">{files.map((f) => <div key={f.path} className="stack tight"><p className="page-path">{f.path}</p><Diff lines={f.lines} /></div>)}</div>
+        </details>
         {error && (
           <div className="notice bad" role="alert">
             {error.status === 409 ? 'Someone else changed the settings since you opened them. Load them again to continue from their version.' : error.message}

@@ -103,7 +103,7 @@ export function emptyValue(schema: Schema | undefined): unknown {
     return structuredClone(schema.default);
   }
   switch (typeOf(schema)) {
-    case 'object': return {};
+    case 'object': return Object.fromEntries(Object.entries(schema?.properties ?? {}).flatMap(([k, s]) => (s?.default === undefined ? [] : [[k, structuredClone(s.default)]])));
     case 'array': return [];
     default: return undefined;
   }

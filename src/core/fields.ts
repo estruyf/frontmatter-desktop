@@ -6,7 +6,17 @@ const EDITABLE = new Set([
   'string', 'number', 'datetime', 'boolean', 'image', 'choice', 'tags', 'categories',
   'draft', 'taxonomy', 'fields', 'list', 'slug', 'json', 'block', 'file', 'dataFile', 'contentRelationship', 'customField',
 ]);
-export const isEditableType = (f: Field) => EDITABLE.has(f.type) && f.editable !== false;
+export const isEditableType = (f: Field) => EDITABLE.has(f.type);
+
+/** A list of groups that all have the same fields, which are in the field itself. */
+export const isOwnList = (f: Field) => f.type === 'block' && Array.isArray(f.fields) && [f.fieldGroup ?? []].flat().length === 0;
+
+/** The fields of one thing in a list of blocks or groups. Undefined when the settings don't say. */
+export function fieldsOfItem(field: Field, item: FrontMatterData, config: SiteConfig): Field[] | undefined {
+  const group = config.fieldGroups.find((g) => g.id === item.fieldGroup);
+  const fields = group ? group.fields : isOwnList(field) ? field.fields : undefined;
+  return fields && expandFields(fields, config);
+}
 
 /** Same order of precedence as ArticleHelper.getContentType in the extension. */
 export function contentTypeFor(data: FrontMatterData, path: string, config: SiteConfig): ContentType {
@@ -91,6 +101,7 @@ export function asList(value: unknown): string[] {
 
 /** Titles of required fields that are visible and empty. */
 export function missingRequired(fields: Field[], data: FrontMatterData): string[] {
+  const title = (f: Field) => f.title || f.name;
   return fields.flatMap((f) => {
     if (!isVisible(f, data, fields) || !isEditableType(f)) {
       return [];
@@ -98,7 +109,10 @@ export function missingRequired(fields: Field[], data: FrontMatterData): string[
     if (f.type === 'fields') {
       return missingRequired(f.fields ?? [], (data[f.name] as FrontMatterData) ?? {});
     }
-    return f.required && f.type !== 'boolean' && isEmpty(data[f.name]) ? [f.title || f.name] : [];
+    if (isOwnList(f) && Array.isArray(data[f.name]) && !isEmpty(data[f.name])) {
+      return (data[f.name] as unknown[]).flatMap((item, i) => (item && typeof item === 'object' ? missingRequired(f.fields!, item as FrontMatterData).map((t) => `${title(f)} ${i + 1} → ${t}`) : []));
+    }
+    return f.required && f.type !== 'boolean' && isEmpty(data[f.name]) ? [title(f)] : [];
   });
 }
 

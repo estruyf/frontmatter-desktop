@@ -37,6 +37,7 @@ import { restoreDraft, useRecovery } from './recovery';
 import { SaveDialog } from './SaveDialog';
 import { ScriptRun } from './ScriptRun';
 import { setAt } from '../core/jsonc';
+import { NonceContext } from './nonce';
 import { afterSave, baseOf, type Draft, draftText, freshDraft, isDirty, openPage, type Saved, store, stored } from './site';
 import { type OpenSettings, PANELS, SettingsView } from './SettingsView';
 import { SetupView } from './SetupView';
@@ -50,6 +51,8 @@ import { answerOf, useReview } from './review';
 import { ReviewsView, useReviews } from './ReviewsView';
 import { type Choice, changesOf, count, EVERYTHING, told } from './sync';
 import { InsightsView } from './InsightsView';
+import { pageCount } from './LinkedFrom';
+import { SiteCheckView } from './SiteCheckView';
 import { add, nextTo, NO_TABS, only, rename, step, type Tabs } from './tabs';
 import { TaxonomyView } from './TaxonomyView';
 import { Translate } from './Translate';
@@ -667,7 +670,7 @@ export function App({ nonce, user, extended }: { nonce: string; user: string; ex
     }
   };
   /** A page has another name, or is in another folder. */
-  const moved = async (moves: Move[]) => {
+  const moved = async (moves: Move[], changed: string[] = []) => {
     const key = recentKey(user, repo);
     const at = (path: string) => moves.reduce((p, { from, to }) => afterMove(p, from, to), path);
     store(key, stored<string[]>(key, []).map(at));
@@ -678,7 +681,7 @@ export function App({ nonce, user, extended }: { nonce: string; user: string; ex
       go({ repo, branch, file: at(file) });
     }
     await received(site!);
-    setPublished(`It is now ${moves.at(-1)!.to}.`);
+    setPublished(`It is now ${moves.at(-1)!.to}.${changed.length > 0 ? ` The links in ${pageCount(changed.length)} follow.` : ''}`);
   };
   /** Back to the branch the site is made from: every file can be another one there. */
   const toBase = async (from: Site) => {
@@ -768,6 +771,7 @@ export function App({ nonce, user, extended }: { nonce: string; user: string; ex
 
   return (
     <AiProvider>
+    <NonceContext value={nonce}>
     <Extensions site={checked === place ? site : null} nonce={nonce} extended={extended}>
     <div className={`app ${site ? 'with-sidebar' : ''} ${rail ? 'rail' : ''} ${around ? 'around' : ''}`} onClickCapture={(e) => {
       asksTab.current = isMac() ? e.metaKey : e.ctrlKey;
@@ -981,6 +985,8 @@ export function App({ nonce, user, extended }: { nonce: string; user: string; ex
           onSettings={() => (setSettings(null), onSettings())} toSettings={unsavedSettings ? () => go({ repo, branch, view: 'settings' }) : undefined} />
       ) : view === 'insights' ? (
         <InsightsView site={site} pages={pages} year={route.year} onYear={(year) => go({ repo, branch, view: 'insights', year })} onOpen={openFile} />
+      ) : view === 'check' ? (
+        <SiteCheckView site={site} unsaved={unsavedPages} onOpen={openFile} />
       ) : view === 'settings' ? (
         <SettingsView site={site} open={settings} setOpen={setSettings} onSnippets={() => go({ repo, branch, view: 'snippets' })} panel={route.panel} onPanel={(panel) => go({ repo, branch, view: 'settings', panel })} onSaved={onSettings} nonce={nonce}
           app={<AppSettings looks={looks} onLooks={changeLooks} onStart={(id) => setSite((s) => s && ({ ...s, local: { ...s.local, first: s.repo === id } }))} />} />
@@ -1031,6 +1037,8 @@ export function App({ nonce, user, extended }: { nonce: string; user: string; ex
             setSite((s) => s && { ...s, pins });
           }}
           onMoved={moved}
+          onSettings={() => (setSettings(null), onSettings())}
+          settingsWait={unsavedSettings}
           onSaved={onSaved}
           onChanged={setPublished}
           onDeleted={(files) => {
@@ -1101,6 +1109,7 @@ export function App({ nonce, user, extended }: { nonce: string; user: string; ex
       </div>
     </div>
     </Extensions>
+    </NonceContext>
     </AiProvider>
   );
 }

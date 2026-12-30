@@ -1,17 +1,16 @@
 // How a page and its page type differ: fields the page doesn't have, and fields only the page has.
 
 import { useMemo, useState } from 'react';
-import { sourcesOf } from '../core/dataForm';
 import type { Fit } from '../core/fits';
 import { contentTypeFor } from '../core/fields';
 import { fieldsFromPages, titleFor } from '../core/infer';
 import { addToType } from '../core/typeFields';
 import type { FrontMatterData, Site } from '../core/types';
-import { type ApiError, getSettings, saveSettings } from './api';
+import { changeSettings } from './changeSettings';
 import { Confirm } from './Confirm';
 import { summarise } from './ContentList';
 
-const KINDS: Record<string, string> = { string: 'Text', number: 'Number', datetime: 'Date', boolean: 'Yes or no', image: 'Picture', tags: 'Tags', categories: 'Categories', list: 'List', fields: 'Group of fields', draft: 'Draft' };
+const KINDS: Record<string, string> = { string: 'Text', number: 'Number', datetime: 'Date', boolean: 'Yes or no', image: 'Picture', tags: 'Tags', categories: 'Categories', list: 'List', fields: 'Group of fields', block: 'List of groups', draft: 'Draft' };
 
 interface Props {
   site: Site;
@@ -96,22 +95,10 @@ export function AddToType({ site, fit, data, onSettings, waiting, onClose }: Add
       title={`Add to the page type “${fit.type.name}”`} action="Add" onClose={onClose}
       onConfirm={async () => {
         const chosen = possible.filter((f) => !without.includes(f.name)).map((f) => f.field!);
-        if (waiting) {
-          throw new Error('You have changes under Site settings that are not saved. Save those first.');
-        }
         if (chosen.length === 0) {
           throw new Error('Choose a field first.');
         }
-        // Read again, so that a change someone made in the meantime is not undone.
-        const now = await getSettings(site);
-        try {
-          for (const { path, text } of addToType(sourcesOf(now), fit.type.name, chosen)) {
-            await saveSettings(site, { path, sha: path === now.path ? now.sha : now.others!.find((o) => o.path === path)!.sha }, text);
-            await onSettings(path, text);
-          }
-        } catch (e) {
-          throw (e as ApiError).status === 409 ? new Error('Someone changed the settings at the same time. Try it again.') : e;
-        }
+        await changeSettings(site, waiting, onSettings, (sources) => addToType(sources, fit.type.name, chosen));
       }}
     >
       <p>Every page of this type gets a field for them. The pages themselves stay as they are.</p>

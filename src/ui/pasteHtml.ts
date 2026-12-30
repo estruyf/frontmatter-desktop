@@ -19,10 +19,10 @@ const BLOCK = /^(address|article|aside|blockquote|body|center|dd|details|div|dl|
 const nameOf = (node: Node) => (node.nodeType === 1 ? (node as Element).localName : '');
 const isBlock = (node: Node) => BLOCK.test(nameOf(node));
 const styleOf = (el: Element) => (el.getAttribute('style') ?? '').toLowerCase();
-const isHidden = (el: Element) => SKIP.test(el.localName) || /display:\s*none|mso-list:\s*ignore/.test(styleOf(el));
+export const isHidden = (el: Element) => SKIP.test(el.localName) || /display:\s*none|mso-list:\s*ignore/.test(styleOf(el));
 
 /** An address a visitor can go to. Word and Docs also link to places inside the document. */
-function addressOf(given: string | null): string | undefined {
+export function addressOf(given: string | null): string | undefined {
   if (!given || !/^(https?:|mailto:|tel:)/i.test(given) || !URL.canParse(given)) {
     return undefined;
   }
@@ -34,7 +34,7 @@ function addressOf(given: string | null): string | undefined {
 /** An address that does not end the link it is in. */
 export const linkTarget = (url: string) => url.trim().replace(/[()\s<>]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
 
-function lookOf(el: Element, look: Look): Look {
+export function lookOf(el: Element, look: Look): Look {
   const [name, style] = [el.localName, styleOf(el)];
   const next = { ...look };
   const weight = /font-weight:\s*(\w+)/.exec(style)?.[1];

@@ -477,9 +477,12 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
       }
       case 'POST local/move': {
         const given = await body(req);
-        await (await project(given.repo)).move(String(given.from ?? ''), String(given.to ?? ''));
-        return { ok: true };
+        return (await project(given.repo)).move(String(given.from ?? ''), String(given.to ?? ''), given.links === true);
       }
+      case 'GET local/links-to':
+        return (await project(query.get('repo'))).linksTo(text(query.get('path')));
+      case 'GET local/texts':
+        return (await project(query.get('repo'))).allTexts();
       case 'POST local/media-meta': {
         const given = await body(req);
         const p = await project(given.repo);

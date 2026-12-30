@@ -1,7 +1,7 @@
 // The way around the app: where to write, what to reuse, and the site itself. At the bottom it
 // always says whether the site shows what is written here.
 
-import { CalendarDays, ChartColumn, ChevronsUpDown, Cloud, CloudUpload, Download, GitBranch, HardDrive, House, FileText, GitPullRequest, Image, ListTree, MessageSquareText, MonitorPlay, PanelLeftClose, PanelLeftOpen, Plus, RefreshCw, Save, Search, Settings, SlidersHorizontal, Tags, TextQuote } from 'lucide-react';
+import { CalendarDays, ChartColumn, ChevronsUpDown, Cloud, CloudUpload, Download, GitBranch, HardDrive, House, FileText, GitPullRequest, Image, ListChecks, ListTree, MessageSquareText, MonitorPlay, PanelLeftClose, PanelLeftOpen, Plus, RefreshCw, Save, Search, Settings, SlidersHorizontal, Tags, TextQuote } from 'lucide-react';
 import { type ReactNode, useEffect, useState, useSyncExternalStore } from 'react';
 import type { Site } from '../core/types';
 import { openFeedback } from './Feedback';
@@ -19,6 +19,7 @@ export const SCREENS = [
   ['data', 'Site data', ListTree, 'Reuse'],
   ['reviews', 'Reviews', GitPullRequest, 'Your site'],
   ['site', 'Preview', MonitorPlay, 'Your site'],
+  ['check', 'Site check', ListChecks, 'Your site'],
   ['insights', 'Insights', ChartColumn, 'Your site'],
   ['settings', 'Site settings', SlidersHorizontal, 'Your site'],
 ] as const;

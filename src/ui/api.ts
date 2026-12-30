@@ -94,7 +94,12 @@ export const pickFolder = () => post<{ folder: string | null }>('/api/local/pick
 /** Ask for a file or folder of the site. The answer is its path in the site. */
 export const choosePath = (ref: Ref, kind: 'file' | 'folder', from: string, extensions?: string[]) => post<{ path: string | null }>('/api/local/choose', { ...place(ref), kind, from, extensions });
 /** Rename or move a page's file, or the folder it is the index of. */
-export const movePage = (ref: Ref, from: string, to: string) => post<{ ok: true }>('/api/local/move', { ...place(ref), from, to });
+/** `links`: the links to it follow. `changed` are the files that were changed for that. */
+export const movePage = (ref: Ref, from: string, to: string, links = false) => post<{ changed: string[] }>('/api/local/move', { ...place(ref), from, to, links });
+/** The pages and data files that link to a page. */
+export const getLinksTo = (ref: Ref, path: string) => call<Array<{ path: string; count: number }>>(`/api/local/links-to?${query(ref, { path })}`);
+/** The whole text of every page. */
+export const getTexts = (ref: Ref) => call<Record<string, string>>(`/api/local/texts?${query(ref)}`);
 /** Take the title, alt text and caption of an image over to another one. */
 export const copyMediaMeta = (ref: Ref, from: string, to: string) => post<{ ok: true }>('/api/local/media-meta', { ...place(ref), from, to });
 export const setMediaMeta = (ref: Ref, path: string, meta: MediaMeta) => post<{ ok: true }>('/api/local/media-meta', { ...place(ref), path, meta });

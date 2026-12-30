@@ -66,6 +66,21 @@ export function frontMatterHead(text: string): string {
   return p.bom + p.open + p.raw + p.close;
 }
 
+/** What is between the lines around the front matter, to change by hand. `fence`: those lines, and
+ *  `offset`: where it starts. A page without front matter gets that of YAML. */
+export function frontMatterInside(text: string): { text: string; fence: string; offset: number; there: boolean } {
+  const p = split(text);
+  const there = p.open !== '';
+  return { text: p.raw.replace(/\r?\n$/, ''), fence: there ? p.open.trimEnd() : '---', offset: p.bom.length + p.open.length, there };
+}
+
+/** The file with other text there. The text of the page stays exactly as it is. */
+export function withInside(text: string, inside: string): string {
+  const p = split(text);
+  const raw = inside && `${inside}\n`;
+  return p.open ? p.bom + p.open + raw + p.close + p.body : raw ? `${p.bom}---\n${raw}---\n${p.body}` : text;
+}
+
 export function parseFile(text: string): Parsed {
   const p = split(text);
   const body = p.body.replace(/\r\n/g, '\n');
@@ -80,7 +95,7 @@ export function parseFile(text: string): Parsed {
       return locked('This type of front matter is not supported here.');
     case 'toml':
       try {
-        return locked('This file has TOML front matter. Its fields can only be changed in the raw file.', parseToml(p.raw));
+        return locked('This file has TOML front matter. Its fields can only be changed under Raw.', parseToml(p.raw));
       } catch {
         return locked('The TOML front matter in this file has an error.');
       }

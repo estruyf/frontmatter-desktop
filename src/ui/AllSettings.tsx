@@ -4,6 +4,7 @@ import { IMAGE_RULES, IMAGE_SIZES } from '../core/imageRules';
 import { readJsonc, setTextAt, textAt, setAt } from '../core/jsonc';
 import { Select, Switch, Text } from './Form';
 import { originOf, unlessUsual } from '../core/settings';
+import { nameOfSetting, onlyInVSCode } from '../core/settingNames';
 import { useTyped } from './typed';
 import type { PanelProps } from './TypesEditor';
 
@@ -24,23 +25,17 @@ const OWN: Record<string, string> = {
   'frontMatter.content.pageFolders': 'Folders',
   'frontMatter.content.snippets': 'Snippets',
   'frontMatter.content.i18n': 'Languages',
+  'frontMatter.taxonomy.fieldGroups': 'Blocks',
   'frontMatter.media.contentTypes': 'Image details',
 };
-/** Settings the VS Code extension does not have, by what they are and where they are changed. */
-const ONLY_HERE: Record<string, { title: string; panel: string }> = {
-  'frontMatter.git.review': { title: 'Someone looks at changes before they are online', panel: 'Reviews' },
-  [`frontMatter.${IMAGE_RULES}`]: { title: 'What happens to an image that is added', panel: 'Basics' },
-  [`frontMatter.${IMAGE_SIZES}`]: { title: 'Sizes to choose from when an image is resized', panel: 'Basics' },
-  [`frontMatter.${CARD.scripts}`]: { title: 'Buttons on the cards of pages', panel: 'Cards' },
+/** Settings the VS Code extension does not have, and where they are changed. */
+const ONLY_HERE: Record<string, string> = {
+  'frontMatter.git.review': 'Reviews',
+  [`frontMatter.${IMAGE_RULES}`]: 'Images',
+  [`frontMatter.${IMAGE_SIZES}`]: 'Images',
+  [`frontMatter.${CARD.scripts}`]: 'Cards',
 };
 const GROUPS: Record<string, string> = { 'Site preview': 'Preview', ContentHealth: 'Content health', Global: 'General', File: 'Files' };
-/** `frontMatter.content.autoUpdateDate` → "Content: auto update date". */
-const titleOf = (key: string) => {
-  const parts = key.replace(/^frontMatter\./, '').split('.');
-  const words = (parts.pop() ?? '').replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/^./, (c) => c.toUpperCase()).replace(/ ([A-Z])(?![A-Z])/g, (_, c: string) => ` ${c.toLowerCase()}`);
-  const before = parts.join(' ').replace(/([a-z0-9])([A-Z])/g, (_, a: string, b: string) => `${a} ${b.toLowerCase()}`);
-  return before ? `${before.replace(/^./, (c) => c.toUpperCase())}: ${words.toLowerCase()}` : words;
-};
 const show = (value: unknown) => (typeof value === 'string' ? value : JSON.stringify(value));
 
 /** Every setting the VS Code extension knows, with a control that fits its kind. A change
@@ -48,6 +43,7 @@ const show = (value: unknown) => (typeof value === 'string' ? value : JSON.strin
 export function AllSettings({ sources, file, disabled, onEdit, search, onPanel }: PanelProps & { search: string; onPanel: (label: string) => void }) {
   const [schema, setSchema] = useState<Setting[] | null>(null);
   const [onlySet, setOnlySet] = useState(false);
+  const [alsoVSCode, setAlsoVSCode] = useState(false);
   // Large, and only needed on this screen.
   useEffect(() => void import('../core/settings-schema.json').then((m) => setSchema(m.default.settings as Setting[])), []);
 
@@ -61,16 +57,20 @@ export function AllSettings({ sources, file, disabled, onEdit, search, onPanel }
   // Settings of older versions, or of something else: shown, and never thrown away.
   const unknown = [...new Set(sources.flatMap((s) => Object.keys(s.raw)))].filter((k) => !known.has(k) && !(k in ONLY_HERE) && k !== '$schema' && k !== 'frontMatter.extends').sort();
   const words = search.toLowerCase().split(/\s+/).filter(Boolean);
-  const onlyHere = Object.keys(ONLY_HERE).filter((k) => origin(k) && words.every((w) => `${k} ${ONLY_HERE[k].title}`.toLowerCase().includes(w)));
-  const matches = (s: Setting) => words.every((w) => `${s.key} ${s.description} ${titleOf(s.key)}`.toLowerCase().includes(w)) && (!onlySet || !!origin(s.key));
-  const shown = schema.filter(matches);
+  const onlyHere = Object.keys(ONLY_HERE).filter((k) => origin(k) && words.every((w) => `${k} ${nameOfSetting(k)}`.toLowerCase().includes(w)));
+  const matches = (s: Setting) => words.every((w) => `${s.key} ${s.description} ${nameOfSetting(s.key)}`.toLowerCase().includes(w)) && (!onlySet || !!origin(s.key));
+  // What does nothing here is out of the way, but someone who looks for it finds it.
+  const away = (s: Setting) => !alsoVSCode && words.length === 0 && onlyInVSCode(s.key);
+  const hidden = schema.filter((s) => matches(s) && away(s)).length;
+  const shown = schema.filter((s) => matches(s) && !away(s));
   const groups = [...new Set(shown.map((s) => s.group))].sort((a, b) => Number(a === 'Other') - Number(b === 'Other'));
 
   return (
     <div className="stack all-settings">
-      <div className="row">
+      <div className="row wrap">
         <label className="switch"><input type="checkbox" role="switch" checked={onlySet} onChange={(e) => setOnlySet(e.target.checked)} /><span>Only what this site sets</span></label>
-        <span className="hint" role="status">{shown.length} of {schema.length}</span>
+        <label className="switch"><input type="checkbox" role="switch" checked={alsoVSCode} onChange={(e) => setAlsoVSCode(e.target.checked)} /><span>Also what only VS Code uses</span></label>
+        <span className="hint" role="status">{shown.length} {shown.length === 1 ? 'setting' : 'settings'}{hidden > 0 && `, and ${hidden} only for VS Code`}</span>
       </div>
       {groups.map((group) => (
         <section key={group} className="sheet entry stack" aria-label={GROUPS[group] ?? group}>
@@ -83,11 +83,12 @@ export function AllSettings({ sources, file, disabled, onEdit, search, onPanel }
             return (
               <div key={s.key} className={`setting ${from ? 'set' : ''}`} role="group" aria-label={s.key}>
                 {OWN[s.key] ? (
-                  <div className="field"><span className="label">{titleOf(s.key)}</span><p className="hint">{s.description} <button type="button" className="link" onClick={() => onPanel(OWN[s.key])}>Change this under “{OWN[s.key]}”</button></p></div>
+                  <div className="field"><span className="label">{nameOfSetting(s.key)}</span><p className="hint">{s.description} <button type="button" className="link" onClick={() => onPanel(OWN[s.key])}>Change this under “{OWN[s.key]}”</button></p></div>
                 ) : (
                   <Control setting={s} value={value} source={from && textAt(from.text, [s.key])} disabled={disabled} onChange={(next) => set(s.kind === 'boolean' ? unlessUsual(sources, s.key, next, s.default) : next)} onText={(next) => write(s.key, next, target)} />
                 )}
                 <p className="hint setting-from">
+                  {onlyInVSCode(s.key) && <span className="only-code">Only in VS Code</span>}
                   <code>{s.key}</code>
                   {from ? <> · in {from.path} <button type="button" className="link" disabled={disabled} onClick={() => set(undefined)}>Remove</button></> : s.default !== undefined && s.default !== '' && !(Array.isArray(s.default) && s.default.length === 0) && <> · when not set: {show(s.default)}</>}
                 </p>
@@ -102,7 +103,7 @@ export function AllSettings({ sources, file, disabled, onEdit, search, onPanel }
           <h2>Only in this app</h2>
           <p className="hint">The Front Matter extension for VS Code does not use these.</p>
           {onlyHere.map((key) => {
-            const [{ title, panel }, from] = [ONLY_HERE[key], origin(key)!];
+            const [title, panel, from] = [nameOfSetting(key), ONLY_HERE[key], origin(key)!];
             return (
               <div key={key} className="setting set" role="group" aria-label={key}>
                 <div className="field"><span className="label">{title}</span><p className="hint"><button type="button" className="link" onClick={() => onPanel(panel)}>Change this under “{panel}”</button></p></div>
@@ -142,7 +143,7 @@ const PATHS: Record<string, NonNullable<Parameters<typeof Text>[0]['pick']>> = {
 };
 
 function Control({ setting: s, value, source, disabled, onChange, onText }: { setting: Setting; value: unknown; source?: string; disabled: boolean; onChange: (value: unknown) => void; onText: (text: string | undefined) => void }) {
-  const label = titleOf(s.key);
+  const label = nameOfSetting(s.key);
   const fallback = s.default;
   // A value of another kind than expected, such as a list where a text should be: as it is.
   const fits = value === undefined || (s.kind === 'boolean' ? typeof value === 'boolean' : s.kind === 'number' ? typeof value === 'number' : s.kind === 'string' || s.kind === 'choice' ? typeof value === 'string' : s.kind === 'texts' ? Array.isArray(value) && value.every((v) => typeof v === 'string') : true);
