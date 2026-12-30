@@ -252,7 +252,6 @@ export function buildConfig(configPath: string, files: Record<string, string>, d
     postScripts: scripts(array(get('custom.scripts')), true).filter((s) => s.id && s.type === 'content'),
     templatesFolder: get<boolean>('templates.enabled') === false ? '' : join(root, stripWorkspace(get<string>('templates.folder') || '.frontmatter/templates')) ?? '',
     mediaTypes: mediaTypes(array(get('media.contentTypes'))),
-    imageRules: imageRules(get(IMAGE_RULES)),
     notices,
   };
 }
