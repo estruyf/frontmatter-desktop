@@ -1,8 +1,10 @@
-import { type PointerEvent, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { type Box, fitBox, LEAST } from '../core/imageRules';
 import { uploadPath } from '../core/media';
 import { basename, dirname, extname } from '../core/paths';
 import type { FileChange, Site } from '../core/types';
 import { assetUrl, saveFiles } from './api';
+import { CropArea } from './CropArea';
 import { checkUpload } from './images';
 import { mediaIndex, type Saved } from './site';
 
@@ -11,20 +13,6 @@ const TYPES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpe
 export const canCrop = (path: string) => extname(path) in TYPES;
 
 const SHAPES = [['Any shape', 0], ['Wide (16:9)', 16 / 9], ['For sharing (1200 × 630)', 1200 / 630], ['Photo (4:3)', 4 / 3], ['Square', 1]] as const;
-interface Box { x: number; y: number; w: number; h: number }
-const LEAST = 16;
-
-/** Keep a box in the picture, and in its shape. */
-export function fitBox(box: Box, width: number, height: number, shape: number): Box {
-  let w = Math.min(width, Math.max(LEAST, box.w));
-  let h = shape ? w / shape : Math.min(height, Math.max(LEAST, box.h));
-  if (h > height) {
-    h = height;
-    w = shape ? h * shape : w;
-  }
-  const [x, y] = [Math.min(width - w, Math.max(0, box.x)), Math.min(height - h, Math.max(0, box.y))];
-  return { x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) };
-}
 
 /** Cut a picture, and make it smaller. */
 export function CropDialog({ site, path, onSaved, onClose }: { site: Site; path: string; onSaved: Saved; onClose: (saved?: string) => void }) {
@@ -37,31 +25,10 @@ export function CropDialog({ site, path, onSaved, onClose }: { site: Site; path:
   const [copy, setCopy] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const drag = useRef<{ how: 'move' | 'size'; x: number; y: number; from: Box } | null>(null);
   useEffect(() => ref.current?.showModal(), []);
   const index = mediaIndex(site);
 
-  const place = (e: PointerEvent) => {
-    const r = picture.current!.getBoundingClientRect();
-    return { x: ((e.clientX - r.left) / r.width) * size!.w, y: ((e.clientY - r.top) / r.height) * size!.h };
-  };
   const fit = (b: Box, s = shape) => setBox(fitBox(b, size!.w, size!.h, s));
-  const start = (how: 'move' | 'size') => (e: PointerEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    e.currentTarget.setPointerCapture(e.pointerId);
-    drag.current = { how, ...place(e), from: box };
-  };
-  const move = (e: PointerEvent) => {
-    const d = drag.current;
-    if (!d) {
-      return;
-    }
-    const at = place(e);
-    const [dx, dy] = [at.x - d.x, at.y - d.y];
-    fit(d.how === 'move' ? { ...d.from, x: d.from.x + dx, y: d.from.y + dy } : { ...d.from, w: Math.min(size!.w - d.from.x, d.from.w + dx), h: Math.min(size!.h - d.from.y, d.from.h + dy) });
-  };
-  const stop = () => (drag.current = null);
 
   const limit = Math.round(Number(widest)) || 0;
   const out = limit > 0 && limit < box.w ? { w: limit, h: Math.max(1, Math.round((box.h * limit) / box.w)) } : { w: box.w, h: box.h };
@@ -93,49 +60,23 @@ export function CropDialog({ site, path, onSaved, onClose }: { site: Site; path:
       setBusy(false);
     }
   };
-  const percent = (n: number, of: number) => `${(n / of) * 100}%`;
   return (
     <dialog ref={ref} className="media crop" onClose={() => onClose()} aria-label={`Crop ${basename(path)}`}>
       <form className="stack" onSubmit={(e) => (e.preventDefault(), void save())}>
         <h2>Crop {basename(path)}</h2>
-        <div className="crop-area">
-          <div onPointerMove={move} onPointerUp={stop} onPointerCancel={stop}>
-            <img
-              ref={picture}
-              src={assetUrl(site, path, index.get(path)!)}
-              alt=""
-              draggable={false}
-              onError={() => setError('This image could not be opened.')}
-              onLoad={(e) => {
-                const { naturalWidth: w, naturalHeight: h } = e.currentTarget;
-                setSize({ w, h });
-                setBox({ x: 0, y: 0, w, h });
-              }}
-            />
-            {size && (
-              <div
-                className="crop-box"
-                role="group"
-                tabIndex={0}
-                aria-label="The part to keep. Move it with the arrow keys, and change its size with Shift and the arrow keys."
-                style={{ left: percent(box.x, size.w), top: percent(box.y, size.h), width: percent(box.w, size.w), height: percent(box.h, size.h) }}
-                onPointerDown={start('move')}
-                onKeyDown={(e) => {
-                  const by = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
-                  if (by) {
-                    e.preventDefault();
-                    const step = Math.max(1, Math.round(size.w / 100));
-                    const [dx, dy] = by.map((n) => n * step);
-                    // With a shape, the height follows the width.
-                    fit(e.shiftKey ? { ...box, w: box.w + (shape ? dx || dy : dx), h: box.h + dy } : { ...box, x: box.x + dx, y: box.y + dy });
-                  }
-                }}
-              >
-                <span className="crop-handle" onPointerDown={start('size')} />
-              </div>
-            )}
-          </div>
-        </div>
+        <CropArea
+          src={assetUrl(site, path, index.get(path)!)}
+          picture={picture}
+          size={size}
+          box={box}
+          shape={shape}
+          onError={() => setError('This image could not be opened.')}
+          onSize={({ w, h }) => {
+            setSize({ w, h });
+            setBox({ x: 0, y: 0, w, h });
+          }}
+          onBox={setBox}
+        />
         <div className="pair">
           <label className="field">
             Shape

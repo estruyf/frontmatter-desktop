@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react';
-import { FALLBACK, isAnimated, nameAs, sizeWithin, writtenAs } from '../core/imageRules';
+import { type Box, FALLBACK, type ImageSize, isAnimated, middlePart, nameAs, sizeOfPart, sizeWithin, USUAL_QUALITY, writtenAs } from '../core/imageRules';
 import type { MediaMeta, SiteConfig } from '../core/types';
 import { isImage, isUploadable } from '../core/paths';
 
@@ -22,8 +22,8 @@ export interface Picked {
 export interface Images {
   /** Something an <img> can show, or null when the value points nowhere. */
   urlFor: (value: string) => string | null;
-  /** Pick or upload an image, or any media file when `all` is set. */
-  choose: (done: (picked: Picked) => void, all?: boolean) => void;
+  /** Pick or upload an image, or any media file when `all` is set. With a size, an added image gets that size. */
+  choose: (done: (picked: Picked) => void, all?: boolean, size?: ImageSize) => void;
   add: (file: File, folder?: string) => Promise<Picked>;
 }
 export const ImagesContext = createContext<Images | null>(null);
@@ -35,12 +35,31 @@ export const ACCEPT = `${ACCEPT_IMAGES},video/mp4,video/webm,.mp3,.m4a,.aac,.ogg
 /** The most an image can be in one save. */
 const LARGEST = 8_000_000;
 
+const moves = async (file: File) => isAnimated(new Uint8Array(await file.arrayBuffer()));
+
+/** Whether someone has to say which part of an image to keep, because it has another shape than the field asks for. */
+export async function hasToBeCut(file: File, { width, height }: ImageSize): Promise<boolean> {
+  if (!width || !height || !writtenAs(file.name, FALLBACK) || (await moves(file))) {
+    return false;
+  }
+  try {
+    const picture = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    const { w, h } = middlePart(picture.width, picture.height, { width, height });
+    const cut = w < picture.width * 0.99 || h < picture.height * 0.99;
+    picture.close();
+    return cut;
+  } catch {
+    return false;
+  }
+}
+
 /** An image as the site wants it: not larger than its rules say, and as WebP when they say so.
- *  Without rules it stays as it is, unless it is too large to add at all. */
-export async function prepareImage(file: File, config: Pick<SiteConfig, 'imageRules'>): Promise<File> {
-  const rules = config.imageRules ?? (file.size > LARGEST ? FALLBACK : undefined);
+ *  Without rules it stays as it is, unless it is too large to add at all.
+ *  The size of a field goes before that of the site. `part` is what to keep, or else the middle. */
+export async function prepareImage(file: File, config: Pick<SiteConfig, 'imageRules'>, size?: ImageSize, part?: Box): Promise<File> {
+  const rules = config.imageRules ?? (file.size > LARGEST ? FALLBACK : size && { webp: false, quality: USUAL_QUALITY });
   const type = rules && writtenAs(file.name, rules);
-  if (!rules || !type || isAnimated(new Uint8Array(await file.arrayBuffer()))) {
+  if (!rules || !type || (await moves(file))) {
     return file;
   }
   let picture: ImageBitmap;
@@ -51,12 +70,17 @@ export async function prepareImage(file: File, config: Pick<SiteConfig, 'imageRu
     return file;
   }
   try {
-    const size = sizeWithin(picture.width, picture.height, rules);
+    const from = part ?? middlePart(picture.width, picture.height, size ?? {});
+    const to = size ? sizeOfPart(from, size) : sizeWithin(picture.width, picture.height, rules);
+    const changed = to.width !== picture.width || to.height !== picture.height;
+    if (!changed && !config.imageRules && file.size <= LARGEST) {
+      return file;
+    }
     const canvas = document.createElement('canvas');
-    [canvas.width, canvas.height] = [size.width, size.height];
+    [canvas.width, canvas.height] = [to.width, to.height];
     const context = canvas.getContext('2d')!;
     context.imageSmoothingQuality = 'high';
-    context.drawImage(picture, 0, 0, size.width, size.height);
+    context.drawImage(picture, from.x, from.y, from.w, from.h, 0, 0, to.width, to.height);
     const write = (as: string) => new Promise<Blob | null>((done) => canvas.toBlob(done, as, rules.quality / 100));
     let made = await write(type);
     if (made && made.type !== type) {
@@ -64,8 +88,7 @@ export async function prepareImage(file: File, config: Pick<SiteConfig, 'imageRu
       const own = writtenAs(file.name, { ...rules, webp: false })!;
       made = own === type ? null : await write(own);
     }
-    const smaller = size.width < picture.width || size.height < picture.height;
-    if (!made || (!smaller && made.size >= file.size)) {
+    if (!made || (!changed && made.size >= file.size)) {
       return file;
     }
     return new File([made], nameAs(file.name, made.type), { type: made.type, lastModified: file.lastModified });

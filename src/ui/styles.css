@@ -443,6 +443,7 @@ legend { padding: 0 6px; font-weight: 600; }
 .images figure { position: relative; width: 100%; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--sheet); }
 .images img { display: block; width: 100%; max-height: 200px; object-fit: contain; background: var(--paper); }
 .images figcaption { padding: 6px 34px 6px 10px; font: .8rem var(--mono); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.images .image-size { margin: 0; padding: 6px 10px 0; }
 .images figure button { position: absolute; right: 4px; bottom: 3px; }
 .missing { display: flex; align-items: center; justify-content: center; gap: 8px; height: 90px; color: var(--muted); }
 

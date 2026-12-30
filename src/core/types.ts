@@ -41,6 +41,8 @@ export interface Field {
   isPublishDate?: boolean;
   isModifiedDate?: boolean;
   isPreviewImage?: boolean;
+  /** For `image`, in pixels: what an added image is cut and made smaller to. Only this app reads it. */
+  imageSize?: { width?: number; height?: number };
   dateFormat?: string;
   numberOptions?: { isDecimal?: boolean; min?: number; max?: number; step?: number };
   when?: WhenClause;

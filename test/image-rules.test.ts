@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { imageRules, isAnimated, nameAs, sizeWithin, writtenAs } from '../src/core/imageRules';
+import { fitBox, hasSize, imageRules, imageSize, isAnimated, middlePart, nameAs, sizeOfPart, sizeText, sizeWithin, writtenAs } from '../src/core/imageRules';
 import { refuseSettings } from '../src/core/settings';
 
 describe('image rules', () => {
@@ -42,7 +42,33 @@ describe('image rules', () => {
     expect(isAnimated(webp(16))).toBe(false);
     expect(isAnimated(new Uint8Array())).toBe(false);
   });
+  it('reads the size of a field', () => {
+    expect(imageSize(undefined)).toBeUndefined();
+    expect(imageSize({ width: 0, height: 'x' })).toBeUndefined();
+    expect(imageSize({ width: '1200', height: 630 })).toEqual({ width: 1200, height: 630 });
+    expect(sizeText({ width: 1200, height: 630 })).toBe('1200 × 630');
+    expect(sizeText({ height: 630 })).toBe('630 pixels high');
+    expect(hasSize(1200, 900, { width: 1200 })).toBe(true);
+    expect(hasSize(1200, 900, { width: 1200, height: 630 })).toBe(false);
+  });
+  it('takes the middle of a picture, in the shape of the field', () => {
+    const cover = { width: 1200, height: 630 };
+    expect(middlePart(1600, 2400, cover)).toEqual({ x: 0, y: 780, w: 1600, h: 840 });
+    expect(middlePart(4000, 630, cover)).toEqual({ x: 1400, y: 0, w: 1200, h: 630 });
+    expect(middlePart(4000, 3000, { width: 1200 })).toEqual({ x: 0, y: 0, w: 4000, h: 3000 });
+  });
+  it('makes every part that is large enough exactly the size of the field', () => {
+    const cover = { width: 1200, height: 630 };
+    for (let w = 1200; w < 2600; w += 7) {
+      const { w: pw, h: ph } = fitBox({ x: 0, y: 0, w, h: 0 }, 3000, 3000, 1200 / 630);
+      expect(sizeOfPart({ w: pw, h: ph }, cover)).toEqual(cover);
+    }
+    expect(sizeOfPart({ w: 600, h: 315 }, cover)).toEqual({ width: 600, height: 315 });
+    expect(sizeOfPart({ w: 4000, h: 3000 }, { width: 1200 })).toEqual({ width: 1200, height: 900 });
+  });
   it('can be set in the hosted app', () => {
+    const type = (field: object) => JSON.stringify({ 'frontMatter.taxonomy.contentTypes': [{ name: 'post', fields: [{ name: 'cover', type: 'image', ...field }] }] });
+    expect(refuseSettings(type({}), type({ imageSize: { width: 1200, height: 630 } }))).toBeNull();
     expect(refuseSettings('{}', '{ "frontMatter.media.optimize": { "maxWidth": 1600 } }')).toBeNull();
   });
 });
