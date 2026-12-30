@@ -3659,6 +3659,7 @@ const scenarios = {
     await form.getByRole('alert').filter({ hasText: 'Something was added to it' }).waitFor();
     await page.getByRole('button', { name: /country-loaf|country loaf/i }).first().click();
     await file.getByText('Ten grams less water in the summer.').waitFor();
+    assert.ok(await form.getByRole('alert').filter({ hasText: 'Something was added to it' }).isVisible(), 'why it was not approved is still there with what was added');
     await form.getByRole('button', { name: 'Approve' }).click();
     await page.getByText('You approved it.').waitFor();
     await form.getByRole('button', { name: 'Merge into “main”…' }).click();

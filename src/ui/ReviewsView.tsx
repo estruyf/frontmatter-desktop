@@ -204,17 +204,18 @@ function OneReview({ site, which: { part, number }, reviews, onWhich, onMerged, 
   latest.current = site;
   const signedOut = reviews.list && reviews.list.tool !== 'ok';
 
-  const load = useCallback(async () => {
+  /** `after` something was done: what went wrong with that stays to be read. */
+  const load = useCallback(async (after = false) => {
     const mine = ++turn.current;
     try {
       const next = await getReviewDetail(latest.current, { part, number });
       if (turn.current === mine) {
         setFound(next);
-        setError('');
+        setError((now) => (after ? now : ''));
       }
     } catch (e) {
       if (turn.current === mine) {
-        setError((e as Error).message);
+        setError((now) => (after && now) || (e as Error).message);
       }
     }
   }, [part, number]);
@@ -286,7 +287,7 @@ function OneReview({ site, which: { part, number }, reviews, onWhich, onMerged, 
       setError((e as Error).message);
     } finally {
       // Also after a refusal: something can have been added.
-      await load().catch(() => {});
+      await load(true).catch(() => {});
       setBusy('');
       reviews.look();
     }
