@@ -2,22 +2,24 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Site } from '../core/types';
-import { getReviewSite, openReviewSite, stopReviewSite } from './api';
+import type { Together } from '../core/review';
+import { getReviewSite, openReviewSite, stopReviewSite, type Which } from './api';
 import { stored } from './site';
 import type { Running } from './SiteFrame';
 import type { Line, RunSettings, Status } from './workspace';
 
-type Answer = Status & { number: number; head: string };
+type Answer = Status & Which & { head: string };
 
 export interface ReviewSite extends Running {
   /** The version that runs. '' when none does. */
   head: string;
-  start: (head: string) => Promise<void>;
+  /** `together`: what is in the other repositories for it. */
+  start: (head: string, together: Together[]) => Promise<void>;
   stop: () => Promise<void>;
 }
 
 /** `watch`: someone looks at it. */
-export function useReviewSite(site: Site, number: number, watch: boolean): ReviewSite {
+export function useReviewSite(site: Site, { part, number }: Which, watch: boolean): ReviewSite {
   const [status, setStatus] = useState<Answer | null>(null);
   const [lines, setLines] = useState<Line[]>([]);
   const [error, setError] = useState('');
@@ -33,7 +35,7 @@ export function useReviewSite(site: Site, number: number, watch: boolean): Revie
     if (turn.current !== mine) {
       return;
     }
-    const here = next?.number === number ? next : null;
+    const here = next?.number === number && next.part === part ? next : null;
     setStatus(here);
     if (here) {
       last.current = here.last;
@@ -41,7 +43,7 @@ export function useReviewSite(site: Site, number: number, watch: boolean): Revie
         setLines((old) => [...old, ...here.lines.filter((l) => l.n > (old.at(-1)?.n ?? 0))].slice(-500));
       }
     }
-  }, [number]);
+  }, [part, number]);
   const busy = asking || status?.phase === 'installing' || status?.server.state === 'starting';
   useEffect(() => {
     let current = true;
@@ -66,13 +68,13 @@ export function useReviewSite(site: Site, number: number, watch: boolean): Revie
     setStatus(null);
     setError('');
   };
-  const start = async (head: string) => {
+  const start = async (head: string, together: Together[]) => {
     const { config, owner, repo } = latest.current;
     const settings = stored<RunSettings>(`run:${owner}/${repo}`, { start: '', prepare: '' });
     begin();
     setAsking(true);
     try {
-      await openReviewSite(latest.current, { number, head, root: config.root, start: settings.start || config.startCommand || '', prepare: settings.prepare, variables: settings.variables });
+      await openReviewSite(latest.current, { part, number, head, together, root: config.root, start: settings.start || config.startCommand || '', prepare: settings.prepare, variables: settings.variables });
       await look();
     } finally {
       setAsking(false);

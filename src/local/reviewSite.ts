@@ -7,8 +7,10 @@ import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeF
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { servePreview, Workspace } from '../../runner/server.mjs';
+import type { Together } from '../core/review';
+import { repositories } from './files';
 import { GitError, remoteOf, run } from './git';
-import type { Tools } from './review';
+import { placesFor, type Tools, usedBy } from './review';
 import { headToRun } from './reviews';
 
 /** Nobody looked at it for this long, so nobody needs it. */
@@ -24,6 +26,7 @@ export interface RunSpec {
 }
 interface Copy {
   number: number;
+  part: string;
   head: string;
   dir: string;
   ws: Workspace;
@@ -89,6 +92,24 @@ export async function furnish(dir: string, from: string, root: string): Promise<
   }
 }
 
+/** One version of the site with its content folders. `given`: the version of each repository that
+ *  is in the review; the site itself is there in any case, and says which one the others are at. */
+export async function checkoutAll(dir: string, root: string, given: Map<string, string>): Promise<void> {
+  const head = given.get('')!;
+  await checkoutInto(dir, root, head);
+  for (const path of (await repositories(root)).filter(Boolean)) {
+    const [from, version] = [join(root, path), given.get(path) ?? (await usedBy(root, head, path))];
+    if (!version) {
+      continue;
+    }
+    if (!(await run(from, ['cat-file', '-e', `${version}^{commit}`])).ok) {
+      await git(from, 'fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--refmap=', await remoteOf(from), version);
+    }
+    await mkdir(join(dir, path), { recursive: true });
+    await checkoutInto(join(dir, path), from, version);
+  }
+}
+
 export class ReviewSites {
   private readonly copies = new Map<string, Copy>();
   private readonly timer = setInterval(() => {
@@ -100,11 +121,20 @@ export class ReviewSites {
   }, 60_000).unref();
 
   /** One for each site. It returns before the site runs: `status` tells how far it is. */
-  async open(id: string, from: string, number: number, head: string, spec: RunSpec, tools: Tools): Promise<void> {
-    await headToRun(from, number, head, tools);
+  async open(id: string, from: string, { part, number, head, together }: { part: string; number: number; head: string; together: Array<Pick<Together, 'part' | 'number' | 'head'>> }, spec: RunSpec, tools: Tools): Promise<void> {
+    const versions = new Map<string, string>();
+    for (const one of [...together, { part, number, head }]) {
+      await headToRun(from, one.number, one.head, tools, one.part);
+      versions.set(one.part, one.head);
+    }
+    if (!versions.has('')) {
+      // Only its content is in the review: the rest is as it is online.
+      const site = (await placesFor(from, tools)).at(-1)!;
+      versions.set('', await git(from, 'rev-parse', '--verify', `refs/remotes/${await remoteOf(from)}/${site.base}`));
+    }
     await this.stop(id);
     const dir = await mkdtemp(join(await realpath(tmpdir()), 'frontmatter-review-'));
-    const copy: Copy = { number, head, dir, ws: await servePreview(new Workspace(dir)), looked: Date.now(), gone: false };
+    const copy: Copy = { number, part, head, dir, ws: await servePreview(new Workspace(dir)), looked: Date.now(), gone: false };
     const other = this.copies.get(id);
     this.copies.set(id, copy);
     if (other) {
@@ -115,7 +145,7 @@ export class ReviewSites {
     copy.ws.log('runner', 'Making a copy of the site…');
     void (async () => {
       try {
-        await checkoutInto(dir, from, head);
+        await checkoutAll(dir, from, versions);
         await furnish(dir, from, spec.root);
         copy.ws.phase = 'ready';
         if (!copy.gone) {
@@ -137,7 +167,7 @@ export class ReviewSites {
       return null;
     }
     copy.looked = Date.now();
-    return { number: copy.number, head: copy.head, ...copy.ws.status(after) };
+    return { number: copy.number, part: copy.part, head: copy.head, ...copy.ws.status(after) };
   }
 
   async stop(id: string): Promise<void> {

@@ -10,9 +10,9 @@ import { folderFor } from '../core/config';
 import { contentTypeFor } from '../core/fields';
 import { parseFile } from '../core/frontmatter';
 import { basename, isImage, isMedia } from '../core/paths';
-import type { Remark, ReviewDetail, ReviewItem, ReviewList } from '../core/review';
+import { type ContentUse, type Remark, type ReviewDetail, reviewId, type ReviewItem, type ReviewList } from '../core/review';
 import type { FileComparison, Site } from '../core/types';
-import { answerReview, getReviewDetail, getReviewFile, getReviews, mergeReview, reviewAssetUrl } from './api';
+import { answerReview, getReviewDetail, getReviewFile, getReviews, mergeReview, reviewAssetUrl, pointToContent, type Which } from './api';
 import { Confirm } from './Confirm';
 import { summarise } from './ContentList';
 import { answerOf } from './review';
@@ -73,7 +73,7 @@ function Row({ item, onOpen }: { item: ReviewItem; onOpen: () => void }) {
   return (
     <li>
       <button type="button" onClick={onOpen}>
-        <span><strong>{item.title}</strong><span className="hint">#{item.number} by {item.mine ? 'you' : item.author || 'someone'}{item.updated && `, ${day(item.updated)}`}</span></span>
+        <span><strong>{item.title}</strong><span className="hint">#{item.number}{item.part && ` in “${item.part}”`} by {item.mine ? 'you' : item.author || 'someone'}{item.updated && `, ${day(item.updated)}`}</span></span>
         <span className="row wrap end">
           {item.checks === 'failing' && <span className="pill bad">A check went wrong</span>}
           {item.clash && <span className="pill bad">Clashes</span>}
@@ -88,18 +88,44 @@ interface Props {
   site: Site;
   reviews: Reviews;
   /** The one that is open. */
-  number: number | null;
-  onNumber: (number: number | null) => void;
+  which: Which | null;
+  onWhich: (which: Which | null) => void;
   /** Something went to the branch the site is made from. */
   onMerged: () => void;
   onSetUp: () => void;
 }
 
-export function ReviewsView({ number, ...props }: Props) {
-  return number ? <OneReview key={number} number={number} {...props} /> : <AllReviews {...props} />;
+export function ReviewsView({ which, ...props }: Props) {
+  return which ? <OneReview key={reviewId(which.part, which.number)} which={which} {...props} /> : <AllReviews {...props} />;
 }
 
-function AllReviews({ reviews: { list, error, look }, onNumber, onSetUp }: Omit<Props, 'number'>) {
+/** What came of pointing the site to new content. */
+const saidOf = (use: ContentUse) => (use.how === 'done' || use.how === 'same' ? 'The site uses the new content now. It shows it once it is built again.'
+  : use.how === 'review' ? 'The site does not take changes directly, so using the new content is a review of its own.' : `The site does not use the new content yet. ${use.problem ?? ''}`);
+
+/** Content that went in on GitHub itself: the site still has the version from before. */
+function NewContent({ site, of, onDone }: { site: Site; of: string[]; onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [use, setUse] = useState<ContentUse | null>(null);
+  const [error, setError] = useState('');
+  if (use && use.how !== 'failed') {
+    return <p className="notice" role="status">{saidOf(use)} {use.url && <a href={use.url} target="_blank" rel="noreferrer">Open it on GitHub</a>}</p>;
+  }
+  const point = () => {
+    setBusy(true);
+    setError('');
+    pointToContent(site).then((u) => (setUse(u), onDone()), (e: Error) => setError(e.message)).finally(() => setBusy(false));
+  };
+  return of.length === 0 ? null : (
+    <div className="notice" role="note">
+      There is new content in {of.map((p) => `“${p}”`).join(' and ')} that the site does not use yet.
+      <div className="row"><button type="button" className="button" disabled={busy || !site.canPush} onClick={point}>{busy ? 'One moment…' : 'Use the new content'}</button></div>
+      {(use || error) && <p role="alert">{use ? saidOf(use) : error}</p>}
+    </div>
+  );
+}
+
+function AllReviews({ site, reviews: { list, error, look }, onWhich, onSetUp, onMerged }: Omit<Props, 'which'>) {
   const items = list?.items ?? [];
   const groups = [
     ['Waiting for you', items.filter((r) => r.forMe)],
@@ -121,11 +147,12 @@ function AllReviews({ reviews: { list, error, look }, onNumber, onSetUp }: Omit<
         </div>
       )}
       {list?.problem && <p className="notice bad" role="alert">GitHub said: {list.problem}</p>}
+      <NewContent site={site} of={list?.behind ?? []} onDone={() => (look(), onMerged())} />
       {list?.tool === 'ok' && !list.problem && items.length === 0 && <p className="hint">There are no open reviews.</p>}
       {groups.map(([name, of]) => of.length > 0 && (
         <section key={name} aria-label={name}>
           <h2>{name}</h2>
-          <ul className="sheet review-rows">{of.map((r) => <Row key={r.number} item={r} onOpen={() => onNumber(r.number)} />)}</ul>
+          <ul className="sheet review-rows">{of.map((r) => <Row key={reviewId(r.part, r.number)} item={r} onOpen={() => onWhich(r)} />)}</ul>
         </section>
       ))}
     </main>
@@ -156,7 +183,7 @@ const Remarks = ({ of, label }: { of: Remark[]; label: string }) => (
 
 const isPage = (path: string) => /\.(md|mdx|markdown)$/i.test(path);
 
-function OneReview({ site, number, reviews, onNumber, onMerged, onSetUp }: Omit<Props, 'number'> & { number: number }) {
+function OneReview({ site, which: { part, number }, reviews, onWhich, onMerged, onSetUp }: Omit<Props, 'which'> & { which: Which }) {
   const [found, setFound] = useState<ReviewDetail | null>(null);
   const [error, setError] = useState('');
   const [said, setSaid] = useState('');
@@ -166,7 +193,7 @@ function OneReview({ site, number, reviews, onNumber, onMerged, onSetUp }: Omit<
   const [wanted, setWanted] = useState('');
   const [show, setShow] = useState<'changes' | 'text' | 'site'>('changes');
   const [starting, setStarting] = useState(false);
-  const running = useReviewSite(site, number, show === 'site');
+  const running = useReviewSite(site, { part, number }, show === 'site');
   const [page, setPage] = useState<{ path: string; file: FileComparison } | null>(null);
   const turn = useRef(0);
   const latest = useRef(site);
@@ -176,7 +203,7 @@ function OneReview({ site, number, reviews, onNumber, onMerged, onSetUp }: Omit<
   const load = useCallback(async () => {
     const mine = ++turn.current;
     try {
-      const next = await getReviewDetail(latest.current, number);
+      const next = await getReviewDetail(latest.current, { part, number });
       if (turn.current === mine) {
         setFound(next);
         setError('');
@@ -186,7 +213,7 @@ function OneReview({ site, number, reviews, onNumber, onMerged, onSetUp }: Omit<
         setError((e as Error).message);
       }
     }
-  }, [number]);
+  }, [part, number]);
   useEffect(() => {
     void load();
     return () => {
@@ -197,14 +224,14 @@ function OneReview({ site, number, reviews, onNumber, onMerged, onSetUp }: Omit<
   const [from, to] = [found?.from ?? '', found?.head ?? ''];
   const other = useMemo<OtherVersions>(() => ({
     read: async (path) => {
-      const file = await getReviewFile(latest.current, from, to, path);
+      const file = await getReviewFile(latest.current, part, from, to, path);
       setPage({ path, file });
       return file;
     },
-    picture: (path, which) => reviewAssetUrl(latest.current, which === 'before' ? from : to, path),
-  }), [from, to]);
+    picture: (path, which) => reviewAssetUrl(latest.current, part, which === 'before' ? from : to, path),
+  }), [part, from, to]);
 
-  const back = <button type="button" className="link review-back" onClick={() => onNumber(null)}><ArrowLeft size={14} aria-hidden /> All reviews</button>;
+  const back = <button type="button" className="link review-back" onClick={() => onWhich(null)}><ArrowLeft size={14} aria-hidden /> All reviews</button>;
   if (!found) {
     return (
       <main className="list reviews">
@@ -261,7 +288,7 @@ function OneReview({ site, number, reviews, onNumber, onMerged, onSetUp }: Omit<
     }
   };
   const answer = (kind: 'approved' | 'changes' | 'comment') => act(kind, async () => {
-    await answerReview(site, { number, head: found.head, answer: kind, text });
+    await answerReview(site, { part, number, head: found.head, answer: kind, text });
     setText('');
     return kind === 'approved' ? 'You approved it.' : kind === 'changes' ? 'You asked for changes.' : 'Your comment is on GitHub.';
   });
@@ -270,8 +297,13 @@ function OneReview({ site, number, reviews, onNumber, onMerged, onSetUp }: Omit<
       <div className="stack tight">
         {back}
         <header className="row wrap"><h1>{found.title}</h1><span className={`pill ${pill.tone}`}>{pill.text}</span></header>
-        <p className="hint">#{found.number} by {found.mine ? 'you' : found.author || 'someone'}{found.updated && `, last changed ${day(found.updated)}`}. It goes to “{found.into}”. <a href={found.url} target="_blank" rel="noreferrer">Open on GitHub</a></p>
+        <p className="hint">#{found.number}{part && ` in “${part}”`} by {found.mine ? 'you' : found.author || 'someone'}{found.updated && `, last changed ${day(found.updated)}`}. It goes to “{found.into}”. <a href={found.url} target="_blank" rel="noreferrer">Open on GitHub</a></p>
         {said && <p className="saved" role="status">{said}</p>}
+        {found.together.map((t) => (
+          <p key={reviewId(t.part, t.number)} className="notice" role="note">
+            It goes together with <button type="button" className="link" onClick={() => onWhich(t)}>#{t.number} in {t.part ? `“${t.part}”` : 'the site'}</button>. {part ? 'This one goes in first.' : 'That one goes in first.'}
+          </p>
+        ))}
         {found.text.trim() && <div className="sheet review-text"><Said text={found.text} /></div>}
         {found.checks === 'failing' && <p className="notice bad" role="note">A check on GitHub went wrong, such as building the site.</p>}
         {found.checks === 'running' && <p className="hint">The checks on GitHub are still running.</p>}
@@ -358,7 +390,7 @@ function OneReview({ site, number, reviews, onNumber, onMerged, onSetUp }: Omit<
         </div>
       </div>
       {starting && (
-        <Confirm title="Run the site with these changes?" action="Run it" onClose={() => setStarting(false)} onConfirm={() => running.start(found.head)}>
+        <Confirm title="Run the site with these changes?" action="Run it" onClose={() => setStarting(false)} onConfirm={() => running.start(found.head, found.together)}>
           <p>This starts the site from the review, by {found.mine ? 'you' : found.author || 'someone'}, on your computer. Only do that when you trust who made it: the code of a site can do everything you can do here.</p>
           {code.length > 0 && (
             <div className="notice" role="note">
@@ -366,13 +398,16 @@ function OneReview({ site, number, reviews, onNumber, onMerged, onSetUp }: Omit<
               <ul>{code.slice(0, 8).map((f) => <li key={f.path} className="page-path">{f.path}</li>)}{code.length > 8 && <li>and {code.length - 8} more</li>}</ul>
             </div>
           )}
+          {found.together.length > 0 && <p className="notice" role="note">What is in {found.together.map((t) => `#${t.number} in ${t.part ? `“${t.part}”` : 'the site'}`).join(' and ')} runs along with it. Look at that first too.</p>}
           <p className="hint">It gets the same start settings and .env files as your own site.</p>
         </Confirm>
       )}
       {merging && (
         <Confirm title={`Merge “${found.title}”?`} action="Merge" onClose={() => setMerging(false)} onConfirm={async () => {
-          const { merged } = await mergeReview(site, number, found.head);
-          setSaid(merged ? `It is on “${found.into}” now. Your site shows it once it is built again.` : 'GitHub merges it when everything it waits for is done.');
+          const { merged, content } = await mergeReview(site, { part, number }, found.head);
+          setSaid(!merged ? 'GitHub merges it when everything it waits for is done.'
+            : content === null ? `It is on “${found.into}” now. The site uses it once the rest is in too.`
+              : content && content.how !== 'same' ? `It is on “${found.into}” now. ${saidOf(content)}` : `It is on “${found.into}” now. Your site shows it once it is built again.`);
           if (merged && running.head) {
             void running.stop();
           }
@@ -381,6 +416,7 @@ function OneReview({ site, number, reviews, onNumber, onMerged, onSetUp }: Omit<
           onMerged();
         }}>
           <p>{count(files.length, 'file')} from {found.mine ? 'you' : found.author || 'someone'} go to “{found.into}”. If your site is built from there, visitors see the changes after that.</p>
+          {part && found.together.length === 0 && <p>After that, the app sets the site to use the new content.</p>}
           {found.answer !== 'approved' && <p className="notice" role="note">{found.answer === 'changes' ? 'Someone asked for changes to this.' : 'Nobody approved this yet.'}</p>}
           {found.checks === 'failing' && <p className="notice bad" role="note">A check on GitHub went wrong, such as building the site.</p>}
           {found.checks === 'running' && <p className="notice" role="note">The checks on GitHub are still running.</p>}

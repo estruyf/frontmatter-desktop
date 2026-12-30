@@ -29,9 +29,12 @@ export interface ReviewState {
   why?: string;
   /** The setting is on, and it can be done. */
   on: boolean;
-  /** The branch the site is made from, and the one the folder is on. */
+  /** The branch the site is made from, and the one the folder is on. With a review in more than
+   *  one repository, these and the rest are about the first of `parts` that has one. */
   base: string;
   branch: string;
+  /** That branch is on GitHub. */
+  sent: boolean;
   /** GitHub's own tool on this computer, which opens a review and knows how it goes. */
   tool: 'ok' | 'missing' | 'signin';
   pull: Pull | null;
@@ -39,6 +42,45 @@ export interface ReviewState {
   link: string;
   /** GitHub could not be asked. */
   problem?: string;
+  /** The site, and before it each content folder that is a repository of its own. */
+  parts: ReviewPart[];
+}
+export interface ReviewPart extends Pick<ReviewState, 'base' | 'branch' | 'sent' | 'tool' | 'pull' | 'link' | 'problem'> {
+  /** '' for the site itself. */
+  path: string;
+}
+
+/** What was sent from more than one repository is one review for who sent it. */
+export function asOne(parts: ReviewPart[]): Omit<ReviewState, 'possible' | 'on' | 'why'> {
+  const going = parts.filter((p) => p.branch !== p.base);
+  const lead = going.find((p) => p.pull?.state === 'open') ?? going[0] ?? parts.at(-1)!;
+  const { base, branch, link } = lead;
+  const pulls = going.flatMap((p) => p.pull ?? []);
+  const open = pulls.filter((p) => p.state === 'open');
+  const count = open.length > 0 ? open : pulls;
+  const has = (what: (p: Pull) => boolean) => count.some(what);
+  const missing = going.find((p) => !p.pull);
+  const problem = going.find((p) => p.problem)?.problem;
+  return {
+    base, branch, sent: going.length > 0 ? going.every((p) => p.sent) : lead.sent, parts,
+    link: missing?.link || link, tool: going.find((p) => p.tool !== 'ok')?.tool ?? 'ok', ...(problem && { problem }),
+    // One that still has to be opened comes first: the rest is there already.
+    pull: !lead.pull || missing ? null : {
+      ...lead.pull,
+      answer: has((p) => p.answer === 'changes') ? 'changes' : count.every((p) => p.answer === 'approved') ? 'approved' : 'waiting',
+      by: [...new Set(count.filter((p) => p.answer === (has((x) => x.answer === 'changes') ? 'changes' : 'approved')).flatMap((p) => p.by))],
+      comments: count.reduce((n, p) => n + p.comments, 0),
+      checks: has((p) => p.checks === 'failing') ? 'failing' : has((p) => p.checks === 'running') ? 'running' : has((p) => p.checks === 'passing') ? 'passing' : null,
+      clash: has((p) => p.clash),
+    },
+  };
+}
+
+/** A review in an address. Each repository counts for itself, so a number alone is not enough. */
+export const reviewId = (part: string, number: number) => (part ? `${number}@${part}` : String(number));
+export function readReviewId(id: string | undefined): { part: string; number: number } | null {
+  const [, number, part = ''] = /^(\d+)(?:@(.+))?$/.exec(id ?? '') ?? [];
+  return Number(number) > 0 ? { part, number: Number(number) } : null;
 }
 
 /** `owner/name` of an address at GitHub, or null. */
@@ -102,6 +144,8 @@ export function readPull(raw: Raw): Pull {
 
 /** One in the list of reviews. */
 export interface ReviewItem extends Pull {
+  /** The content folder it is about, or '' for the site itself. */
+  part: string;
   author: string;
   /** Opened by whoever looks at it now. */
   mine: boolean;
@@ -121,6 +165,28 @@ export interface ReviewList {
   /** The reviews on GitHub itself. */
   link: string;
   items: ReviewItem[];
+  /** Content folders with something new that the site does not use yet. */
+  behind?: string[];
+}
+/** Pointing the site to the content that is online now. */
+export interface ContentUse {
+  /** `same`: it did already. `review`: that has to be reviewed too, at `url`. `failed`: see `problem`. */
+  how: 'same' | 'done' | 'review' | 'failed';
+  url?: string;
+  problem?: string;
+}
+export interface Merged {
+  /** False when GitHub does it a bit later. */
+  merged: boolean;
+  /** Only for a site with its content in a repository of its own. Null: the rest is not in yet. */
+  content?: ContentUse | null;
+}
+/** The other half of a review: what was sent from another repository at the same time. */
+export interface Together {
+  part: string;
+  number: number;
+  title: string;
+  head: string;
 }
 
 /** Something that someone said. */
@@ -144,18 +210,19 @@ export interface ReviewDetail extends ReviewItem {
   /** Whether whoever looks may merge here, and if so what is in the way of it. */
   mayMerge: boolean;
   hold: string;
+  together: Together[];
 }
 
 const login = (v: unknown) => String((v as Raw | null)?.login ?? '');
 
 /** `me`: the name on GitHub of whoever looks. */
-export function readReview(raw: Raw, me: string): ReviewItem {
+export function readReview(raw: Raw, me: string, part = ''): ReviewItem {
   const pull = readPull(raw);
   const author = login(raw.author);
   const mine = !!me && author === me;
   const asked = list(raw.reviewRequests).some((r) => r.login === me);
   const answered = list(raw.latestReviews).some((r) => login(r.author) === me && (r.state === 'APPROVED' || r.state === 'CHANGES_REQUESTED'));
-  return { ...pull, author, mine, draft: raw.isDraft === true, outside: raw.isCrossRepository === true, forMe: !mine && raw.isDraft !== true && (asked || !answered), branch: String(raw.headRefName ?? ''), into: String(raw.baseRefName ?? ''), updated: String(raw.updatedAt ?? '') };
+  return { ...pull, part, author, mine, draft: raw.isDraft === true, outside: raw.isCrossRepository === true, forMe: !mine && raw.isDraft !== true && (asked || !answered), branch: String(raw.headRefName ?? ''), into: String(raw.baseRefName ?? ''), updated: String(raw.updatedAt ?? '') };
 }
 
 /** What people said about it as a whole, and `inline`: about a line. The oldest first. */

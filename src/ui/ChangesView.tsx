@@ -2,7 +2,7 @@
 // is different in one of them next to it.
 
 import { useEffect, useRef, useState } from 'react';
-import { type ApiError, getGit, sendReview, syncGit } from './api';
+import { type ApiError, getGit, sendReview, syncGit, type Which } from './api';
 import { basename } from '../core/paths';
 import { AskReview, DescribeReview, type Review, ReviewStatus, usualTitle, wayOf } from './review';
 import { ChooseAll, ConfirmUndo, count, Describe, FileChanges, LISTED, MoreChanges, NoChanges, StatePill, SyncButton, SyncError, SyncIntro, type SyncProps, useSync } from './sync';
@@ -17,7 +17,7 @@ interface Props extends SyncProps {
   /** Back to the branch the site is made from. */
   onLeave: () => Promise<void>;
   /** To what everyone said about a review. */
-  onSee: (number: number) => void;
+  onSee: (which: Which) => void;
   /** To where GitHub's tool is set up. */
   onSetUp: () => void;
 }
@@ -26,11 +26,13 @@ export function ChangesView({ said, onOpen, onLost, review, ask, onLeave, onSee,
   const { site, unsaved } = props;
   const sync = useSync({ ...props, onLost });
   const { state, setState, error, changes, left, busy, working, remote, main } = sync;
+  /** With the content in a repository of its own, a change can need a review in a place that has none yet. */
+  const parted = (review.state?.parts.length ?? 0) > 1;
   const way = wayOf(site.config.git.review, review);
   const about = review.state;
   const onBase = !!about && about.branch === about.base;
   /** On a branch of its own there can still be a review to open, when that can be done from here. */
-  const nothingNew = sync.chosen.length === 0 && sync.ahead === 0 && (onBase || (about?.tool !== 'ok' && !!main?.upstream));
+  const nothingNew = sync.chosen.length === 0 && sync.ahead === 0 && (onBase || (about?.tool !== 'ok' && !!about?.sent));
   const send = () => {
     if (way === 'wait' || way === 'merged' || (way === 'new' && (nothingNew || !state))) {
       return;
@@ -38,11 +40,16 @@ export function ChangesView({ said, onOpen, onLost, review, ask, onLeave, onSee,
     if (way === 'new') {
       void sync.publish(async (only) => {
         const sent = await sendReview(site, { title: sync.message.trim() || usualTitle(sync, about), text: sync.note, only });
-        review.onSent(sent, sent.state.repos.find((r) => r.path === '')?.branch ?? '');
-        return { ...sent, said: sent.pull ? 'Sent for review.' : 'Sent to GitHub.' };
+        review.onSent(sent);
+        return { ...sent, said: sent.review.pull ? 'Sent for review.' : 'Sent to GitHub.' };
       });
     } else {
       void sync.publish(way === 'more' ? async (only) => {
+        if (parted) {
+          const sent = await sendReview(site, { title: sync.message.trim() || usualTitle(sync, about), text: '', only });
+          review.onSent(sent);
+          return { ...sent, said: sent.steps.some((s) => s.sent) ? 'Added to the review.' : undefined };
+        }
         const done = await syncGit(site, sync.message, only);
         return { ...done, said: done.steps.some((s) => s.sent) ? 'Added to the review.' : undefined };
       } : undefined).then((ok) => ok && way === 'more' && review.look());

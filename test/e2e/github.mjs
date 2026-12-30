@@ -56,7 +56,7 @@ if ((what === 'repo' ? args[2] : of('repo')) !== ${JSON.stringify(repo)}) { cons
 if (what === 'repo') {
   console.log(JSON.stringify({ viewerPermission: existsSync(${JSON.stringify(join(dir, 'reader'))}) ? 'READ' : 'WRITE', mergeCommitAllowed: false, squashMergeAllowed: true, rebaseMergeAllowed: true, viewerDefaultMergeMethod: 'SQUASH' }));
 } else if (to === 'list') {
-  console.log(JSON.stringify(pulls.filter((p) => (args.includes('--head') ? p.branch === of('head') : p.state === 'OPEN')).map(shown)));
+  console.log(JSON.stringify(pulls.filter((p) => (!args.includes('--head') || p.branch === of('head')) && (of('state') === 'all' || p.state === 'OPEN')).map(shown)));
 } else if (to === 'view') {
   const pull = pulls.find((p) => p.number === Number(args[2]));
   if (!pull) { console.error('GraphQL: Could not resolve to a PullRequest'); process.exit(1); }
@@ -104,4 +104,20 @@ if (what === 'repo') {
       change(number, { state: 'MERGED', headRefOid: head });
     },
   };
+}
+
+/** GitHub with the site and its content in a repository each, `acme/site` and `acme/content`:
+ *  one tool, which goes to the one that is asked for. */
+export function fakeGitHubs(dir, site, { path = 'content', remotes }) {
+  const own = fakeGitHub(join(dir, 'site'), remotes.site, site);
+  const content = fakeGitHub(join(dir, 'content'), remotes.content, join(site, path), { repo: 'acme/content' });
+  const bin = join(dir, 'bin');
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, 'gh'), `#!${process.execPath}
+const { spawnSync } = require('node:child_process');
+const args = process.argv.slice(2);
+const to = args.some((a) => a === 'acme/content' || a.startsWith('repos/acme/content/')) ? 'content' : 'site';
+process.exit(spawnSync(${JSON.stringify(dir)} + '/' + to + '/bin/gh', args, { stdio: 'inherit' }).status ?? 1);
+`, { mode: 0o755 });
+  return { ...own, env: { ...process.env, PATH: bin }, content };
 }

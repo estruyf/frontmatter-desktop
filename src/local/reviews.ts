@@ -2,11 +2,11 @@
 // review is put in the folder: Git gets its versions, and they are read from there.
 
 import { execFile } from 'node:child_process';
-import { holdOf, mergeWay, readRemarks, readReview, type ReviewDetail, type ReviewList } from '../core/review';
+import { holdOf, type Merged, mergeWay, readRemarks, readReview, type ReviewDetail, type ReviewList } from '../core/review';
 import type { FileComparison, GitChange } from '../core/types';
 import { gitBinary } from './files';
-import { GitError, gitState, remoteOf, run } from './git';
-import { gh, type Place, placeOf, type Ran, type Tools } from './review';
+import { GitError, remoteOf, run } from './git';
+import { gh, newContent, openTogether, type Place, placesFor, type Ran, said, type Tools, pointToContent } from './review';
 
 const FIELDS = 'number,title,url,state,author,isDraft,headRefName,baseRefName,updatedAt,reviewDecision,latestReviews,reviewRequests,statusCheckRollup,mergeable,headRefOid,isCrossRepository';
 const LARGE = 1_000_000;
@@ -15,14 +15,16 @@ const STATE: Record<string, GitChange['state']> = { A: 'new', D: 'deleted' };
 
 type Raw = Record<string, unknown>;
 
-async function find(root: string): Promise<Place> {
-  const place = await placeOf(root, await gitState(root));
-  if (typeof place === 'string') {
-    throw new GitError(place);
+/** The repository a review is in: `part` is a content folder, or '' for the site itself. */
+async function find(root: string, part: string, tools: Tools): Promise<Place & { places: Place[] }> {
+  const places = await placesFor(root, tools);
+  const place = places.find((p) => p.path === part);
+  if (!place) {
+    throw new GitError('This review could not be found.');
   }
-  return place;
+  return { ...place, places };
 }
-const reason = (ran: Ran) => (ran.tool === 'missing' ? 'GitHub’s own tool is not on this computer.' : ran.tool === 'signin' ? 'GitHub’s own tool is not signed in.' : ran.err.split('\n').pop()?.slice(0, 300) || 'GitHub did not answer.');
+const reason = (ran: Ran) => (ran.tool === 'missing' ? 'GitHub’s own tool is not on this computer.' : ran.tool === 'signin' ? 'GitHub’s own tool is not signed in.' : said(ran));
 function read<T>(ran: Ran): T {
   if (!ran.ok) {
     throw new GitError(reason(ran));
@@ -37,13 +39,22 @@ const whoAmI = (tools: Tools, root: string) => gh(tools, root, ['api', 'user', '
 
 /** Everything that is open, the last one that changed first. */
 export async function listReviews(root: string, tools: Tools = {}): Promise<ReviewList> {
-  const { repo } = await find(root);
-  const link = `https://github.com/${repo}/pulls`;
-  const [asked, me] = await Promise.all([gh(tools, root, ['pr', 'list', '--repo', repo, '--state', 'open', '--limit', '100', '--json', FIELDS]), whoAmI(tools, root)]);
-  if (!asked.ok) {
-    return { tool: asked.tool, link, items: [], ...(asked.tool === 'ok' && { problem: reason(asked) }) };
+  const places = await placesFor(root, tools);
+  const link = `https://github.com/${places.at(-1)!.repo}/pulls`;
+  const [me, fresh, ...lists] = await Promise.all([
+    whoAmI(tools, root),
+    places.length > 1 ? newContent(root, places) : null,
+    ...places.map((p) => gh(tools, p.cwd, ['pr', 'list', '--repo', p.repo, '--state', 'open', '--limit', '100', '--json', FIELDS])),
+  ]);
+  const wrong = lists.find((l) => !l.ok);
+  if (wrong && wrong.tool !== 'ok') {
+    return { tool: wrong.tool, link, items: [] };
   }
-  return { tool: 'ok', link, items: read<Raw[]>(asked).map((p) => readReview(p, me.ok ? me.out.trim() : '')).sort((a, b) => b.updated.localeCompare(a.updated)) };
+  const items = lists.flatMap((l, i) => (l.ok ? read<Raw[]>(l).map((p) => readReview(p, me.ok ? me.out.trim() : '', places[i].path)) : []));
+  return {
+    tool: 'ok', link, items: items.sort((a, b) => b.updated.localeCompare(a.updated)),
+    ...(wrong && { problem: reason(wrong) }), ...(fresh && fresh.parts.length > 0 && { behind: fresh.parts.map((p) => p.path) }),
+  };
 }
 
 /** Get the versions of a review, without any name for them in the repository. */
@@ -80,21 +91,32 @@ const numbered = (n: number) => {
   return String(n);
 };
 
-export async function reviewDetail(root: string, given: number, tools: Tools = {}): Promise<ReviewDetail> {
+/** Where a file of a content folder is in the site. */
+const inSite = (part: string, path: string) => (part ? `${part}/${path}` : path);
+const inPart = (part: string, path: string) => (!part ? path : path.startsWith(`${part}/`) ? path.slice(part.length + 1) : '');
+
+export async function reviewDetail(root: string, given: number, tools: Tools = {}, part = ''): Promise<ReviewDetail> {
   const number = numbered(given);
-  const { repo } = await find(root);
+  const place = await find(root, part, tools);
+  const { repo, cwd, places } = place;
   const [pull, inline, me, about] = await Promise.all([
-    gh(tools, root, ['pr', 'view', number, '--repo', repo, '--json', `${FIELDS},body,comments,reviews,mergeStateStatus,baseRefOid`]),
-    gh(tools, root, ['api', `repos/${repo}/pulls/${number}/comments?per_page=100`]),
-    whoAmI(tools, root),
-    gh(tools, root, ['repo', 'view', repo, '--json', 'viewerPermission']),
+    gh(tools, cwd, ['pr', 'view', number, '--repo', repo, '--json', `${FIELDS},body,comments,reviews,mergeStateStatus,baseRefOid`]),
+    gh(tools, cwd, ['api', `repos/${repo}/pulls/${number}/comments?per_page=100`]),
+    whoAmI(tools, cwd),
+    gh(tools, cwd, ['repo', 'view', repo, '--json', 'viewerPermission']),
   ]);
   const raw = read<Raw>(pull);
-  const item = readReview(raw, me.ok ? me.out.trim() : '');
-  const seen = await compare(root, item.number, item.into, item.head, String(raw.baseRefOid ?? ''));
+  const item = readReview(raw, me.ok ? me.out.trim() : '', part);
+  const [seen, together] = await Promise.all([
+    compare(cwd, item.number, item.into, item.head, String(raw.baseRefOid ?? '')),
+    item.outside ? [] : openTogether(tools, places, places.find((p) => p.path === part)!, item.branch),
+  ]);
+  const first = !part && together.find((t) => t.part);
   return {
-    ...item, ...seen, text: String(raw.body ?? ''), remarks: readRemarks(raw, inline.ok ? read(inline) : []),
-    mayMerge: about.ok && ['WRITE', 'MAINTAIN', 'ADMIN'].includes(String(read<Raw>(about).viewerPermission)), hold: holdOf(raw, item),
+    ...item, ...seen, files: seen.files.map((f) => ({ ...f, path: inSite(part, f.path) })), text: String(raw.body ?? ''),
+    remarks: readRemarks(raw, inline.ok ? read(inline) : []).map((r) => (r.path === undefined ? r : { ...r, path: inSite(part, r.path) })), together,
+    mayMerge: about.ok && ['WRITE', 'MAINTAIN', 'ADMIN'].includes(String(read<Raw>(about).viewerPermission)),
+    hold: holdOf(raw, item) || (first ? `Its content, #${first.number} in “${first.part}”, has to go in first.` : ''),
   };
 }
 
@@ -104,11 +126,15 @@ const blob = (root: string, commit: string, path: string) =>
   });
 
 /** One file as it was and as it would be. The path is checked before. */
-export async function reviewFile(root: string, from: string, to: string, path: string): Promise<FileComparison | null> {
+export async function reviewFile(root: string, from: string, to: string, path: string, part = '', tools: Tools = {}): Promise<FileComparison | null> {
   if (!SHA.test(from) || !SHA.test(to)) {
     return null;
   }
-  const [before, after] = await Promise.all([from, to].map((c) => blob(root, c, path)));
+  const [cwd, inner] = [part ? (await find(root, part, tools)).cwd : root, inPart(part, path)];
+  if (!inner) {
+    return null;
+  }
+  const [before, after] = await Promise.all([from, to].map((c) => blob(cwd, c, inner)));
   if (!before && !after) {
     return null;
   }
@@ -119,10 +145,13 @@ export async function reviewFile(root: string, from: string, to: string, path: s
   return before?.includes(0) || after?.includes(0) ? { state, before: null, after: null, unreadable: 'binary' } : { state, before: before?.toString('utf8') ?? null, after: after?.toString('utf8') ?? null };
 }
 /** A picture in one of the two versions. */
-export const reviewAsset = (root: string, commit: string, path: string) => (SHA.test(commit) ? blob(root, commit, path) : Promise.resolve(null));
+export async function reviewAsset(root: string, commit: string, path: string, part = '', tools: Tools = {}): Promise<Buffer | null> {
+  const inner = inPart(part, path);
+  return SHA.test(commit) && inner ? blob(part ? (await find(root, part, tools)).cwd : root, commit, inner) : null;
+}
 
 /** Say yes, ask for something else, or only say something. It is about the version that was looked at. */
-export async function answerReview(root: string, { number: given, head, answer, text }: { number: number; head: string; answer: string; text: string }, tools: Tools = {}): Promise<void> {
+export async function answerReview(root: string, { number: given, part = '', head, answer, text }: { number: number; part?: string; head: string; answer: string; text: string }, tools: Tools = {}): Promise<void> {
   const number = numbered(given);
   const event = { approved: 'APPROVE', changes: 'REQUEST_CHANGES', comment: 'COMMENT' }[answer];
   if (!event) {
@@ -131,49 +160,67 @@ export async function answerReview(root: string, { number: given, head, answer, 
   if (event !== 'APPROVE' && !text.trim()) {
     throw new GitError(event === 'COMMENT' ? 'Write something first.' : 'Say what has to change first.');
   }
-  const { repo } = await find(root);
-  const now = read<Raw>(await gh(tools, root, ['pr', 'view', number, '--repo', repo, '--json', 'headRefOid,state']));
+  const { repo, cwd } = await find(root, part, tools);
+  const now = read<Raw>(await gh(tools, cwd, ['pr', 'view', number, '--repo', repo, '--json', 'headRefOid,state']));
   if (now.state !== 'OPEN') {
     throw new GitError('This review is closed already.');
   }
   if (now.headRefOid !== head) {
     throw new GitError('Something was added to it since you opened it. Look at that first.');
   }
-  const done = await gh(tools, root, ['api', '--method', 'POST', `repos/${repo}/pulls/${number}/reviews`, '-f', `commit_id=${head}`, '-f', `event=${event}`, '-f', `body=${text.trim()}`]);
+  const done = await gh(tools, cwd, ['api', '--method', 'POST', `repos/${repo}/pulls/${number}/reviews`, '-f', `commit_id=${head}`, '-f', `event=${event}`, '-f', `body=${text.trim()}`]);
   if (!done.ok) {
     throw new GitError(`GitHub did not take the answer: ${reason(done)}`);
   }
 }
 
 /** Whether this version may run here. A review from a copy of the repository can be from anyone. */
-export async function headToRun(root: string, given: number, head: string, tools: Tools = {}): Promise<void> {
+export async function headToRun(root: string, given: number, head: string, tools: Tools = {}, part = ''): Promise<void> {
   const number = numbered(given);
-  const { repo } = await find(root);
-  const now = read<Raw>(await gh(tools, root, ['pr', 'view', number, '--repo', repo, '--json', 'headRefOid,isCrossRepository']));
+  const { repo, cwd } = await find(root, part, tools);
+  const now = read<Raw>(await gh(tools, cwd, ['pr', 'view', number, '--repo', repo, '--json', 'headRefOid,isCrossRepository']));
   if (now.isCrossRepository !== false) {
     throw new GitError('This review comes from a copy of the repository, which anyone can make. The app does not run code from there.');
   }
   if (!SHA.test(head) || now.headRefOid !== head) {
     throw new GitError('Something was added to it since you opened it. Look at that first.');
   }
-  if (!(await run(root, ['cat-file', '-e', `${head}^{commit}`])).ok) {
-    throw new GitError('The changes could not be read from GitHub with Git, so they can’t run here.');
+  const here = async () => (await run(cwd, ['cat-file', '-e', `${head}^{commit}`])).ok;
+  if (!(await here())) {
+    // The other half of a review is not read before it runs.
+    await run(cwd, ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--refmap=', await remoteOf(cwd), `refs/pull/${number}/head`], 60_000);
+    if (!(await here())) {
+      throw new GitError('The changes could not be read from GitHub with Git, so they can’t run here.');
+    }
   }
 }
 
-/** Put it on the branch it is for. GitHub refuses when something was added since `head`. True: it is in. */
-export async function mergeReview(root: string, given: number, head: string, tools: Tools = {}): Promise<boolean> {
+/** Put it on the branch it is for. GitHub refuses when something was added since `head`. Once all
+ *  that was sent together is in, the site is pointed to the new content. */
+export async function mergeReview(root: string, given: number, head: string, tools: Tools = {}, part = ''): Promise<Merged> {
   const number = numbered(given);
   if (!SHA.test(head)) {
     throw new GitError('This review could not be found.');
   }
-  const { repo } = await find(root);
-  const way = mergeWay(read<Raw>(await gh(tools, root, ['repo', 'view', repo, '--json', 'mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed,viewerDefaultMergeMethod'])));
-  const done = await gh(tools, root, ['pr', 'merge', number, '--repo', repo, `--${way}`, '--match-head-commit', head]);
+  const { repo, cwd, places, base } = await find(root, part, tools);
+  const about = read<Raw>(await gh(tools, cwd, ['pr', 'view', number, '--repo', repo, '--json', 'headRefName,baseRefName']));
+  const place = places.find((p) => p.path === part)!;
+  const together = places.length > 1 ? await openTogether(tools, places, place, String(about.headRefName)) : [];
+  const first = !part && together.find((t) => t.part);
+  if (first) {
+    throw new GitError(`Its content, #${first.number} in “${first.part}”, has to go in first.`);
+  }
+  const way = mergeWay(read<Raw>(await gh(tools, cwd, ['repo', 'view', repo, '--json', 'mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed,viewerDefaultMergeMethod'])));
+  const done = await gh(tools, cwd, ['pr', 'merge', number, '--repo', repo, `--${way}`, '--match-head-commit', head]);
   if (!done.ok) {
     throw new GitError(`GitHub did not merge it: ${reason(done)}`);
   }
   // Some repositories put it in a queue, and merge it a bit later.
-  const now = await gh(tools, root, ['pr', 'view', number, '--repo', repo, '--json', 'state']);
-  return !now.ok || read<Raw>(now).state === 'MERGED';
+  const now = await gh(tools, cwd, ['pr', 'view', number, '--repo', repo, '--json', 'state']);
+  const merged = !now.ok || read<Raw>(now).state === 'MERGED';
+  if (!merged || places.length === 1 || about.baseRefName !== base) {
+    return { merged };
+  }
+  // It is in, whatever comes of the rest.
+  return { merged, content: together.length > 0 ? null : await pointToContent(root, tools).catch((e: Error) => ({ how: 'failed' as const, problem: e.message })) };
 }

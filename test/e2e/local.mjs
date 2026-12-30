@@ -12,7 +12,7 @@ import { dirname, join } from 'node:path';
 import { parse as parseJsonc } from 'jsonc-parser';
 import { chromium } from 'playwright-core';
 import { startLocalApp } from '../../scripts/local.mjs';
-import { fakeGitHub } from './github.mjs';
+import { fakeGitHub, fakeGitHubs } from './github.mjs';
 import { diskOf, editing, editingOptions } from './editing.mjs';
 import { onlySeen } from './seen.mjs';
 import { files } from './site.mjs';
@@ -3734,9 +3734,80 @@ const scenarios = {
     await page.getByRole('main').getByText(/^Published 1 change/).waitFor();
   },
 
+  async 'reviews: content in a repository of its own, from sending it to using it'(t) {
+    const { page, hub } = t;
+    const [site, content] = ['site.git', 'content.git'].map((r) => join(t.folder, '..', r));
+    const inner = LOAF.slice('content/'.length);
+    const status = page.getByRole('region', { name: 'Review', exact: true });
+    const used = () => git(site, 'rev-parse', 'main:content').trim();
+    const before = used();
+    await openLoaf(t);
+    await append(t, '\nFor the summer.');
+    await save(t);
+    const form = await publishing(t);
+    await form.getByLabel('What did you change?').fill('Summer loaf');
+    await form.getByRole('button', { name: 'Send for review' }).click();
+    await page.getByRole('main').getByText('Sent for review.').waitFor();
+    await status.getByRole('link', { name: 'Open #11 on GitHub' }).waitFor();
+    assert.deepEqual([hub.read().length, hub.content.read().length], [0, 1]);
+    // Something of the site as well: that needs a review there, and it belongs to the first.
+    writeFileSync(join(t.folder, 'extra.txt'), 'Extra\n');
+    await page.evaluate(() => dispatchEvent(new Event('focus')));
+    await form.getByRole('button', { name: 'Add 1 change to the review' }).click();
+    await status.getByText('It is in 2 parts').waitFor();
+    assert.deepEqual([hub.read().length, hub.content.read().length, hub.read()[0].branch], [1, 1, 'review/summer-loaf']);
+    await page.screenshot({ path: `${OUT}local-review-parts.png` });
+    await status.getByRole('button', { name: 'See #11 in the site' }).click();
+    await page.getByText('has to go in first.').waitFor();
+    assert.ok(await page.getByRole('button', { name: /^Merge into/ }).isDisabled());
+    await page.screenshot({ path: `${OUT}local-review-part-site.png` });
+    await page.getByRole('button', { name: '#11 in “content”' }).click();
+    await page.getByRole('region', { name: LOAF }).getByText('For the summer.').waitFor();
+    await page.screenshot({ path: `${OUT}local-review-part-content.png` });
+    // It runs with the other half of it, in a copy that has both.
+    await page.getByRole('button', { name: 'On the site' }).click();
+    await page.getByRole('button', { name: 'Run it…' }).click();
+    const ask = page.getByRole('dialog', { name: 'Run the site with these changes?' });
+    await ask.getByText('What is in #11 in the site runs along with it.').waitFor();
+    await ask.getByRole('button', { name: 'Run it', exact: true }).click();
+    await page.frameLocator('iframe[title="Your site"]').getByText('For the summer.').waitFor({ timeout: 20000 });
+    const copy = readdirSync(realpathSync(tmpdir())).filter((n) => n.startsWith('frontmatter-review-')).map((n) => join(realpathSync(tmpdir()), n)).find((d) => existsSync(join(d, 'extra.txt')));
+    assert.match(readFileSync(join(copy, LOAF), 'utf8'), /For the summer/);
+    await page.getByRole('button', { name: 'Stop', exact: true }).click();
+    const merge = async () => {
+      await page.getByRole('button', { name: /^Merge into/ }).click();
+      await page.getByRole('dialog').getByRole('button', { name: 'Merge', exact: true }).click();
+    };
+    await merge();
+    await page.getByText('The site uses it once the rest is in too.').waitFor();
+    assert.match(git(content, 'show', `main:${inner}`), /For the summer/);
+    assert.equal(used(), before);
+    await page.getByRole('button', { name: 'All reviews' }).click();
+    await page.getByRole('region', { name: 'Yours' }).getByRole('button', { name: /#11/ }).click();
+    await merge();
+    await page.getByText('The site uses the new content now.').waitFor();
+    assert.equal(used(), git(content, 'rev-parse', 'main').trim());
+    // Merged on GitHub itself, so the site is not pointed to it yet.
+    hub.content.open('bo/kefir', 'Kefir', (copy) => writeFileSync(join(copy, 'journal/kefir.md'), '---\ntitle: Kefir\n---\n'));
+    hub.content.squash(12);
+    await page.reload();
+    await page.getByRole('button', { name: 'All reviews' }).click();
+    await page.getByRole('button', { name: 'Use the new content' }).waitFor();
+    await page.screenshot({ path: `${OUT}local-review-new-content.png` });
+    await page.getByRole('button', { name: 'Use the new content' }).click();
+    await page.getByText('The site uses the new content now.').waitFor();
+    assert.equal(used(), git(content, 'rev-parse', 'main').trim());
+    // Back to work, with everything that came in.
+    await page.getByRole('button', { name: 'See the review' }).click();
+    await status.getByRole('button', { name: 'Go back to “main”' }).click();
+    await status.waitFor({ state: 'detached' });
+    assert.deepEqual([git(t.folder, 'branch', '--show-current').trim(), git(join(t.folder, 'content'), 'branch', '--show-current').trim()], ['main', 'main']);
+    assert.match(read(t, LOAF), /For the summer/);
+  },
+
   async 'reviews: a site that cannot have them says why, in the settings and in the menu'(t) {
     const { page } = t;
-    const why = 'This site keeps its content in a repository of its own, and reviews don’t work with that yet.';
+    const why = 'Reviews work for sites on GitHub, and the repository of “content” is not there.';
     const reviews = page.getByRole('navigation').getByRole('button', { name: /^Reviews/ });
     await tab(t, 'Settings');
     await part(t, /^Basics/);
@@ -5054,6 +5125,7 @@ const options = {
   'reviews: read one of someone else, ask for changes, approve and merge': { github: true, patch: reviewed },
   'reviews: the site runs with the changes, in a copy that goes away again': { github: true, patch: reviewed },
   'reviews: who may only read can answer, and signing in comes first': { github: true, patch: reviewed },
+  'reviews: content in a repository of its own, from sending it to using it': { github: true, submodule: true, patch: reviewed },
   'reviews: a site that cannot have them says why, in the settings and in the menu': { submodule: true },
   'pull request: a site that is not on GitHub publishes as usual': { remote: true, patch: reviewed },
   'publish: saved changes go to the repository': { remote: true },
@@ -5217,7 +5289,7 @@ async function runOne([name, run], index) {
   const folder = join(base, String(index), 'site');
   mkdirSync(folder, { recursive: true });
   makeSite(folder, options[name]);
-  const hub = options[name]?.github ? fakeGitHub(join(base, String(index), 'hub'), join(base, String(index), 'site.git'), folder) : null;
+  const hub = options[name]?.github && options[name].submodule ? fakeGitHubs(join(base, String(index), 'hub'), folder, { remotes: { site: join(base, String(index), 'site.git'), content: join(base, String(index), 'content.git') } }) : options[name]?.github ? fakeGitHub(join(base, String(index), 'hub'), join(base, String(index), 'site.git'), folder) : null;
   const machine = options[name]?.computer ? computer(join(base, String(index), 'computer')) : null;
   const launched = [];
   // Most scenarios are about what happens at the moment something is saved, so they do that themselves.

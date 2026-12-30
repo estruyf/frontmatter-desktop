@@ -4,9 +4,9 @@
 import { ExternalLink } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { basename } from '../core/paths';
-import { type Pull, type ReviewState, reviewTitle } from '../core/review';
+import { asOne, type Pull, type ReviewState, reviewTitle } from '../core/review';
 import type { Site } from '../core/types';
-import { getReview, type Sent } from './api';
+import { getReview, type Sent, type Which } from './api';
 import { count, type Sync } from './sync';
 
 /** Coming back to the window asks GitHub again, but not each time someone looks away for a moment. */
@@ -19,7 +19,7 @@ export interface Review {
   state: ReviewState | null;
   error: string;
   look: () => void;
-  onSent: (sent: Sent, branch: string) => void;
+  onSent: (sent: Sent) => void;
 }
 
 /** `wanted`: someone looks at it, or the site has reviews. `branch`: where the folder is now. */
@@ -28,7 +28,7 @@ export function useReview(site: Site | null, wanted: boolean, branch: string | u
   const [error, setError] = useState('');
   const turn = useRef(0);
   const last = useRef(0);
-  const sent = useRef({ at: 0, branch: '' });
+  const sent = useRef(0);
   const look = useCallback(() => {
     if (!site || !wanted) {
       return;
@@ -38,8 +38,8 @@ export function useReview(site: Site | null, wanted: boolean, branch: string | u
     getReview(site).then((next) => {
       if (turn.current === mine) {
         setError('');
-        const early = Date.now() - sent.current.at < SLOW && sent.current.branch === next.branch && next.tool === 'ok' && !next.pull;
-        setState((now) => (early && now?.pull ? { ...next, pull: now.pull } : next));
+        const early = Date.now() - sent.current < SLOW && next.tool === 'ok' && next.parts.length > 0;
+        setState((now) => (!early || !now ? next : { ...next, ...asOne(next.parts.map((p) => ({ ...p, pull: p.pull ?? now.parts.find((x) => x.path === p.path && x.branch === p.branch)?.pull ?? null }))) }));
       }
     }, (e: Error) => turn.current === mine && setError(e.message));
   }, [site, wanted]);
@@ -58,9 +58,9 @@ export function useReview(site: Site | null, wanted: boolean, branch: string | u
       removeEventListener('focus', back);
     };
   }, [look, branch]);
-  const onSent = (done: Sent, to: string) => {
-    sent.current = { at: Date.now(), branch: to };
-    setState((now) => now && { ...now, branch: to, pull: done.pull, link: done.link, problem: done.problem });
+  const onSent = (done: Sent) => {
+    sent.current = Date.now();
+    setState((now) => now && { ...now, problem: undefined, ...done.review });
   };
   return { state, error, look, onSent };
 }
@@ -114,7 +114,7 @@ const Out = ({ href, children, primary }: { href: string; children: string; prim
 );
 
 /** The review this folder is on, or what is in the way of one. */
-export function ReviewStatus({ review, way, sync, onLeave, onSee, onSetUp }: { review: Review; way: Way; sync: Sync; onLeave: () => Promise<void>; onSee: (number: number) => void; onSetUp: () => void }) {
+export function ReviewStatus({ review, way, sync, onLeave, onSee, onSetUp }: { review: Review; way: Way; sync: Sync; onLeave: () => Promise<void>; onSee: (which: Which) => void; onSetUp: () => void }) {
   const { state, error } = review;
   const [leaving, setLeaving] = useState(false);
   const [problem, setProblem] = useState('');
@@ -140,7 +140,9 @@ export function ReviewStatus({ review, way, sync, onLeave, onSee, onSetUp }: { r
     // When it worked, the site is read again and this is gone.
     onLeave().catch((e: Error) => setProblem(e.message)).finally(() => setLeaving(false));
   };
-  const sentHere = !!sync.main?.upstream;
+  const sentHere = state.sent;
+  const going = state.parts.filter((p) => p.branch !== p.base);
+  const where = (path: string) => (path ? `in “${path}”` : 'in the site');
   const done = pull?.state === 'merged';
   const back = <button type="button" className={`button${done ? ' primary' : ''}`} disabled={leaving || sync.busy} onClick={leave}>{leaving ? 'Going back…' : pull && !done ? 'Work on something else' : `Go back to “${base}”`}</button>;
   return (
@@ -149,6 +151,7 @@ export function ReviewStatus({ review, way, sync, onLeave, onSee, onSetUp }: { r
         <>
           <header className="row wrap"><h2>{pull.title}</h2><span className={`pill ${answerOf(pull).tone}`}>{answerOf(pull).text}</span></header>
           {story(pull, base).map((s) => <p key={s}>{s}</p>)}
+          {going.length > 1 && !done && <p className="hint">It is in {going.length} parts, as the content is in a repository of its own. The content goes in first, and then the site.</p>}
         </>
       ) : (
         <>
@@ -168,7 +171,10 @@ export function ReviewStatus({ review, way, sync, onLeave, onSee, onSetUp }: { r
       {problem && <p className="notice bad" role="alert">{problem}</p>}
       <div className="row wrap">
         {done && back}
-        {pull ? <><button type="button" className="button" onClick={() => onSee(pull.number)}>See the review</button><Out href={pull.url}>{`Open #${pull.number} on GitHub`}</Out></> : sentHere && <Out href={link} primary={tool !== 'ok'}>Open the review on GitHub</Out>}
+        {going.length > 1 ? going.map((p) => (p.pull
+          ? <button key={p.path} type="button" className="button" onClick={() => onSee({ part: p.path, number: p.pull!.number })}>See #{p.pull.number} {where(p.path)}</button>
+          : p.sent && <Out key={p.path} href={p.link} primary={tool !== 'ok'}>{`Open the review ${where(p.path)} on GitHub`}</Out>))
+          : pull ? <><button type="button" className="button" onClick={() => onSee({ part: going[0]?.path ?? '', number: pull.number })}>See the review</button><Out href={pull.url}>{`Open #${pull.number} on GitHub`}</Out></> : sentHere && <Out href={link} primary={tool !== 'ok'}>Open the review on GitHub</Out>}
         {!done && back}
       </div>
       {sync.changes.length > 0 && <p className="hint">{done ? `You have ${count(sync.changes.length, 'change')} that did not go with it. They come along to “${base}”.` : `When you go back to “${base}”, what you did not send comes along.`}</p>}

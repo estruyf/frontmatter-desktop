@@ -14,14 +14,14 @@ import { servePreview, Workspace } from '../../runner/server.mjs';
 import { ConfigError, NoConfigError } from '../core/config';
 import { isMedia, isPdf, isSafePath, isWritablePath, mediaMime } from '../core/paths';
 import { type Preferences, readPreferences } from '../core/preferences';
-import type { FileChange, Settled } from '../core/types';
+import type { FileChange, Settled, SiteConfig } from '../core/types';
 import { COMMANDS, type UpdateCommand, type UpdateState } from '../core/updates';
 import { locate } from './files';
 import { AiError, aiStatus, createAi } from './aiApi';
 import type { AiToolSpec } from './ai/tools';
 import { changeOf, GitError, gitState, history, pull, sync, undoChange, versionAt } from './git';
 import { listBranches, switchBranch } from './branches';
-import { checkReview, leaveReview, reviewState, sendForReview } from './review';
+import { checkReview, leaveReview, reviewState, sendForReview, type Tools, pointToContent } from './review';
 import { ReviewSites } from './reviewSite';
 import { answerReview, listReviews, mergeReview, reviewAsset, reviewDetail, reviewFile } from './reviews';
 import { applyCombine, lookCombine } from './combine';
@@ -109,6 +109,8 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
   const ai = createAi({ dataDir, tools: aiTools });
   const workspaces = new Map<string, Workspace>();
   const reviewSites = new ReviewSites();
+  /** What a review has to know of the site: its rules for Git, and where its content is. */
+  const toolsFor = (config: SiteConfig): Tools => ({ env, rules: config.git, folders: [...config.folders.map((f) => f.path), ...config.dataFiles.map((d) => d.file), ...config.dataFolders.map((d) => d.path), ...(config.staticFolder ? [config.staticFolder] : [])] });
   const user = userInfo().username || 'local';
   const signIn = new GitHubSignIn(env, !env);
   /** Kept by the app and not by the window, which forgets it when its address changes. */
@@ -621,32 +623,37 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
         const p = await project(given.repo);
         const { config } = await p.load();
         // One at a time: two runs of Git in one folder get in each other's way.
-        return (syncing = syncing.catch(() => null).then(() => checkReview(p.root, config.git)).then(() => sync(p.root, config.git, text(given.message, 5000), Array.isArray(given.only) ? names(given.only) : undefined)));
+        return (syncing = syncing.catch(() => null).then(() => checkReview(p.root, config.git, toolsFor(config))).then(() => sync(p.root, config.git, text(given.message, 5000), Array.isArray(given.only) ? names(given.only) : undefined)));
       }
       case 'GET git/review': {
         const p = await project(query.get('repo'));
         const { config } = await p.load();
-        return reviewState(p.root, config.git, { env });
+        return reviewState(p.root, config.git, toolsFor(config));
       }
       case 'POST git/review': {
         const given = await body(req);
         const p = await project(given.repo);
         const { config } = await p.load();
         const wanted = { title: text(given.title, 250), text: text(given.text, 20_000), only: Array.isArray(given.only) ? names(given.only) : undefined };
-        return (syncing = syncing.catch(() => null).then(() => sendForReview(p.root, config.git, wanted, { env })));
+        return (syncing = syncing.catch(() => null).then(() => sendForReview(p.root, config.git, wanted, toolsFor(config))));
       }
       case 'POST git/review-leave': {
         const p = await project((await body(req)).repo);
         const { config } = await p.load();
-        return (syncing = syncing.catch(() => null).then(() => leaveReview(p.root, config.git, { env })));
+        return (syncing = syncing.catch(() => null).then(() => leaveReview(p.root, config.git, toolsFor(config))));
       }
-      case 'GET git/reviews':
-        return listReviews((await project(query.get('repo'))).root, { env });
-      case 'GET git/review-detail':
-        return reviewDetail((await project(query.get('repo'))).root, Number(query.get('number')), { env });
+      case 'GET git/reviews': {
+        const p = await project(query.get('repo'));
+        return listReviews(p.root, toolsFor((await p.load()).config));
+      }
+      case 'GET git/review-detail': {
+        const p = await project(query.get('repo'));
+        return reviewDetail(p.root, Number(query.get('number')), toolsFor((await p.load()).config), query.get('part') ?? '');
+      }
       case 'GET git/review-file': {
         const path = query.get('path') ?? '';
-        const found = isSafePath(path) ? await reviewFile((await project(query.get('repo'))).root, query.get('from') ?? '', query.get('to') ?? '', path) : null;
+        const p = await project(query.get('repo'));
+        const found = isSafePath(path) ? await reviewFile(p.root, query.get('from') ?? '', query.get('to') ?? '', path, query.get('part') ?? '', toolsFor((await p.load()).config)) : null;
         if (!found) {
           throw new NotFound('This file could not be read. You can see it on GitHub.');
         }
@@ -654,13 +661,19 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
       }
       case 'GET git/review-asset': {
         const path = query.get('path') ?? '';
-        const bytes = isSafePath(path) && isMedia(path) ? await reviewAsset((await project(query.get('repo'))).root, query.get('commit') ?? '', path) : null;
+        const p = await project(query.get('repo'));
+        const bytes = isSafePath(path) && isMedia(path) ? await reviewAsset(p.root, query.get('commit') ?? '', path, query.get('part') ?? '', toolsFor((await p.load()).config)) : null;
         if (!bytes) {
           throw new NotFound('This file could not be read. You can see it on GitHub.');
         }
         res.writeHead(200, { 'content-type': mediaMime(path), 'content-length': bytes.length, 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox", 'cache-control': 'private, max-age=31536000, immutable', 'x-content-type-options': 'nosniff' });
         res.end(bytes);
         return undefined;
+      }
+      case 'POST git/review-content': {
+        const p = await project((await body(req)).repo);
+        const { config } = await p.load();
+        return (syncing = syncing.catch(() => null).then(() => pointToContent(p.root, toolsFor(config))));
       }
       case 'GET git/review-site': {
         const status = reviewSites.status((await project(query.get('repo'))).id, Number(query.get('after')) || 0);
@@ -669,7 +682,8 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
       case 'POST git/review-site': {
         const given = await body(req);
         const p = await project(given.repo);
-        await reviewSites.open(p.id, p.root, Number(given.number), text(given.head, 64), runSpec(given), { env });
+        const together = (Array.isArray(given.together) ? given.together : []).slice(0, 20).map((t: Record<string, unknown>) => ({ part: text(t?.part), number: Number(t?.number), head: text(t?.head, 64) }));
+        await reviewSites.open(p.id, p.root, { part: text(given.part), number: Number(given.number), head: text(given.head, 64), together }, runSpec(given), toolsFor((await p.load()).config));
         return { ok: true };
       }
       case 'POST git/review-site-stop':
@@ -677,12 +691,15 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
         return { ok: true };
       case 'POST git/review-answer': {
         const given = await body(req);
-        await answerReview((await project(given.repo)).root, { number: Number(given.number), head: text(given.head, 64), answer: text(given.answer, 20), text: text(given.text, 20_000) }, { env });
+        const p = await project(given.repo);
+        await answerReview(p.root, { number: Number(given.number), part: text(given.part), head: text(given.head, 64), answer: text(given.answer, 20), text: text(given.text, 20_000) }, toolsFor((await p.load()).config));
         return { ok: true };
       }
       case 'POST git/review-merge': {
         const given = await body(req);
-        return { merged: await mergeReview((await project(given.repo)).root, Number(given.number), text(given.head, 64), { env }) };
+        const p = await project(given.repo);
+        const { config } = await p.load();
+        return (syncing = syncing.catch(() => null).then(() => mergeReview(p.root, Number(given.number), text(given.head, 64), toolsFor(config), text(given.part))));
       }
       case 'GET git/history':
         return history((await project(query.get('repo'))).root, pagePath(query.get('path')));

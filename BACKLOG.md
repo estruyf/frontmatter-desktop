@@ -20,7 +20,6 @@ Not planned yet, most useful first. [PARITY.md](PARITY.md) has the full comparis
 - Rich text in fields.
 - `promptCopilot` for scripts.
 - Reviews: comment on one line or paragraph.
-- Reviews for a site with its content in a repository of its own.
 
 ## Pages and media
 

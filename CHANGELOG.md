@@ -8,7 +8,8 @@ What changed for people who use the app. The part of a version becomes the notes
   - **Reviews** in the sidebar shows what waits for you. Read what changed in each page, or how it reads, without changing your own folder. Then comment, ask for changes, approve, or merge it.
   - **On the site** runs your site with the changes of a review, in a copy on your computer. The app asks first, as it runs the code of the review, and shows which code files are different.
   - Opening and answering reviews from the app needs [GitHub's own tool](https://cli.github.com), signed in. Without it, the app sends the changes and gives you the link to finish on GitHub.
-  - A site that can't have reviews yet, such as one with its content in a repository of its own, says so next to the setting.
+  - It also works when the content is in a repository of its own. Each repository gets its own review, the content goes in first, and then the app sets the site to use the new content.
+  - A site that can't have reviews, such as one that is not on GitHub, says so next to the setting.
 - **Site settings** lists the sections of a long form under its name, and marks the one you are looking at.
 
 ## [0.1.0] - 2026-12-30

@@ -45,6 +45,7 @@ import { SitePicker } from './SitePicker';
 import { SiteView } from './SiteView';
 import { fromText, hasWork, newSnippet, type SnippetDraft } from './SnippetBuilder';
 import { SnippetsView } from './SnippetsView';
+import { readReviewId, reviewId } from '../core/review';
 import { answerOf, useReview } from './review';
 import { ReviewsView, useReviews } from './ReviewsView';
 import { type Choice, changesOf, count, EVERYTHING, told } from './sync';
@@ -240,7 +241,7 @@ export function App({ nonce, user, extended }: { nonce: string; user: string; ex
   // stops, so that nobody is asked again and again.
   const linked = !!localSite && !!git?.repos.some((r) => r.remote && r.upstream);
   /** Whether changes are looked at first, and how that goes. */
-  const review = useReview(localSite, !!git?.git && (!!localSite?.config.git.review || ((view === 'changes' || view === 'reviews') && !file)), git?.repos.find((r) => r.path === '')?.branch);
+  const review = useReview(localSite, !!git?.git && (!!localSite?.config.git.review || ((view === 'changes' || view === 'reviews') && !file)), git?.repos.map((r) => r.branch).join(' '));
   /** Also when it is asked for and cannot be done: the screen then says why. */
   const showReviews = !!review.state?.on || (!!git?.git && !!localSite?.config.git.review);
   const reviews = useReviews(localSite, !!review.state?.on, view === 'reviews' && !file);
@@ -978,15 +979,15 @@ export function App({ nonce, user, extended }: { nonce: string; user: string; ex
           {...sending(site)} said={published} onOpen={openFile} onLost={setPullError} review={review}
           ask={site.config.git.review === undefined && !direct.includes(site.repo) ? { yes: () => wantReviews(site), no: () => (setDirect([...direct, site.repo]), store('publish-directly', [...direct, site.repo])) } : null}
           onLeave={() => toBase(site)}
-          onSee={(n) => go({ repo, branch, view: 'reviews', review: String(n) })}
+          onSee={(w) => go({ repo, branch, view: 'reviews', review: reviewId(w.part, w.number) })}
           onSetUp={() => go({ repo, branch, view: 'settings', panel: 'app' })}
         />
       ) : view === 'reviews' && review.state && !review.state.on ? (
         <main className="list stack"><h1>Reviews</h1><p>{review.state.why ?? 'This site does not ask for reviews. You can turn that on under Site settings, Basics.'}</p></main>
       ) : view === 'reviews' ? (
         <ReviewsView
-          site={site} reviews={reviews} number={Number(route.review) || null}
-          onNumber={(n) => go({ repo, branch, view: 'reviews', review: n ? String(n) : undefined })}
+          site={site} reviews={reviews} which={readReviewId(route.review)}
+          onWhich={(w) => go({ repo, branch, view: 'reviews', review: w ? reviewId(w.part, w.number) : undefined })}
           onSetUp={() => go({ repo, branch, view: 'settings', panel: 'app' })}
           // What went in is not here yet, and it can be the review this folder is on.
           onMerged={() => (review.look(), void getGit(site, true).then(setGit, () => {}))}

@@ -4,13 +4,13 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { compareUrl, gitHubRepo, holdOf, mergeWay, readPull, readReview, reviewBranch, reviewTitle } from '../src/core/review';
+import { asOne, compareUrl, gitHubRepo, holdOf, mergeWay, readPull, readReview, readReviewId, reviewBranch, reviewId, type ReviewPart, reviewTitle } from '../src/core/review';
 import type { GitRules } from '../src/core/types';
 import { gitState, sync } from '../src/local/git';
-import { checkReview, leaveReview, reviewState, sendForReview } from '../src/local/review';
+import { checkReview, leaveReview, pointToContent, reviewState, sendForReview } from '../src/local/review';
 import { answerReview, headToRun, listReviews, mergeReview, reviewAsset, reviewDetail, reviewFile } from '../src/local/reviews';
-import { checkoutInto, furnish } from '../src/local/reviewSite';
-import { fakeGitHub } from './e2e/github.mjs';
+import { checkoutAll, checkoutInto, furnish } from '../src/local/reviewSite';
+import { fakeGitHub, fakeGitHubs } from './e2e/github.mjs';
 
 const made: string[] = [];
 afterEach(() => made.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true })));
@@ -80,7 +80,7 @@ describe('a review', () => {
     await expect(checkReview(t.site, rules)).rejects.toThrow(/reviewed first/);
     expect(await reviewState(t.site, rules, t.tools)).toMatchObject({ possible: true, on: true, base: 'main', branch: 'main', pull: null, link: '' });
     const sent = await sendForReview(t.site, rules, { title: 'New loaf', text: 'Look at the times.', only: ['a.md'] }, t.tools);
-    expect(sent.pull).toMatchObject({ number: 11, title: 'New loaf', state: 'open', answer: 'waiting' });
+    expect(sent.review.pull).toMatchObject({ number: 11, title: 'New loaf', state: 'open', answer: 'waiting' });
     expect(t.hub.read()[0]).toMatchObject({ base: 'main', branch: 'review/new-loaf', body: 'Look at the times.' });
     expect(t.on()).toBe('review/new-loaf');
     expect(git(t.remote, 'show', 'review/new-loaf:a.md')).toBe('two');
@@ -134,7 +134,7 @@ describe('a review', () => {
     t.hub.signOut();
     t.put('a.md', 'two\n');
     const sent = await sendForReview(t.site, rules, { title: 'By hand', text: '' }, t.tools);
-    expect(sent).toMatchObject({ pull: null, link: 'https://github.com/acme/site/compare/main...review/by-hand?expand=1&title=By+hand' });
+    expect(sent.review).toMatchObject({ pull: null, link: 'https://github.com/acme/site/compare/main...review/by-hand?expand=1&title=By+hand' });
     expect(git(t.remote, 'show', 'review/by-hand:a.md')).toBe('two');
     expect((await reviewState(t.site, rules, t.tools)).tool).toBe('signin');
     rmSync(join(t.base, 'hub', 'bin', 'gh'));
@@ -153,10 +153,10 @@ describe('a review', () => {
     await expect(sendForReview(t.site, rules, { title: 'x', text: '' }, t.tools)).rejects.toThrow(/kept on the branch “review\/x”/);
     expect(t.hub.read()).toEqual([]);
     rmSync(join(t.remote, 'hooks', 'pre-receive'));
-    expect((await sendForReview(t.site, rules, { title: 'x', text: '', only: [] }, t.tools)).pull?.number).toBe(11);
+    expect((await sendForReview(t.site, rules, { title: 'x', text: '', only: [] }, t.tools)).review.pull?.number).toBe(11);
   });
 
-  it('is only for sites on GitHub that are online, with one repository', async () => {
+  it('is only for sites on GitHub that are online', async () => {
     const t = place();
     git(t.site, 'remote', 'set-url', 'origin', t.remote);
     expect(await reviewState(t.site, rules, t.tools)).toMatchObject({ possible: false, on: false, why: expect.stringContaining('on GitHub') });
@@ -265,7 +265,7 @@ describe('the reviews of others', () => {
     const now = await reviewDetail(t.site, 11, t.tools);
     await answerReview(t.site, { number: 11, head: now.head, answer: 'approved', text: '' }, t.tools);
     expect((await listReviews(t.site, t.tools)).items[0]).toMatchObject({ answer: 'approved' });
-    expect(await mergeReview(t.site, 11, now.head, t.tools)).toBe(true);
+    expect(await mergeReview(t.site, 11, now.head, t.tools)).toEqual({ merged: true });
     expect(git(t.remote, 'show', 'main:a.md')).toBe('even better');
     expect((await listReviews(t.site, t.tools)).items).toEqual([]);
     await expect(reviewDetail(t.site, 99, t.tools)).rejects.toThrow(/PullRequest/);
@@ -281,5 +281,146 @@ describe('the reviews of others', () => {
     expect(hold({ mergeable: 'CONFLICTING', mergeStateStatus: 'DIRTY' })).toMatch(/same text/);
     expect(mergeWay({ mergeCommitAllowed: true, squashMergeAllowed: true, viewerDefaultMergeMethod: 'SQUASH' })).toBe('squash');
     expect(mergeWay({ mergeCommitAllowed: false, rebaseMergeAllowed: true, viewerDefaultMergeMethod: 'MERGE' })).toBe('rebase');
+  });
+});
+
+describe('a site with its content in a repository of its own', () => {
+  function parted() {
+    const t = place();
+    const [source, content, inside] = [join(t.base, 'source'), join(t.base, 'content.git'), join(t.site, 'content')];
+    const me = (cwd: string) => [['user.name', 'T'], ['user.email', 't@localhost'], ['commit.gpgsign', 'false']].forEach(([k, v]) => git(cwd, 'config', k, v));
+    mkdirSync(source);
+    git(source, 'init', '-q', '-b', 'main');
+    me(source);
+    writeFileSync(join(source, 'loaf.md'), 'one\n');
+    git(source, 'add', '-A');
+    git(source, 'commit', '-qm', 'Start');
+    git(t.base, 'init', '-q', '--bare', '-b', 'main', content);
+    git(source, 'push', '-q', content, 'main');
+    git(t.site, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', '-b', 'main', content, 'content');
+    me(inside);
+    git(t.site, 'commit', '-qm', 'Content');
+    git(t.site, '-c', `url.${t.remote}.insteadOf=https://github.com/acme/site.git`, 'push', '-q');
+    // As after a clone.
+    git(inside, 'checkout', '-q', '--detach');
+    const hub = fakeGitHubs(join(t.base, 'hubs'), t.site, { remotes: { site: t.remote, content } });
+    const uses = (ref = 'main') => git(t.remote, 'rev-parse', `${ref}:content`);
+    return { ...t, content, inside, hub, uses, tools: { env: hub.env, rules, folders: ['content'] }, tip: () => git(content, 'rev-parse', 'main'), at: () => [t.on(), git(inside, 'branch', '--show-current')] };
+  }
+  const open = { ...rules, disabledBranches: [] };
+
+  it('sends only the content when nothing else changed, and points the site to it once it is in', async () => {
+    const t = parted();
+    const tools = { ...t.tools, rules: open };
+    expect(await reviewState(t.site, open, tools)).toMatchObject({ possible: true, on: true, base: 'main', branch: 'main', pull: null, parts: [{ path: 'content', branch: 'main' }, { path: '' }] });
+    t.put('content/loaf.md', 'two\n');
+    await expect(checkReview(t.site, open, tools)).rejects.toThrow(/reviewed first/);
+    const started = t.uses();
+    const sent = await sendForReview(t.site, open, { title: 'Loaf', text: 'Look.', only: ['content/loaf.md'] }, tools);
+    expect(sent.review).toMatchObject({ branch: 'review/loaf', sent: true, pull: { number: 11, state: 'open' } });
+    expect([t.at(), t.hub.read(), t.hub.content.read().length]).toEqual([['main', 'review/loaf'], [], 1]);
+    expect(git(t.content, 'show', 'review/loaf:loaf.md')).toBe('two');
+    // Publishing would put the site on content that nobody agreed to.
+    await expect(checkReview(t.site, open, tools)).rejects.toThrow(/reviewed first/);
+    // More of it, and now the site as well.
+    t.put('content/loaf.md', 'three\n');
+    t.put('a.md', 'with it\n');
+    const more = await sendForReview(t.site, open, { title: 'More', text: '' }, tools);
+    expect(more.review.parts.map((p) => [p.path, p.branch, p.pull?.number])).toEqual([['content', 'review/loaf', 11], ['', 'review/loaf', 11]]);
+    expect(t.hub.read()[0].body).toMatch(/acme\/content#11/);
+    expect(git(t.content, 'show', 'review/loaf:loaf.md')).toBe('three');
+    // The site keeps the content it has, so two reviews never clash over that.
+    expect(t.uses('review/loaf')).toBe(started);
+
+    const site = await reviewDetail(t.site, 11, tools);
+    const one = await reviewDetail(t.site, 11, tools, 'content');
+    expect(site).toMatchObject({ part: '', files: [{ path: 'a.md', state: 'changed' }], hold: expect.stringMatching(/#11 in “content”.*first/), together: [{ part: 'content', number: 11 }] });
+    expect(one).toMatchObject({ part: 'content', files: [{ path: 'content/loaf.md', state: 'changed' }], hold: '', together: [{ part: '', number: 11 }] });
+    expect(await reviewFile(t.site, one.from, one.head, 'content/loaf.md', 'content', tools)).toMatchObject({ before: 'one\n', after: 'three\n' });
+    expect(await reviewFile(t.site, one.from, one.head, 'loaf.md', 'content', tools)).toBeNull();
+    await expect(reviewFile(t.site, one.from, one.head, '../x', '..', tools)).rejects.toThrow(/could not be found/);
+    expect((await listReviews(t.site, tools)).items.map((i) => i.part).sort()).toEqual(['', 'content']);
+
+    // Both run together.
+    const dir = join(t.base, 'copy');
+    mkdirSync(dir);
+    await checkoutAll(dir, t.site, new Map([['', site.head], ['content', one.head]]));
+    expect([readFileSync(join(dir, 'a.md'), 'utf8'), readFileSync(join(dir, 'content/loaf.md'), 'utf8')]).toEqual(['with it\n', 'three\n']);
+    const alone = join(t.base, 'alone');
+    mkdirSync(alone);
+    await checkoutAll(alone, t.site, new Map([['', site.head]]));
+    expect(readFileSync(join(alone, 'content/loaf.md'), 'utf8')).toBe('one\n');
+
+    await expect(mergeReview(t.site, 11, site.head, tools)).rejects.toThrow(/has to go in first/);
+    expect(await mergeReview(t.site, 11, one.head, tools, 'content')).toEqual({ merged: true, content: null });
+    expect(t.uses()).toBe(started);
+    expect((await reviewState(t.site, open, tools)).pull).toMatchObject({ state: 'open' });
+    const refs = git(t.site, 'status', '--porcelain');
+    expect(await mergeReview(t.site, 11, site.head, tools)).toEqual({ merged: true, content: { how: 'done' } });
+    expect([t.uses(), git(t.remote, 'show', 'main:a.md'), git(t.site, 'status', '--porcelain')]).toEqual([t.tip(), 'with it', refs]);
+    expect((await reviewState(t.site, open, tools)).pull?.state).toBe('merged');
+    await leaveReview(t.site, open, tools);
+    expect([t.at(), t.read('content/loaf.md'), git(t.inside, 'branch', '--list', 'review/*')]).toEqual([['main', 'main'], 'three\n', '']);
+    expect(await listReviews(t.site, tools)).toMatchObject({ items: [] });
+  }, 60_000);
+
+  it('makes a review of using new content, where the site takes nothing directly', async () => {
+    const t = parted();
+    t.put('content/loaf.md', 'two\n');
+    await sendForReview(t.site, open, { title: 'Loaf', text: '' }, t.tools);
+    expect((await listReviews(t.site, t.tools)).behind).toBeUndefined();
+    // On GitHub itself, where nothing points the site to it.
+    t.hub.content.squash(11);
+    expect((await listReviews(t.site, t.tools)).behind).toEqual(['content']);
+    const before = t.uses();
+    // The rules here say that nothing is published from “main”.
+    expect(await pointToContent(t.site, t.tools)).toMatchObject({ how: 'review', url: expect.stringContaining('/acme/site/pull/11') });
+    const [pull] = t.hub.read();
+    expect([t.uses(), t.uses(pull.branch)]).toEqual([before, t.tip()]);
+    const it = await reviewDetail(t.site, 11, t.tools);
+    expect(it).toMatchObject({ title: 'Use the latest content', files: [{ path: 'content', state: 'folder' }], hold: '' });
+    await mergeReview(t.site, 11, it.head, t.tools);
+    expect(t.uses()).toBe(t.tip());
+    expect(await pointToContent(t.site, t.tools)).toEqual({ how: 'same' });
+    // GitHub can refuse it as well.
+    t.hub.content.open('bo/x', 'X', (copy: string) => writeFileSync(join(copy, 'loaf.md'), 'four\n'));
+    t.hub.content.squash(12);
+    writeFileSync(join(t.remote, 'hooks', 'pre-receive'), '#!/bin/sh\nread a b ref\n[ "$ref" != refs/heads/main ] || { echo "GH006: Protected branch update failed" >&2; exit 1; }\n', { mode: 0o755 });
+    expect(await pointToContent(t.site, { ...t.tools, rules: open })).toMatchObject({ how: 'review' });
+  }, 60_000);
+
+  it('leaves everything as it was when a version could not be kept', async () => {
+    const t = parted();
+    const at = git(t.inside, 'rev-parse', 'HEAD');
+    const hooks = git(t.inside, 'rev-parse', '--path-format=absolute', '--git-path', 'hooks');
+    mkdirSync(hooks, { recursive: true });
+    writeFileSync(join(hooks, 'pre-commit'), '#!/bin/sh\necho "Too long" >&2\nexit 1\n', { mode: 0o755 });
+    t.put('content/loaf.md', 'two\n');
+    t.put('a.md', 'two\n');
+    await expect(sendForReview(t.site, open, { title: 'x', text: '' }, t.tools)).rejects.toThrow(/Too long/);
+    expect([t.at(), git(t.inside, 'rev-parse', 'HEAD'), t.read('content/loaf.md'), git(t.inside, 'branch', '--list', 'review/*'), git(t.site, 'branch', '--list', 'review/*')]).toEqual([['main', ''], at, 'two\n', '', '']);
+  }, 60_000);
+
+  it('has nothing to do with a repository without content, and says when the content is not on GitHub', async () => {
+    const t = parted();
+    const theme = { ...t.tools, folders: ['pages'] };
+    expect((await reviewState(t.site, open, theme)).parts.map((p) => p.path)).toEqual(['']);
+    t.put('content/loaf.md', 'two\n');
+    await expect(sendForReview(t.site, open, { title: 'x', text: '', only: ['content/loaf.md'] }, theme)).rejects.toThrow(/Leave them out/);
+    git(t.inside, 'remote', 'set-url', 'origin', t.content);
+    expect(await reviewState(t.site, open, t.tools)).toMatchObject({ possible: false, why: expect.stringContaining('“content” is not there') });
+    expect(await reviewState(t.site, { ...open, submodule: { pull: true, push: false } }, t.tools)).toMatchObject({ possible: false, why: expect.stringContaining('from publishing “content”') });
+  });
+
+  it('counts as one review for who sent it', () => {
+    const pull = (more: object) => ({ ...readPull({ number: 1, state: 'OPEN', url: 'u' }), ...more });
+    const part = (path: string, more: object): ReviewPart => ({ path, base: 'main', branch: 'review/x', sent: true, tool: 'ok', link: `l${path}`, pull: null, ...more });
+    const all = (...pulls: object[]) => asOne(pulls.map((p, i) => part(String(i), { pull: pull(p) }))).pull;
+    expect(all({ answer: 'approved', by: ['a'] }, { answer: 'waiting' })?.answer).toBe('waiting');
+    expect(all({ answer: 'approved', by: ['a'] }, { answer: 'changes', by: ['b'] })).toMatchObject({ answer: 'changes', by: ['b'] });
+    expect(all({ state: 'merged' }, { state: 'open', checks: 'failing' })).toMatchObject({ state: 'open', checks: 'failing' });
+    expect(all({ state: 'merged' }, { state: 'merged' })?.state).toBe('merged');
+    expect(asOne([part('c', { pull: pull({}) }), part('', {})])).toMatchObject({ pull: null, link: 'l' });
+    expect([readReviewId(reviewId('src/a@b', 4)), readReviewId('7'), readReviewId('x'), readReviewId(undefined)]).toEqual([{ part: 'src/a@b', number: 4 }, { part: '', number: 7 }, null, null]);
   });
 });
