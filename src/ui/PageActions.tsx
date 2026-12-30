@@ -1,7 +1,7 @@
 // What can be done with one page of the list, without opening it.
 
 import { ExternalLink } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { folderFor } from '../core/config';
 import { previewPath } from '../core/create';
 import { afterMove, movedAlong, movedTo, nameFromTitle, placesFor, translationsOf, unitOf } from '../core/move';
@@ -12,6 +12,7 @@ import type { PendingRun } from './App';
 import { Confirm } from './Confirm';
 import type { Summary } from './ContentList';
 import { filesIn } from './FolderMenu';
+import { Menu } from './MenuBox';
 
 const typeOf = (page: Summary | undefined, config: SiteConfig) => config.contentTypes.find((t) => t.name === page?.type);
 /** Where a page is on the site, if its file were at `path`. */
@@ -52,37 +53,6 @@ export function PageMenu({ site, page, pages, unsaved, button, scripts, onClose,
   const own = scripts.filter((s) => !s.contentTypes?.length || s.contentTypes.includes(page.type));
   const translations = translationsOf(page.path, config);
 
-  // In the top layer of the window, so that neither the card nor the list cuts it off.
-  useLayoutEffect(() => {
-    const box = ref.current!;
-    if (!box.matches(':popover-open')) {
-      box.showPopover();
-    }
-    const at = button.getBoundingClientRect();
-    const { offsetWidth: w, offsetHeight: h } = box;
-    const below = at.bottom + 4 + h <= innerHeight - 8;
-    // Never over its own button: a second click there would be for what lies on top of it.
-    const beside = !below && at.top - h - 4 < 8;
-    const left = !beside ? at.right - w : at.right + 4 + w <= innerWidth - 8 ? at.right + 4 : at.left - w - 4;
-    box.style.top = `${below ? at.bottom + 4 : beside ? Math.max(8, Math.min(at.top, innerHeight - h - 8)) : at.top - h - 4}px`;
-    box.style.left = `${Math.max(8, Math.min(left, innerWidth - w - 8))}px`;
-  }, [button, error]);
-  useEffect(() => {
-    const box = ref.current!;
-    box.querySelector<HTMLElement>('button:not(:disabled)')?.focus({ preventScroll: true });
-    const toggled = (e: Event) => (e as ToggleEvent).newState === 'closed' && onClose();
-    // The page moves away from under the menu, so the menu goes.
-    const scrolled = (e: Event) => !box.contains(e.target as Node) && onClose();
-    box.addEventListener('toggle', toggled);
-    addEventListener('scroll', scrolled, true);
-    addEventListener('resize', onClose);
-    return () => {
-      box.removeEventListener('toggle', toggled);
-      removeEventListener('scroll', scrolled, true);
-      removeEventListener('resize', onClose);
-    };
-  }, [onClose]);
-
   const then = (action: () => void) => () => {
     ref.current?.hidePopover();
     onClose();
@@ -95,21 +65,7 @@ export function PageMenu({ site, page, pages, unsaved, button, scripts, onClose,
   };
 
   return (
-    <div
-      ref={ref}
-      popover="auto"
-      className="page-menu"
-      role="group"
-      aria-label={`Actions for ${page.title}`}
-      onKeyDown={(e) => {
-        const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
-        if (step) {
-          e.preventDefault();
-          const all = [...ref.current!.querySelectorAll<HTMLElement>('button:not(:disabled), a')];
-          all[(all.indexOf(document.activeElement as HTMLElement) + step + all.length) % all.length]?.focus();
-        }
-      }}
-    >
+    <Menu box={ref} label={`Actions for ${page.title}`} button={button} size={error} onClose={onClose}>
       <button onClick={then(() => onOpen(page.path))}>Open</button>
       <button onClick={then(() => onTab(page.path))}>Open in new tab</button>
       {site.pins && page.published && <button onClick={attempt(async () => {
@@ -140,7 +96,7 @@ export function PageMenu({ site, page, pages, unsaved, button, scripts, onClose,
         </>
       )}
       {error && <p className="notice bad" role="alert">{error}</p>}
-    </div>
+    </Menu>
   );
 }
 

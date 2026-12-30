@@ -4022,6 +4022,146 @@ const scenarios = {
     assert.deepEqual(size('public/images/wide-cropped.png'), [90, 100]);
   },
 
+  async 'media: the menu on a card, to view, resize, convert and delete'(t) {
+    const { page } = t;
+    const file = (path) => join(t.folder, path);
+    const size = (path) => { const b = readFileSync(file(path)); return [b.readUInt32BE(16), b.readUInt32BE(20)]; };
+    // Noise, so that a kind that leaves out detail is a lot smaller.
+    const data = await page.evaluate(() => {
+      const c = Object.assign(document.createElement('canvas'), { width: 600, height: 300 });
+      const x = c.getContext('2d');
+      const d = x.createImageData(600, 300);
+      let n = 1;
+      d.data.forEach((_, i) => (d.data[i] = i % 4 === 3 ? 255 : (n = (n * 48271) % 2147483647) % 256));
+      x.putImageData(d, 0, 0);
+      return c.toDataURL('image/png').split(',')[1];
+    });
+    for (const name of ['noise.png', 'second.png']) {
+      writeFileSync(file(`public/images/${name}`), Buffer.from(data, 'base64'));
+    }
+    writeFileSync(file('content/journal/noise.md'), '---\ntitle: Noise\ndate: 2026-01-01\n---\n\n![x](/images/noise.png)\n');
+    const settings = parseJsonc(read(t, 'frontmatter.json'), [], { allowTrailingComma: true });
+    writeFileSync(file('frontmatter.json'), JSON.stringify({ ...settings, 'frontMatter.media.sizes': [{ title: 'Card', width: 300 }, { width: 100, height: 100 }] }, null, 2));
+    await page.reload();
+    await tab(t, 'Media');
+    await openMedia(t, /^images/);
+    const tile = (name) => page.locator('.tile', { has: page.getByRole('button', { name }) });
+    const menu = page.locator('.page-menu.with-icons');
+    const choose = async (name, what) => {
+      await tile(name).hover();
+      await tile(name).getByRole('button', { name: 'Actions' }).click();
+      await menu.getByRole('button', { name: what }).click();
+    };
+    // The same menu with the other mouse button, and a second click on its button closes it.
+    await page.getByRole('button', { name: 'noise.png' }).click({ button: 'right' });
+    await menu.getByRole('button', { name: 'Resize…' }).waitFor();
+    await page.screenshot({ path: `${OUT}local-media-menu.png` });
+    await tile('noise.png').getByRole('button', { name: 'Actions' }).click();
+    await menu.waitFor({ state: 'detached' });
+
+    await choose('noise.png', 'View');
+    const viewer = page.locator('dialog.viewer');
+    await viewer.getByText('600 × 300').waitFor();
+    await page.screenshot({ path: `${OUT}local-media-view.png` });
+    await page.keyboard.press('ArrowRight');
+    await viewer.locator('strong', { hasNotText: 'noise.png' }).waitFor();
+    // To the first, past it, and back.
+    for (let i = 0; i < 6; i++) {
+      await page.keyboard.press('ArrowLeft');
+    }
+    await viewer.locator('[aria-label="Previous"]:disabled').waitFor();
+    await page.keyboard.press('ArrowRight');
+    await viewer.locator('[aria-label="Previous"]:enabled').waitFor();
+    await page.keyboard.press('Escape');
+    await viewer.waitFor({ state: 'detached' });
+
+    // One of the sizes of the site, as a new image.
+    await choose('noise.png', 'Resize…');
+    const resize = page.getByRole('dialog', { name: 'Resize noise.png' });
+    assert.deepEqual(await resize.locator('option').allTextContents(), ['Card (300 pixels wide)', '100 × 100', 'Another size']);
+    await resize.getByText('300 × 150, from 600 × 300').waitFor();
+    await page.screenshot({ path: `${OUT}local-media-resize.png` });
+    await resize.getByLabel(/Keep the original/).check();
+    await resize.getByRole('button', { name: 'Resize' }).click();
+    await page.getByRole('button', { name: 'noise-300x150.png' }).waitFor();
+    assert.deepEqual([size('public/images/noise-300x150.png'), size('public/images/noise.png')], [[300, 150], [600, 300]]);
+    // A size of your own, in place. Larger than it is does nothing.
+    await choose('second.png', 'Resize…');
+    const own = page.getByRole('dialog', { name: 'Resize second.png' });
+    await own.getByLabel('Size').selectOption('Another size');
+    await own.getByLabel(/^Width/).fill('5000');
+    await own.getByText('It is not larger than that').waitFor();
+    await own.getByLabel(/^Width/).fill('200');
+    await own.getByText('200 × 100, from 600 × 300').waitFor();
+    await own.getByRole('button', { name: 'Resize' }).click();
+    await own.waitFor({ state: 'detached' });
+    assert.deepEqual(size('public/images/second.png'), [200, 100]);
+
+    // To another kind: the page follows, and the original goes.
+    await choose('noise.png', 'Convert…');
+    const convert = page.getByRole('dialog', { name: 'Convert noise.png' });
+    await convert.getByText('% smaller').waitFor();
+    await page.screenshot({ path: `${OUT}local-media-convert.png` });
+    await convert.getByRole('button', { name: 'Convert' }).click();
+    await page.getByText(/^Converted noise\.webp: .*Updated in 1 file\.$/).waitFor();
+    assert.equal(readFileSync(file('public/images/noise.webp')).toString('latin1', 8, 12), 'WEBP');
+    assert.ok(!existsSync(file('public/images/noise.png')));
+    assert.match(readFileSync(file('content/journal/noise.md'), 'utf8'), /!\[x\]\(\/images\/noise\.webp\)/);
+
+    // Several at once.
+    await page.getByRole('button', { name: 'Select', exact: true }).click();
+    await page.getByRole('button', { name: 'second.png' }).click();
+    await page.getByRole('button', { name: 'noise-300x150.png' }).click();
+    await page.screenshot({ path: `${OUT}local-media-several.png` });
+    await page.getByRole('button', { name: 'Convert…' }).click();
+    const both = page.getByRole('dialog', { name: 'Convert 2 files' });
+    await both.locator('select').selectOption('JPEG');
+    await both.getByRole('button', { name: 'Convert' }).click();
+    await page.getByText(/^Converted 2 images/).waitFor();
+    assert.ok(existsSync(file('public/images/second.jpg')) && existsSync(file('public/images/noise-300x150.jpg')) && !existsSync(file('public/images/second.png')));
+
+    // Written again with less detail, and left alone when that wins nothing.
+    const small = file('public/images/noise-300x150.jpg');
+    const before = readFileSync(small).length;
+    await choose('noise-300x150.jpg', 'Optimize…');
+    const optimize = page.getByRole('dialog', { name: 'Optimize noise-300x150.jpg' });
+    await optimize.getByLabel(/^Quality/).fill('100');
+    await optimize.getByText('It is about as small as it gets').waitFor();
+    await optimize.getByLabel(/^Quality/).fill('30');
+    await optimize.getByText('% smaller').waitFor();
+    await optimize.getByRole('button', { name: 'Optimize' }).click();
+    await page.getByText(/^Optimized noise-300x150\.jpg/).waitFor();
+    assert.ok(readFileSync(small).length < before * 0.7);
+
+    await choose('second.jpg', 'Rename…');
+    const rename = page.getByRole('dialog', { name: 'Rename second.jpg' });
+    await rename.getByRole('button', { name: 'Cancel' }).click();
+    await rename.waitFor({ state: 'detached' });
+    await choose('second.jpg', 'Delete…');
+    await page.getByRole('dialog', { name: 'Delete second.jpg?' }).getByRole('button', { name: 'Delete' }).click();
+    await page.getByRole('button', { name: 'second.jpg' }).waitFor({ state: 'detached' });
+    assert.ok(!existsSync(file('public/images/second.jpg')));
+  },
+
+  async 'settings: the sizes to choose from'(t) {
+    const { page } = t;
+    await page.getByRole('button', { name: 'Site settings' }).click();
+    const sizes = page.getByRole('group', { name: 'Sizes to choose from' });
+    await sizes.getByRole('button', { name: 'Use your own sizes' }).click();
+    await sizes.getByRole('button', { name: 'Add a size' }).click();
+    await sizes.getByLabel('Name').last().fill('Banner');
+    await sizes.getByLabel('Width').last().fill('1200');
+    await sizes.getByLabel('Height').last().fill('630');
+    await sizes.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${OUT}local-media-sizes.png` });
+    await page.getByRole('button', { name: 'Save…' }).click();
+    await page.getByRole('dialog', { name: 'Save the settings' }).getByRole('button', { name: /^Save/ }).click();
+    await page.getByText(/^Saved.*\.$/).first().waitFor();
+    const saved = parseJsonc(read(t, 'frontmatter.json'), [], { allowTrailingComma: true })['frontMatter.media.sizes'];
+    assert.equal(saved.length, 6);
+    assert.deepEqual(saved[5], { title: 'Banner', width: 1200, height: 630 });
+  },
+
   async 'search: finds words in the text of a page'(t) {
     const { page } = t;
     await page.getByRole('searchbox').first().fill('no hurry');

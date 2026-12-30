@@ -490,6 +490,14 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
         const given = await body(req);
         return (await project(given.repo)).renameMedia(text(given.path), text(given.name, 200), given.folder === undefined ? undefined : text(given.folder));
       }
+      case 'POST local/media-convert': {
+        const given = await body(req);
+        const kind = text(given.kind, 10);
+        if (!['webp', 'jpg', 'png'].includes(kind) || typeof given.base64 !== 'string' || !given.base64) {
+          throw new BadRequest('Invalid request.');
+        }
+        return (await project(given.repo)).renameMedia(text(given.path), '', undefined, { kind, sha: text(given.sha, 64), bytes: Buffer.from(given.base64, 'base64') });
+      }
       case 'GET local/search':
         return (await project(query.get('repo'))).search(text(query.get('q'), 200));
       case 'POST local/terms': {

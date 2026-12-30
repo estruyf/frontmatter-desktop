@@ -467,7 +467,7 @@ dialog form { display: grid; gap: 14px; }
 .media-actions { display: grid; margin: 0 -8px; }
 .media-actions .ghost { display: flex; align-items: center; gap: 9px; padding: 7px 8px; text-align: left; }
 .media-actions .danger { color: var(--bad); }
-.grid.large > button[aria-current] { outline: 2px solid var(--accent); outline-offset: 2px; }
+.grid.large button[aria-current] { outline: 2px solid var(--accent); outline-offset: 2px; }
 .media[open] { display: grid; gap: 14px; width: min(860px, calc(100vw - 32px)); max-height: 84vh; align-content: start; }
 .upload { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .upload select { width: auto; max-width: 300px; }
@@ -1214,7 +1214,11 @@ details > .result { margin-top: 10px; }
 .menu > div p { padding: 6px 10px; }
 .button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
 .pick { width: 20px; height: 20px; flex: none; border: 2px solid var(--muted); border-radius: 5px; background: var(--sheet); }
-.cards li, .grid.large button { position: relative; }
+.cards li, .tile, .tile > button:first-child { position: relative; }
+.tile > button:first-child { display: block; width: 100%; height: 100%; }
+.grid .tile-actions { position: absolute; top: 8px; right: 8px; z-index: 1; display: grid; place-items: center; width: 30px; height: 28px; padding: 0; opacity: 0; box-shadow: 0 1px 4px rgb(4 9 21 / .2); }
+.tile:hover .tile-actions, .tile-actions:focus-visible, .tile-actions[aria-expanded='true'], .tile > button[aria-current] + .tile-actions { opacity: 1; }
+@media (hover: none) { .grid .tile-actions { opacity: 1; } }
 .cards .pick, .grid .pick { position: absolute; top: 10px; left: 10px; z-index: 1; padding: 0 !important; }
 .pages.rows:not(.terms) > li:has(.pick) > button { grid-template-columns: 20px 64px minmax(0, 1fr) 190px 7em; }
 .picked .pick { border-color: var(--accent); background: var(--accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='white' stroke-width='2.5'%3E%3Cpath d='M3 8.5l3.2 3L13 5'/%3E%3C/svg%3E") center / 16px; }
@@ -1324,6 +1328,16 @@ progress { width: 100%; accent-color: var(--accent); }
 .page-menu > hr { margin: 4px 0; border: 0; border-top: 1px solid var(--line); }
 .page-menu > p { margin: 4px; padding: 4px 6px; }
 .page-menu > .danger { color: var(--bad); }
+.page-menu.with-icons > button { display: flex; align-items: center; gap: 10px; }
+.page-menu.with-icons > button > svg { flex: none; }
+dialog.viewer { width: calc(100vw - 48px); max-width: none; height: calc(100vh - 48px); max-height: none; padding: 12px; overflow: hidden; }
+dialog.viewer[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 12px; }
+dialog.viewer:focus { outline: none; }
+.viewer header .button { padding: 7px; }
+.viewer header strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.viewer-shown { display: grid; place-items: center; min-height: 0; border-radius: 6px; background: var(--paper); }
+.viewer-shown :is(img, video) { max-width: 100%; max-height: 100%; min-height: 0; object-fit: contain; }
+.size-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) auto; gap: 12px; align-items: end; }
 
 /* What the app needs on this computer. */
 .needs-group { width: 100%; }

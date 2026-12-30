@@ -687,7 +687,7 @@ export const editing = {
     assert.equal(added.length, 2);
     await page.screenshot({ path: `${OUT}media.png` });
     await page.getByLabel('Search media').fill('one');
-    assert.equal(await page.locator('.grid button').count(), 1);
+    assert.equal(await page.locator('.grid .tile > button:first-child').count(), 1);
     await page.getByRole('button', { name: 'one.png' }).click();
     await page.getByText('1 × 1').waitFor();
     await page.getByRole('button', { name: 'Copy path' }).click();
@@ -703,7 +703,7 @@ export const editing = {
     const { page } = t;
     await cards(t);
     await tab(t, 'Media');
-    const grid = page.locator('.grid button');
+    const grid = page.locator('.grid .tile > button:first-child');
     const crumbs = page.getByRole('navigation', { name: 'Folder' });
     const pager = page.getByRole('navigation', { name: 'Pages of the list' });
     // Only what is in the public folder itself.

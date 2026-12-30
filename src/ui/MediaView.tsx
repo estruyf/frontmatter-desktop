@@ -1,5 +1,5 @@
-import { CheckSquare, Copy, Crop, ExternalLink, Folder, FolderOpen, FolderPlus, Pencil, Play, Puzzle, Trash2, TriangleAlert, Upload as UploadIcon, X } from 'lucide-react';
-import { type DragEvent, type RefObject, useEffect, useMemo, useRef, useState } from 'react';
+import { CheckSquare, Copy, Crop, ExternalLink, Eye, Folder, FolderOpen, FolderPlus, MoreHorizontal, Pencil, Play, Puzzle, Trash2, TriangleAlert, Upload as UploadIcon, X } from 'lucide-react';
+import { type DragEvent, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_CONTENT_TYPE } from '../core/config';
 import { holdsMedia, imageValue, listFolder, mediaFields, mediaTop, newFolder, uploadPath } from '../core/media';
 import { pageOf } from '../core/list';
@@ -13,6 +13,7 @@ import { Confirm } from './Confirm';
 import { summarise } from './ContentList';
 import { canCrop, CropDialog } from './CropDialog';
 import { ACCEPT, checkUpload, prepareImage, toBase64 } from './images';
+import { canWork, MediaMenu, Viewer, type Work, WorkDialog, WORKS } from './MediaActions';
 import { Pager } from './Pager';
 import { foldersKey } from './remember';
 import { SelectionBar, useSelection } from './Selection';
@@ -56,11 +57,20 @@ export function MediaView({ site, query, onQuery, onSaved, canRun, onRun, unsave
   const [open, setOpen] = useState<string | null>(null);
   /** Asks first when the image that is open has details that are not saved. */
   const mayLeave = useRef(() => true);
-  const show = (path: string | null) => mayLeave.current() && setOpen(path);
+  const show = (path: string | null, what: 'rename' | 'crop' | null = null) => mayLeave.current() && (setOpen(path), setStart((s) => (what || s.what ? { what, n: s.n + 1 } : s)));
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const [naming, setNaming] = useState(false);
-  const [deleting, setDeleting] = useState(false);
+  /** The files to delete, once that is confirmed. */
+  const [deleting, setDeleting] = useState<string[] | null>(null);
+  const [menu, setMenu] = useState<{ path: string; button: HTMLElement } | null>(null);
+  /** The menu was open when its button was pressed, which closes it. */
+  const closes = useRef(false);
+  const closeMenu = useCallback(() => setMenu(null), []);
+  const [viewing, setViewing] = useState<string | null>(null);
+  const [working, setWorking] = useState<{ how: Work; paths: string[] } | null>(null);
+  /** What the panel begins with. Counted, so that it can be asked for again. */
+  const [start, setStart] = useState<{ what: 'rename' | 'crop' | null; n: number }>({ what: null, n: 0 });
   const [added, setAdded] = useState(() => stored<string[]>(foldersKey(site), []));
   const index = mediaIndex(site);
   const detail = !!open && index.has(open);
@@ -79,7 +89,7 @@ export function MediaView({ site, query, onQuery, onSaved, canRun, onRun, unsave
   const { items, ...pager } = pageOf(shown, 60, query.page);
   const selection = useSelection(shown);
   const picked = shown.filter((p) => selection.picked.has(p));
-  const goneUses = useUses(site, deleting ? picked.slice(0, 200) : []);
+  const goneUses = useUses(site, deleting?.slice(0, 200) ?? []);
   const showing = goneUses ? [...new Set(Object.values(goneUses).flat())] : [];
   const fileScripts = canRun ? config.scripts.filter((s) => s.type === 'mediaFile') : [];
   // Above the public folder an image would not be on the site.
@@ -234,8 +244,14 @@ export function MediaView({ site, query, onQuery, onSaved, canRun, onRun, unsave
       <div className={detail ? 'media-body with-side' : 'media-body'}>
       <div className="grid large">
         {items.map((path) => (
+          <div key={path} className="tile" onContextMenu={(e) => {
+            const button = e.currentTarget.querySelector<HTMLElement>('.tile-actions');
+            if (button) {
+              e.preventDefault();
+              setMenu({ path, button });
+            }
+          }}>
           <button
-            key={path}
             title={path}
             draggable={canMove}
             onDragStart={(e) => {
@@ -250,9 +266,20 @@ export function MediaView({ site, query, onQuery, onSaved, canRun, onRun, unsave
             <span>{basename(path)}</span>
             {words && <span className="page-path">{inTop(dirname(path)) || '/'}</span>}
           </button>
+          {!selection.on && (
+            <button
+              className="tile-actions" aria-label="Actions" aria-description={basename(path)} title="Actions" aria-haspopup="true" aria-expanded={menu?.path === path}
+              onPointerDown={() => (closes.current = menu?.path === path)}
+              onClick={(e) => {
+                setMenu(closes.current ? null : { path, button: e.currentTarget });
+                closes.current = false;
+              }}
+            ><MoreHorizontal size={17} aria-hidden /></button>
+          )}
+          </div>
         ))}
       </div>
-      {detail && <ImagePanel key={open} mayLeave={mayLeave} site={site} path={open!} onSaved={onSaved} onClose={() => setOpen(null)} canRun={canRun} onRun={onRun} unsaved={unsaved} onOpenPage={onOpenPage} onReload={onReload} onRenamed={(path, said) => (setOpen(path), setStatus(said))} />}
+      {detail && <ImagePanel key={`${open} ${start.n}`} start={start.what} onView={() => setViewing(open)} onWork={(how) => setWorking({ how, paths: [open!] })} mayLeave={mayLeave} site={site} path={open!} onSaved={onSaved} onClose={() => setOpen(null)} canRun={canRun} onRun={onRun} unsaved={unsaved} onOpenPage={onOpenPage} onReload={onReload} onRenamed={(path, said) => (setOpen(path), setStatus(said))} />}
       </div>
       <Pager of={pager} onPage={(page) => onQuery({ page: page > 1 ? String(page) : '' }, true)} />
       {shown.length === 0 && folders.length === 0 && (
@@ -263,7 +290,44 @@ export function MediaView({ site, query, onQuery, onSaved, canRun, onRun, unsave
           </div>
         )
       )}
-      <SelectionBar selection={selection} all={shown} what={['file', 'files']} scripts={fileScripts} onMove={canMove ? () => setMoving({ paths: picked, to: folder }) : undefined} onRun={(script) => onRun({ script, targets: picked.map((path) => ({ path })) })} onDelete={site.canPush ? () => setDeleting(true) : undefined} />
+      <SelectionBar selection={selection} all={shown} what={['file', 'files']} scripts={fileScripts} onMove={canMove ? () => setMoving({ paths: picked, to: folder }) : undefined} onRun={(script) => onRun({ script, targets: picked.map((path) => ({ path })) })} onDelete={site.canPush ? () => setDeleting(picked) : undefined}
+        more={site.canPush && picked.some((p) => canWork(p, 'convert')) ? WORKS.map(({ how, label, icon: Icon }) => ({ label, icon: <Icon size={15} aria-hidden />, run: () => setWorking({ how, paths: picked }) })) : []} />
+      {menu && index.has(menu.path) && (
+        <MediaMenu
+          key={menu.path}
+          site={site}
+          path={menu.path}
+          value={imageValue(menu.path, '', DEFAULT_CONTENT_TYPE, { ...config, staticRelative: false })}
+          button={menu.button}
+          scripts={fileScripts}
+          onClose={closeMenu}
+          onView={() => setViewing(menu.path)}
+          onWork={(how) => setWorking({ how, paths: [menu.path] })}
+          onStart={(what) => show(menu.path, what)}
+          onRun={(script) => onRun({ script, targets: [{ path: menu.path }] })}
+          onDelete={() => setDeleting([menu.path])}
+          onSaid={setStatus}
+        />
+      )}
+      {viewing && index.has(viewing) && <Viewer site={site} paths={shown} path={viewing} onPath={setViewing} onClose={() => setViewing(null)} />}
+      {working && (
+        <WorkDialog
+          site={site}
+          how={working.how}
+          paths={working.paths}
+          unsaved={unsaved}
+          onClose={() => setWorking(null)}
+          onDone={async (said, path) => {
+            selection.stop();
+            await onReload();
+            setError('');
+            setStatus(said);
+            if (path && open && working.paths.includes(open)) {
+              setOpen(path);
+            }
+          }}
+        />
+      )}
       {moving && (
         <MoveDialog
           key={moving.paths.join()}
@@ -283,16 +347,19 @@ export function MediaView({ site, query, onQuery, onSaved, canRun, onRun, unsave
       )}
       {deleting && (
         <Confirm
-          title={picked.length === 1 ? `Delete ${basename(picked[0])}?` : `Delete ${picked.length} files?`}
+          title={deleting.length === 1 ? `Delete ${basename(deleting[0])}?` : `Delete ${deleting.length} files?`}
           action="Delete"
-          onClose={() => setDeleting(false)}
+          onClose={() => setDeleting(null)}
           onConfirm={async () => {
-            const gone = picked.map((path): FileChange => ({ path, baseSha: index.get(path)!, remove: true }));
+            const gone = deleting.map((path): FileChange => ({ path, baseSha: index.get(path)!, remove: true }));
             await saveAll(site, gone, onSaved);
+            if (open && deleting.includes(open)) {
+              setOpen(null);
+            }
             selection.stop();
           }}
         >
-          <ul className="changed">{picked.slice(0, 8).map((p) => <li key={p}><code>{p}</code></li>)}{picked.length > 8 && <li>and {picked.length - 8} more</li>}</ul>
+          <ul className="changed">{deleting.slice(0, 8).map((p) => <li key={p}><code>{p}</code></li>)}{deleting.length > 8 && <li>and {deleting.length - 8} more</li>}</ul>
           {showing.length > 0 ? (
             <><p><strong>{showing.length === 1 ? '1 file still shows these' : `${showing.length} files still show these`}</strong>, and will have an empty spot:</p><ul className="changed">{showing.slice(0, 8).map((p) => <li key={p}><code>{p}</code></li>)}{showing.length > 8 && <li>and {showing.length - 8} more</li>}</ul></>
           ) : goneUses ? <p>No page or data file shows these. The design of your site was not checked.</p> : <p>Pages that show these will have an empty spot.</p>}
@@ -390,14 +457,14 @@ function FolderDialog({ parent, existing, onCreate, onClose }: { parent: string;
 }
 
 /** One image or other file: what it shows, where it is used and what can be done with it. */
-function ImagePanel({ site, path, onSaved, onClose, canRun, onRun, unsaved, onOpenPage, onReload, onRenamed, mayLeave }: Props & { path: string; onClose: () => void; onRenamed: (path: string, said: string) => void; mayLeave: RefObject<() => boolean> }) {
+function ImagePanel({ site, path, onSaved, onClose, canRun, onRun, unsaved, onOpenPage, onReload, onRenamed, mayLeave, start, onView, onWork }: Props & { path: string; start: 'rename' | 'crop' | null; onView: () => void; onWork: (how: Work) => void; onClose: () => void; onRenamed: (path: string, said: string) => void; mayLeave: RefObject<() => boolean> }) {
   const [size, setSize] = useState('');
   const [copied, setCopied] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [asSnippet, setAsSnippet] = useState(false);
-  const [cropping, setCropping] = useState(false);
-  const [renaming, setRenaming] = useState(false);
-  const [name, setName] = useState('');
+  const [cropping, setCropping] = useState(start === 'crop');
+  const [renaming, setRenaming] = useState(start === 'rename');
+  const [name, setName] = useState(basename(path).replace(/\.[^.]+$/, ''));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [said, setSaid] = useState('');
@@ -484,10 +551,12 @@ function ImagePanel({ site, path, onSaved, onClose, canRun, onRun, unsaved, onOp
           </section>
         )}
         <div className="media-actions">
+          {!isPdf(path) && <button className="ghost" onClick={onView}><Eye size={15} aria-hidden /> View</button>}
           {isPdf(path) && (<button className="ghost" onClick={() => void openPdf(site, path).catch((x: Error) => setError(x.message))}><ExternalLink size={15} aria-hidden /> Open</button>)}
           <button className="ghost" onClick={() => void navigator.clipboard.writeText(value).then(() => setCopied(true))}><Copy size={15} aria-hidden /> {copied ? 'Copied' : 'Copy path'}</button>
           {snippets.length > 0 && <button className="ghost" onClick={() => setAsSnippet(true)}><Puzzle size={15} aria-hidden /> Copy as snippet</button>}
           {site.canPush && canCrop(path) && <button className="ghost" onClick={() => setCropping(true)}><Crop size={15} aria-hidden /> Crop</button>}
+          {site.canPush && WORKS.filter((w) => canWork(path, w.how)).map(({ how, label, icon: Icon }) => <button key={how} className="ghost" onClick={() => leave() && onWork(how)}><Icon size={15} aria-hidden /> {label.replace('…', '')}</button>)}
           <button className="ghost" disabled={!uses} onClick={() => (setName(basename(path).replace(/\.[^.]+$/, '')), setRenaming(true))}><Pencil size={15} aria-hidden /> Rename</button>
           <button className="ghost" onClick={() => void showInFolder(site, path).catch((x: Error) => setError(x.message))}><FolderOpen size={15} aria-hidden /> Show in {filesIn(site.local.platform)}</button>
           {scripts.map((s) => (
@@ -516,6 +585,9 @@ function ImagePanel({ site, path, onSaved, onClose, canRun, onRun, unsaved, onOp
           onConfirm={async () => {
             if (edited) {
               throw new Error('Save its details first.');
+            }
+            if (!uses) {
+              throw new Error('Still looking for the pages that show this. Try again in a moment.');
             }
             if (busyPages.length > 0) {
               throw new Error(`Save your changes first in: ${busyPages.map((p) => (page(p) ? summarise(page(p)!, site).title : p)).join(', ')}.`);

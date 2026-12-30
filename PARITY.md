@@ -198,6 +198,8 @@ Local mode changes three concepts:
 | `media.supportedMimeTypes`, other kinds of files | Missing | Fixed list: images, videos, audio and PDF |
 | Sorting (modified, name, size, caption, alt) | Missing | |
 | Smaller images and WebP when adding one | Have. Not in the extension | `media.optimize`, which only this app reads |
+| Menu on a media file: view, copy path, show in Finder, delete | Have | |
+| Resize, convert and optimize an image, also several at once | Have. In the extension only with your own scripts | `media.sizes`, which only this app reads |
 | A fixed size per image field, such as 1200 × 630 | Have. Not in the extension | `imageSize: { width, height }` of the field, which only this app reads |
 | Paste behaviour (`pasteBehavior`, `pasteFolder`, `pasteFileName`) | Partly | Paste and drop work; the three settings are not read |
 | Insert with path rules (page bundle, `publicFolder.relative`, Hexo) | Have | Add AsciiDoc markup |

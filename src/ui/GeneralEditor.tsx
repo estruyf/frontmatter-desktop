@@ -1,9 +1,10 @@
 import { frameworks } from '../core/frameworks';
 import { dirname, isInside, relative } from '../core/paths';
-import { IMAGE_RULES, USUAL_QUALITY } from '../core/imageRules';
+import { IMAGE_RULES, IMAGE_SIZES, USUAL_QUALITY } from '../core/imageRules';
 import { setAt } from '../core/jsonc';
 import { flagOf, originOf, plainPath, workspacePath } from '../core/settings';
 import { PathText, Select, Switch, Text } from './Form';
+import { SizesEditor } from './SizesEditor';
 import { useTyped } from './typed';
 import { fileTypes, type PanelProps, Prefix } from './TypesEditor';
 
@@ -14,11 +15,11 @@ export function GeneralEditor({ site, info, sources, file, disabled, onEdit }: P
   // Each setting is read from, and goes back to, the file it is in; a new one to the main file.
   const get = (name: string) => originOf(sources, key(name))?.raw[key(name)];
   const set = (name: string, value: unknown) => onEdit((t) => setAt(t, [key(name)], value), originOf(sources, key(name))?.path ?? file);
-  const text = (name: string) => (v: string) => set(name, v || undefined);
   const flag = (name: string, now: boolean | undefined) => {
     const { on, write } = flagOf(sources, [info.text, ...(info.others ?? []).map((o) => o.text)], key(name), now);
     return { checked: on, onChange: (next: boolean) => set(name, write(next)) };
   };
+  const text = (name: string) => (v: string) => set(name, v || undefined);
   const number = (name: string) => (v: string) => set(name, v === '' ? undefined : Number(v));
   const root = dirname(info.path);
   const directories = info.directories.filter((d) => isInside(root, d)).map((d) => (root ? relative(root, d) : d));
@@ -64,6 +65,7 @@ export function GeneralEditor({ site, info, sources, file, disabled, onEdit }: P
           <Text label="Quality, from 1 to 100" type="number" placeholder={String(USUAL_QUALITY)} value={rules.quality} disabled={disabled} hint="Lower makes smaller files. Not used for PNG." onChange={rule('quality')} />
         </div>
         <Switch label="Save it as WebP" hint="Mostly a lot smaller than PNG and JPEG. GIFs and images that move are left alone." checked={rules.format === 'webp'} disabled={disabled} onChange={(on) => setRule('format', on ? 'webp' : undefined)} />
+        <SizesEditor value={get(IMAGE_SIZES)} disabled={disabled} onChange={(v) => set(IMAGE_SIZES, v)} />
       </section>
       <section className="sheet entry stack" aria-label="New pages">
         <h2>New pages</h2>

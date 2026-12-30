@@ -103,6 +103,8 @@ export const moveMedia = (ref: Ref, path: string, folder: string) => post<{ path
 /** The pages and data files that show each image. */
 export const getUses = (ref: Ref, paths: string[]) => post<Record<string, string[]>>('/api/local/media-uses', { ...place(ref), paths });
 export const renameMedia = (ref: Ref, path: string, name: string) => post<{ path: string; changed: string[] }>('/api/local/media-rename', { ...place(ref), path, name });
+/** Put an image of another kind in the place of one. The pages that show it follow. */
+export const convertMedia = (ref: Ref, path: string, sha: string, kind: string, base64: string) => post<{ path: string; changed: string[] }>('/api/local/media-convert', { ...place(ref), path, sha, kind, base64 });
 /** Pages with these words in their text, with a piece of it. */
 export const searchText = (ref: Ref, q: string) => call<Record<string, string>>(`/api/local/search?${query(ref, { q })}`);
 /** Change the site's own list of tags, categories or other terms. Without `from`, `to` is added. */

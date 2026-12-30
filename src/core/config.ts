@@ -6,7 +6,7 @@
 import { readCards } from './cards';
 import { isTimeZone } from './dates';
 import { parse as parseJsonc, type ParseError } from 'jsonc-parser';
-import { IMAGE_RULES, imageRules } from './imageRules';
+import { IMAGE_RULES, IMAGE_SIZES, imageRules, imageSizes } from './imageRules';
 import { languageName } from './languages';
 import type { ContentType, DataFile, DataFolder, Field, MediaType, PageFolder, Platform, Schema, Script, SiteConfig, Snippet } from './types';
 import { basename, dirname, globToRegExp, isInside, join } from './paths';
@@ -255,6 +255,7 @@ export function buildConfig(configPath: string, files: Record<string, string>, d
     templatesFolder: get<boolean>('templates.enabled') === false ? '' : join(root, stripWorkspace(get<string>('templates.folder') || '.frontmatter/templates')) ?? '',
     mediaTypes: mediaTypes(array(get('media.contentTypes'))),
     imageRules: imageRules(get(IMAGE_RULES)),
+    imageSizes: imageSizes(get(IMAGE_SIZES)),
     notices,
   };
 }

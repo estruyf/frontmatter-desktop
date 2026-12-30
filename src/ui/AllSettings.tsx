@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { CARD } from '../core/cards';
-import { IMAGE_RULES } from '../core/imageRules';
+import { IMAGE_RULES, IMAGE_SIZES } from '../core/imageRules';
 import { readJsonc, setTextAt, textAt, setAt } from '../core/jsonc';
 import { Select, Switch, Text } from './Form';
 import { originOf, unlessUsual } from '../core/settings';
@@ -30,6 +30,7 @@ const OWN: Record<string, string> = {
 const ONLY_HERE: Record<string, { title: string; panel: string }> = {
   'frontMatter.git.review': { title: 'Someone looks at changes before they are online', panel: 'Reviews' },
   [`frontMatter.${IMAGE_RULES}`]: { title: 'What happens to an image that is added', panel: 'Basics' },
+  [`frontMatter.${IMAGE_SIZES}`]: { title: 'Sizes to choose from when an image is resized', panel: 'Basics' },
   [`frontMatter.${CARD.scripts}`]: { title: 'Buttons on the cards of pages', panel: 'Cards' },
 };
 const GROUPS: Record<string, string> = { 'Site preview': 'Preview', ContentHealth: 'Content health', Global: 'General', File: 'Files' };
