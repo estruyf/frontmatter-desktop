@@ -90,3 +90,7 @@ The plans are in [BACKLOG.md](BACKLOG.md), and [PARITY.md](PARITY.md) compares t
 - Page folders with `{{placeholders}}`, and Hexo post asset folders.
 - Content files over 1 MB: they are not listed.
 - Local recovery covers pages, not unsaved settings or data files.
+
+## License
+
+[MIT](LICENSE)
