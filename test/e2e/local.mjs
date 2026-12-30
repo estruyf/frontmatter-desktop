@@ -3535,13 +3535,17 @@ const scenarios = {
     await page.mouse.move(900, 500);
     await page.mouse.wheel(0, -5000);
     await now('The site');
+    await page.waitForFunction(() => scrollY === 0);
     const seen = [];
-    for (let i = 0; i < 60; i++) {
+    // There is little to scroll here, so in small steps, and each one only when the one before it is on the screen.
+    const end = await page.evaluate(() => document.documentElement.scrollHeight - innerHeight);
+    for (let y = 0; y < end + 10; y += 10) {
+      await page.evaluate((to) => new Promise((done) => (scrollTo({ top: to, behavior: 'instant' }), requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done))))), y);
       const name = await list.locator('[aria-current="location"]').innerText();
-      if (seen.at(-1) !== name) seen.push(name);
-      await page.mouse.wheel(0, 40);
-      await page.waitForTimeout(40);
-      if (name === 'New pages' && i % 2) await page.screenshot({ path: `${OUT}local-settings-sections.png` });
+      if (seen.at(-1) !== name) {
+        seen.push(name);
+        if (name === 'New pages') await page.screenshot({ path: `${OUT}local-settings-sections.png` });
+      }
     }
     assert.deepEqual(seen, ['The site', 'New pages', 'Dates and drafts', 'Search engines']);
     // In a long list, the one in view is in the list too.
