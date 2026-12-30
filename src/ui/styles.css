@@ -176,6 +176,8 @@ textarea { resize: vertical; field-sizing: content; min-height: 4.2em; max-heigh
 .sidebar-nav .muted { font-size: .87rem; font-weight: 400; font-variant-numeric: tabular-nums; }
 .sidebar-end { display: grid; gap: 8px; margin-top: auto; }
 .sidebar-end > .hint { padding: 0 10px; }
+.app:not(.rail) .sidebar-end .feedback { margin-left: auto; }
+.sidebar-end .feedback + .rail-toggle { margin-left: 0; }
 .publish-card { display: grid; gap: 10px; padding: 11px 12px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--sheet); }
 .publish-card > .row { gap: 8px; }
 .publish-card strong { font-weight: 600; line-height: 1.35; }

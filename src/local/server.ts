@@ -7,7 +7,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { createReadStream, existsSync } from 'node:fs';
 import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { userInfo } from 'node:os';
+import { release, type, userInfo } from 'node:os';
 import { extname as ext, join, normalize, sep } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { servePreview, Workspace } from '../../runner/server.mjs';
@@ -53,6 +53,8 @@ export interface LocalOptions {
   port?: number;
   /** Of the app, to show. */
   version?: string;
+  /** The computer's own, for feedback. */
+  system?: string;
   host?: Host;
   /** AI tools besides the known ones. */
   aiTools?: AiToolSpec[];
@@ -99,7 +101,7 @@ async function sendFile(req: IncomingMessage, res: ServerResponse, file: string,
   await pipeline(stream, res).catch(() => res.destroy());
 }
 
-export async function startLocal({ dataDir, ui, key, port = 0, host = {}, version = '', aiTools, env, launch = start }: LocalOptions) {
+export async function startLocal({ dataDir, ui, key, port = 0, host = {}, version = '', system = `${type()} ${release()}`, aiTools, env, launch = start }: LocalOptions) {
   const registry = new Registry(dataDir);
   const ai = createAi({ dataDir, tools: aiTools });
   const workspaces = new Map<string, Workspace>();
@@ -213,7 +215,7 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
       // the internet, as they do in VS Code. Every other site gets the narrow policy.
       const id = /^local\/([\w.-]{1,100})$/.exec(url.searchParams.get('repo') ?? '')?.[1];
       const wide = id ? !!(await (await registry.get(id))?.loadsExtensions().catch(() => false)) : false;
-      const html = (await readFile(join(ui, 'index.html'), 'utf8')).replaceAll('__FM_NONCE__', nonce).replaceAll('__FM_USER__', user.replace(/[^\w.-]/g, '')).replaceAll('__FM_EXTENDED__', wide ? id! : '').replaceAll('__FM_THEME__', preferences.theme).replaceAll('__FM_SIZE__', preferences.size).replaceAll('__FM_AUTOSAVE__', preferences.autosave).replaceAll('__FM_UPDATES__', preferences.updates).replaceAll('__FM_CHANNEL__', preferences.channel).replaceAll('__FM_COUNT__', preferences.count);
+      const html = (await readFile(join(ui, 'index.html'), 'utf8')).replaceAll('__FM_NONCE__', nonce).replaceAll('__FM_USER__', user.replace(/[^\w.-]/g, '')).replaceAll('__FM_EXTENDED__', wide ? id! : '').replaceAll('__FM_THEME__', preferences.theme).replaceAll('__FM_SIZE__', preferences.size).replaceAll('__FM_AUTOSAVE__', preferences.autosave).replaceAll('__FM_UPDATES__', preferences.updates).replaceAll('__FM_CHANNEL__', preferences.channel).replaceAll('__FM_COUNT__', preferences.count).replaceAll('__FM_VERSION__', `Front Matter ${version || 'development'}, ${system}`.replace(/[^\w ,.-]/g, ''));
       const policy = [
         "default-src 'self'",
         wide ? "script-src 'self' https:" : "script-src 'self'",

@@ -99,7 +99,7 @@ The plans are in [BACKLOG.md](BACKLOG.md), and [PARITY.md](PARITY.md) compares t
 
 ## Feedback
 
-Something not working, or missing? [Open an issue](https://github.com/estruyf/frontmatter-desktop/issues) and say which version you have. It is under **App preferences → Updates**.
+Something not working, or missing? Choose **Help → Give Feedback…** in the menu bar, or the button at the bottom of the sidebar. It opens an [issue](https://github.com/estruyf/frontmatter-desktop/issues) on GitHub with your text and version filled in, for you to read over and send.
 
 To work on the app yourself, see [Working on the app](docs/development.md). What changed in each version is in the [changelog](CHANGELOG.md).
 

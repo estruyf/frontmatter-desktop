@@ -1,0 +1,25 @@
+# The app fills in `what` and `version`: see src/core/feedback.ts.
+name: Something does not work
+description: Tell what went wrong.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what did you see? This is public, so leave out what is private. A screenshot helps.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Under App preferences → Updates.
+      placeholder: Front Matter 0.1.0, macOS 15.2
+    validations:
+      required: true
+  - type: input
+    id: site
+    attributes:
+      label: What is your site made with?
+      placeholder: Astro, Hugo, Next.js…

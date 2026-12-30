@@ -5,6 +5,7 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { ago } from '../core/ago';
 import { folderName } from '../core/starter';
 import { AppSettingsDialog, StartsWith } from './AppSettings';
+import { openFeedback } from './Feedback';
 import { offerSettings } from './preferences';
 import { isSettingsKey } from './Palette';
 import { Needs } from './Needs';
@@ -119,6 +120,7 @@ export function Start({ list, onPick, onChange }: { list: RepoList; onPick: (rep
       <div className="row wrap start-more">
         <button className="link hint" onClick={() => setWay('settings')}>App preferences</button>
         <button className="link hint" onClick={() => setChecking(true)}>Check this computer</button>
+        <button className="link hint" onClick={() => openFeedback()}>Give feedback</button>
       </div>
       {way === 'settings' && <AppSettingsDialog onClose={() => setWay(null)} />}
       {way === 'new' && <NewSite parent={parent} canPick={canPick} onDone={(id) => onPick(local(id))} onClose={() => setWay(null)} />}

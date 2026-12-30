@@ -4168,6 +4168,49 @@ const scenarios = {
     assert.equal(await page.evaluate(() => fetch('/api/local/updates', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"command":"other"}' }).then((r) => r.status)), 400);
   },
 
+  async 'feedback: a problem or an idea, to send on GitHub'(t) {
+    const { page } = t;
+    const dialog = page.getByRole('dialog', { name: 'Give feedback' });
+    const link = dialog.getByRole('link', { name: 'Continue on GitHub' });
+    const asks = async () => new URL(await link.getAttribute('href')).searchParams;
+    await page.getByRole('button', { name: 'Give feedback' }).click();
+    await page.keyboard.type('The image & its caption are gone\nAfter a crop.');
+    await page.screenshot({ path: `${OUT}local-feedback.png` });
+    assert.match(await link.getAttribute('href'), /^https:\/\/github\.com\/estruyf\/frontmatter-desktop\/issues\/new\?/);
+    let sent = await asks();
+    assert.deepEqual([sent.get('template'), sent.get('title'), sent.get('what')], ['bug.yml', 'The image & its caption are gone', 'The image & its caption are gone\nAfter a crop.']);
+    assert.match(sent.get('version'), /^Front Matter \d+\.\d+\.\d+, \w+ [\d.]+$/);
+    // The names are those of the form on GitHub.
+    for (const kind of ['bug', 'idea']) {
+      const form = readFileSync(new URL(`../../.github/ISSUE_TEMPLATE/${kind}.yml`, import.meta.url), 'utf8');
+      assert.ok(form.includes('id: what') && form.includes('id: version'));
+    }
+    await dialog.getByRole('radio', { name: 'I have an idea' }).check();
+    assert.equal((await asks()).get('template'), 'idea.yml');
+    await dialog.getByRole('textbox').fill('x'.repeat(8000));
+    await dialog.getByRole('alert').waitFor();
+    assert.equal(await link.count(), 0);
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'detached' });
+    // The menu of the app, and what a screen that broke says.
+    assert.equal(await page.evaluate(() => window.frontMatterFeedback()), true);
+    assert.equal(await dialog.getByRole('textbox').inputValue(), '');
+    assert.equal(await page.evaluate(() => window.frontMatterFeedback()), false, 'not on top of another one');
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await page.getByRole('button', { name: 'Find anything' }).click();
+    await page.getByRole('combobox', { name: /^Go to/ }).fill('report a problem');
+    await page.getByRole('option', { name: /Give feedback/ }).click();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await page.getByRole('button', { name: 'Sidebar', exact: true }).click();
+    await page.getByRole('button', { name: 'Give feedback' }).waitFor();
+    await page.screenshot({ path: `${OUT}local-feedback-rail.png` });
+    await page.goto(`${t.app.origin}/app`);
+    await page.setViewportSize({ width: 390, height: 700 });
+    await page.getByRole('button', { name: 'Give feedback' }).click();
+    const box = await dialog.boundingBox();
+    assert.ok(box.x >= 0 && box.x + box.width <= 390 && box.y + box.height <= 700, JSON.stringify(box));
+  },
+
   async 'calendar: what was published when, and what is coming'(t) {
     const { page } = t;
     const now = new Date();

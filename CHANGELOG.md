@@ -12,4 +12,5 @@ The first version of Front Matter as an app of its own, for Macs with Apple sili
 - **Media, tags, snippets and site data** each have their own screen.
 - **Publish with Git.** See what changed, leave out what has to wait, and combine a page that someone else changed too.
 - **Your own AI tool** can suggest fields, change text and translate, such as Claude Code or GitHub Copilot CLI.
+- **Feedback.** Report a problem or an idea from the app. You read it over and send it on GitHub.
 - **Updates.** The app says when there is a new version, and installs it when you choose to.

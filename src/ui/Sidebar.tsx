@@ -1,9 +1,10 @@
 // The way around the app: where to write, what to reuse, and the site itself. At the bottom it
 // always says whether the site shows what is written here.
 
-import { CalendarDays, ChartColumn, ChevronsUpDown, Cloud, CloudUpload, Download, GitBranch, HardDrive, House, FileText, Image, ListTree, MonitorPlay, PanelLeftClose, PanelLeftOpen, Plus, RefreshCw, Save, Search, Settings, SlidersHorizontal, Tags, TextQuote } from 'lucide-react';
+import { CalendarDays, ChartColumn, ChevronsUpDown, Cloud, CloudUpload, Download, GitBranch, HardDrive, House, FileText, Image, ListTree, MessageSquareText, MonitorPlay, PanelLeftClose, PanelLeftOpen, Plus, RefreshCw, Save, Search, Settings, SlidersHorizontal, Tags, TextQuote } from 'lucide-react';
 import { type ReactNode, useEffect, useState, useSyncExternalStore } from 'react';
 import type { Site } from '../core/types';
+import { openFeedback } from './Feedback';
 import { FolderMenu } from './FolderMenu';
 import { isMac, PALETTE_KEY } from './Palette';
 import { store, stored } from './site';
@@ -113,6 +114,7 @@ export function Sidebar({ site, rail, onRail, name, view, counts, running, check
         {children}
         <div className="row">
           {onPreferences && <button className="ghost hint" title={rail ? 'App preferences' : undefined} onClick={onPreferences}>{rail && <Settings size={17} aria-hidden />} <span>App preferences</span></button>}
+          <button className="ghost hint feedback" aria-label="Give feedback" title="Give feedback" onClick={() => openFeedback()}><MessageSquareText size={17} aria-hidden /></button>
           {onRail && <button className="ghost hint rail-toggle" aria-label="Sidebar" aria-expanded={!rail} title={`${rail ? 'Open the sidebar' : 'Show only the icons'} (${SIDEBAR_KEY()})`} onClick={onRail}>{rail ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}</button>}
         </div>
       </div>

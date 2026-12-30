@@ -174,10 +174,15 @@ function startUpdater(preferences: Preferences): Updater {
 /** Opens the preferences too, where the answer is shown. */
 async function checkForUpdates(updater: Updater) {
   updater.run('check');
+  await inPage('frontMatterPreferences');
+}
+
+/** Lets the page show something the menu asks for. */
+async function inPage(name: 'frontMatterPreferences' | 'frontMatterFeedback') {
   show();
   // A window that was just opened first has to load.
   for (let i = 0; i < 40 && window; i++) {
-    if (await window.webContents.executeJavaScript('window.frontMatterPreferences?.() ?? false').catch(() => false)) {
+    if (await window.webContents.executeJavaScript(`window.${name}?.() ?? false`).catch(() => false)) {
       return;
     }
     await new Promise((done) => setTimeout(done, 250));
@@ -197,6 +202,7 @@ const macMenu = (updater: Updater) =>
       ],
     },
     { role: 'fileMenu' }, { role: 'editMenu' }, { role: 'viewMenu' }, { role: 'windowMenu' },
+    { role: 'help', submenu: [{ id: 'feedback', label: 'Give Feedback…', click: () => void inPage('frontMatterFeedback') }] },
   ]);
 
 // While working on the app: its own list of sites, and next to the installed one.
@@ -239,6 +245,7 @@ if (!app.requestSingleInstanceLock()) {
       ui: join(import.meta.dirname, 'ui'),
       key: randomBytes(24).toString('hex'),
       version: app.getVersion(),
+      system: `${process.platform === 'darwin' ? 'macOS' : process.platform} ${process.getSystemVersion()}`,
       host: {
         pickFolder: (title = 'Open the folder of your site', from) => ask(title, from, { properties: ['openDirectory', 'createDirectory'] }),
         refresh: useShellEnv,

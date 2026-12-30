@@ -22,6 +22,7 @@ import type { DataDraft } from './DataBuilder';
 import { type DataEdit, DataView } from './DataView';
 import { Editor } from './Editor';
 import { Extensions, ExtensionsNotice } from './extensibility';
+import { openFeedback } from './Feedback';
 import { waysOut } from './FolderMenu';
 import { Guide } from './Guide';
 import { HomeView } from './HomeView';
@@ -696,6 +697,7 @@ export function App({ nonce, user, extended }: { nonce: string; user: string; ex
       ...(THEMES.filter((t) => t !== theme).map((t): Command => ({ id: `theme ${t}`, label: `Colors: ${THEME_NAMES[t][0].toLowerCase()}`, kind: 'Settings', hint: t === 'system' ? 'Light or dark mode, as the computer is' : `${THEME_NAMES[t][0]} mode`, run: () => void prefer({ theme: t }).catch((e: Error) => setStale(e.message)) }))),
       ...summaries.filter((p) => !recent.includes(p.path)).map((p) => page(p.path, p.title)),
       ...(onRail ? [{ id: 'sidebar', label: rail ? 'Open the sidebar' : 'Show only the icons of the sidebar', kind: 'Action', run: onRail }] : []),
+      { id: 'feedback', label: 'Give feedback', kind: 'Action', hint: 'Report a problem or an idea', run: () => openFeedback() },
       { id: 'leave', label: 'Open another site', kind: 'Action', run: leaveSite },
     ];
   };
