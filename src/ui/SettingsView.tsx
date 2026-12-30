@@ -4,7 +4,7 @@ import { type Advice, applyAdvice } from '../core/advise';
 import type { Collection } from '../core/astro';
 import { LANGUAGES } from '../core/languages';
 import { dirname, isInside, join } from '../core/paths';
-import { changedLines, findProblems, FOLDERS, originOf, type Problem, ownFolders, ownTypes, MEDIA_TYPES, plainPath, readSettings, refuseSettings, SCRIPTS, TYPES, whatIsBroken } from '../core/settings';
+import { changedLines, findProblems, FOLDERS, originOf, type Problem, ownFolders, ownTypes, MEDIA_TYPES, plainPath, readSettings, SCRIPTS, TYPES, whatIsBroken } from '../core/settings';
 import type { SettingsInfo, Site } from '../core/types';
 import { Advise } from './Advise';
 import { AiSettings, useAi } from './ai';
@@ -56,26 +56,25 @@ interface Props {
 
 /** `key`: the setting the screen is about, which decides the file that it changes. */
 export const PANELS = [
-  { id: 'general', group: 'Your site', label: 'Basics', icon: Cog, hint: 'The address of your site, where images go, and how dates and new pages work.', key: '', local: false },
-  { id: 'ai', group: 'Your site', label: 'AI assistant', icon: Sparkles, hint: 'Which AI tool helps you with titles, descriptions and texts.', key: '', local: true },
-  { id: 'advise', group: 'Your site', label: 'Improve with AI', icon: Wand, hint: 'Suggestions for your page types, fields and folders. Nothing changes until you save.', key: '', local: true },
-  { id: 'types', group: 'Your pages', label: 'Page types', icon: FileText, hint: 'The form next to a page. Each kind of page, such as a post or a recipe, can have its own fields.', key: TYPES, local: false },
-  { id: 'folders', group: 'Your pages', label: 'Folders', icon: FolderTree, hint: 'The folders your pages are in. A folder that is not here, is not shown under Pages.', key: FOLDERS, local: false },
-  { id: 'languages', group: 'Your pages', label: 'Languages', icon: Languages, hint: 'For a site with more than one language: which ones, and where their pages go.', key: LANGUAGES, local: false },
-  { id: 'media', group: 'Your pages', label: 'Image details', icon: Image, hint: 'What you can fill in for an image, a video or another file under Media, such as who took the picture.', key: MEDIA_TYPES, local: false },
-  { id: 'cards', group: 'Your pages', label: 'Cards', icon: CreditCard, hint: 'What a page shows in the list under Pages, and the scripts on it.', key: '', local: false },
-  { id: 'scripts', group: 'Advanced', label: 'Scripts', icon: Terminal, hint: 'Small programs that do something with your pages or images, at the press of a button.', key: '', local: true },
-  { id: 'all', group: 'Advanced', label: 'All settings', icon: SlidersHorizontal, hint: 'Everything Front Matter knows, by its own name. You need this only for something special.', key: '', local: false },
+  { id: 'general', group: 'Your site', label: 'Basics', icon: Cog, hint: 'The address of your site, where images go, and how dates and new pages work.', key: '' },
+  { id: 'ai', group: 'Your site', label: 'AI assistant', icon: Sparkles, hint: 'Which AI tool helps you with titles, descriptions and texts.', key: '' },
+  { id: 'advise', group: 'Your site', label: 'Improve with AI', icon: Wand, hint: 'Suggestions for your page types, fields and folders. Nothing changes until you save.', key: '' },
+  { id: 'types', group: 'Your pages', label: 'Page types', icon: FileText, hint: 'The form next to a page. Each kind of page, such as a post or a recipe, can have its own fields.', key: TYPES },
+  { id: 'folders', group: 'Your pages', label: 'Folders', icon: FolderTree, hint: 'The folders your pages are in. A folder that is not here, is not shown under Pages.', key: FOLDERS },
+  { id: 'languages', group: 'Your pages', label: 'Languages', icon: Languages, hint: 'For a site with more than one language: which ones, and where their pages go.', key: LANGUAGES },
+  { id: 'media', group: 'Your pages', label: 'Image details', icon: Image, hint: 'What you can fill in for an image, a video or another file under Media, such as who took the picture.', key: MEDIA_TYPES },
+  { id: 'cards', group: 'Your pages', label: 'Cards', icon: CreditCard, hint: 'What a page shows in the list under Pages, and the scripts on it.', key: '' },
+  { id: 'scripts', group: 'Advanced', label: 'Scripts', icon: Terminal, hint: 'Small programs that do something with your pages or images, at the press of a button.', key: '' },
+  { id: 'all', group: 'Advanced', label: 'All settings', icon: SlidersHorizontal, hint: 'Everything Front Matter knows, by its own name. You need this only for something special.', key: '' },
   // A screen of its own: it belongs to the app and not to the site.
-  { id: 'app', group: '', label: 'App preferences', icon: SunMoon, hint: 'Only for you, on this computer.', key: '', local: true },
+  { id: 'app', group: '', label: 'App preferences', icon: SunMoon, hint: 'Only for you, on this computer.', key: '' },
   // Not one of the forms, but all of them at once: the switch at the top shows it.
-  { id: 'json', group: '', label: 'JSON', icon: Braces, hint: 'The settings as they are in the file. Comments and trailing commas are fine. What you change here is in the forms too.', key: '', local: false },
+  { id: 'json', group: '', label: 'JSON', icon: Braces, hint: 'The settings as they are in the file. Comments and trailing commas are fine. What you change here is in the forms too.', key: '' },
 ] as const;
 const EDITORS = { general: GeneralEditor, folders: FoldersEditor, languages: LanguagesEditor, types: TypesEditor, media: MediaTypesEditor, cards: CardsEditor, scripts: ScriptsEditor };
 
 export function SettingsView({ site, open, setOpen, panel: wanted, onPanel, onSaved, app, nonce, onSnippets }: Props) {
-  const panels = PANELS.filter((p) => !p.local || site.local);
-  const shown = panels.find((p) => p.id === wanted) ?? panels[0];
+  const shown = PANELS.find((p) => p.id === wanted) ?? PANELS[0];
   const panel = shown.id;
   const asJson = panel === 'json';
   /** A screen of its own, without the list of all settings next to it. */
@@ -144,8 +143,7 @@ export function SettingsView({ site, open, setOpen, panel: wanted, onPanel, onSa
     // The file that is shown, and every other one that a save would change.
     const broken = all.filter((f) => textOf(f.path) !== f.saved).flatMap((f): Problem[] => {
       const wrong = whatIsBroken(textOf(f.path));
-      const refused = !wrong && !site.local && refuseSettings(f.sha === null ? null : f.saved, textOf(f.path));
-      return wrong ? [{ serious: true, text: `${f.path}, line ${wrong.line}: ${wrong.text}.` }] : refused ? [{ serious: true, text: refused }] : [];
+      return wrong ? [{ serious: true, text: `${f.path}, line ${wrong.line}: ${wrong.text}.` }] : [];
     });
     return [...broken, ...sources
       .filter((s) => s.path === file || textOf(s.path) !== files.find((f) => f.path === s.path)?.saved)
@@ -200,15 +198,14 @@ export function SettingsView({ site, open, setOpen, panel: wanted, onPanel, onSa
   // In the JSON, the line under it already says what is wrong while someone types.
   const said = problems.filter((p) => tried || (!asJson && !p.unfinished));
   const wrong = said.filter((p) => p.serious);
-  const where = site.local ? '' : ` to ${site.branch}`;
-  const save = async (message: string) => {
+  const save = async () => {
     // One after the other: when one is refused, the ones before it are saved and say so.
     for (const f of changed) {
-      const { sha } = await saveSettings(site, f, f.text, message);
+      const { sha } = await saveSettings(site, f, f.text);
       setOpen((o) => o && { ...o, info: f.path === o.info.path ? { ...o.info, sha, text: f.text } : { ...o.info, others: o.info.others?.map((x) => (x.path === f.path ? { ...x, sha, text: f.text } : x)) } });
     }
-    setStatus(`Saved${where}.`);
-    await onSaved(info.path, textOf(info.path)).catch(() => setStatus(`Saved${where}. Reload this page to use the new settings.`));
+    setStatus('Saved.');
+    await onSaved(info.path, textOf(info.path)).catch(() => setStatus('Saved. Reload this page to use the new settings.'));
   };
   const reload = () => {
     if (!dirty || confirm('Load the settings again, and lose your changes?')) {
@@ -250,13 +247,13 @@ export function SettingsView({ site, open, setOpen, panel: wanted, onPanel, onSa
           </label>}
         </>,
       )}
-      {!site.canPush && <p className="notice">You can look, but not change anything: you have no write access to this repository.</p>}
+      {!site.canPush && <p className="notice">You can look, but not change anything: you have no write access to this folder.</p>}
       <div className={alone ? 'settings-body alone' : 'settings-body'}>
         {!alone && <nav className="settings-nav" aria-label="Part of the settings">
-          {[...new Set(panels.filter((p) => p.group).map((p) => p.group))].map((group) => (
+          {[...new Set(PANELS.filter((p) => p.group).map((p) => p.group))].map((group) => (
             <div key={group} role="group" aria-label={group}>
               <p>{group}</p>
-              {panels.filter((p) => p.group === group).map(({ id, label, icon: Icon }) => <button key={id} aria-current={id === panel ? 'page' : undefined} onClick={() => toPanel(id)}><Icon size={16} aria-hidden /> {label}</button>)}
+              {PANELS.filter((p) => p.group === group).map(({ id, label, icon: Icon }) => <button key={id} aria-current={id === panel ? 'page' : undefined} onClick={() => toPanel(id)}><Icon size={16} aria-hidden /> {label}</button>)}
             </div>
           ))}
         </nav>}
@@ -287,7 +284,7 @@ export function SettingsView({ site, open, setOpen, panel: wanted, onPanel, onSa
               <ul>{(wrong.length > 0 ? wrong : said).map((p, i) => <li key={i}>{p.text}</li>)}</ul>
             </div>
           )}
-          {Editor ? <Editor key={`${panel} ${file}`} {...props} /> : panel === 'ai' ? <AiSettings /> : panel === 'advise' ? <Improve {...props} onPanel={toPanel} /> : panel === 'app' ? app : asJson ? <JsonEditor key={file} path={file} value={current} readOnly={!site.canPush} nonce={nonce} at={form === 'scripts' ? SCRIPTS : PANELS.find((p) => p.id === form)?.key} onChange={(text) => props.onEdit(() => text)} /> : <AllSettings {...props} search={search} onPanel={(label) => label === 'Snippets' ? onSnippets() : toPanel(panels.find((p) => p.label === label)?.id ?? 'general')} />}
+          {Editor ? <Editor key={`${panel} ${file}`} {...props} /> : panel === 'ai' ? <AiSettings /> : panel === 'advise' ? <Improve {...props} onPanel={toPanel} /> : panel === 'app' ? app : asJson ? <JsonEditor key={file} path={file} value={current} readOnly={!site.canPush} nonce={nonce} at={form === 'scripts' ? SCRIPTS : PANELS.find((p) => p.id === form)?.key} onChange={(text) => props.onEdit(() => text)} /> : <AllSettings {...props} search={search} onPanel={(label) => label === 'Snippets' ? onSnippets() : toPanel(PANELS.find((p) => p.label === label)?.id ?? 'general')} />}
         </div>
       </div>
       {dirty && (
@@ -297,7 +294,7 @@ export function SettingsView({ site, open, setOpen, panel: wanted, onPanel, onSa
           <button className="button primary" disabled={!site.canPush} onClick={() => (serious.length > 0 ? (setTried(true), setPointed((n) => n + 1)) : setSaving(true))}>Save…</button>
         </div>
       )}
-      {saving && <SaveDialog branch={site.local ? '' : site.branch} changed={changed} onSave={save} onReload={reload} onClose={() => setSaving(false)} />}
+      {saving && <SaveDialog changed={changed} onSave={save} onReload={reload} onClose={() => setSaving(false)} />}
     </main>
     </PickContext>
   );
@@ -333,9 +330,8 @@ function Improve({ site, info, collections, elsewhere, sources, disabled, onEdit
 export const collectionsOf = async (info: SettingsInfo | undefined): Promise<Collection[]> =>
   info?.astro ? (await import('../core/astro')).readCollections(info.astro.path, info.astro.files).catch(() => []) : [];
 
-function SaveDialog({ branch, changed, onSave, onReload, onClose }: { branch: string; changed: Array<{ path: string; saved: string; text: string }>; onSave: (message: string) => Promise<void>; onReload: () => void; onClose: () => void }) {
+function SaveDialog({ changed, onSave, onReload, onClose }: { changed: Array<{ path: string; saved: string; text: string }>; onSave: () => Promise<void>; onReload: () => void; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const [message, setMessage] = useState('Update Front Matter settings');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
   // What is shown is what was saved, also when the save has changed what is current.
@@ -348,13 +344,12 @@ function SaveDialog({ branch, changed, onSave, onReload, onClose }: { branch: st
           e.preventDefault();
           setBusy(true);
           setError(null);
-          onSave(message).then(() => ref.current?.close(), (x: ApiError) => (setError(x), setBusy(false)));
+          onSave().then(() => ref.current?.close(), (x: ApiError) => (setError(x), setBusy(false)));
         }}
       >
         <h2>Save the settings</h2>
         <p className="hint">These lines change, for everyone who works on this site, also in VS Code.</p>
         {files.map((f) => <div key={f.path} className="stack tight">{files.length > 1 && <p className="page-path">{f.path}</p>}<Diff lines={f.lines} /></div>)}
-        {branch && <label className="field">What changed<input value={message} onChange={(e) => setMessage(e.target.value)} /></label>}
         {error && (
           <div className="notice bad" role="alert">
             {error.status === 409 ? 'Someone else changed the settings since you opened them. Load them again to continue from their version.' : error.message}
@@ -363,7 +358,7 @@ function SaveDialog({ branch, changed, onSave, onReload, onClose }: { branch: st
         )}
         <div className="row end">
           <button type="button" className="button" onClick={() => ref.current?.close()}>Cancel</button>
-          <button className="button primary" disabled={busy}>{busy ? 'Saving…' : branch ? `Save to ${branch}` : 'Save'}</button>
+          <button className="button primary" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
         </div>
       </form>
     </dialog>

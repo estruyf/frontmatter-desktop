@@ -32,7 +32,7 @@ interface Change {
 
 export function TaxonomyView({ site, pages, onTag, unsaved, onSaved, onReload, onSettings, toSettings }: Props) {
   const { config } = site;
-  const canEdit = !!site.local && site.canPush;
+  const canEdit = site.canPush;
   const groups = useMemo(() => {
     const read = pages.map((p) => summarise(p, site));
     const count = (known: string[], of: (p: (typeof read)[number]) => string[]) => {
@@ -162,7 +162,7 @@ export function TaxonomyView({ site, pages, onTag, unsaved, onSaved, onReload, o
             setSaid('');
             setError('');
             // The pages first: when that fails, the list still has the name they use.
-            const { changed, failed } = await changePages(site, having, { swap: { kind: change.kind, from: [change.name], to: next } }, next ? `Rename “${change.name}” to “${next}”` : `Remove “${change.name}”`, onSaved);
+            const { changed, failed } = await changePages(site, having, { swap: { kind: change.kind, from: [change.name], to: next } }, onSaved);
             await saveTerms(site, change.kind, [change.name], next);
             await onReload();
             const count = `${changed} ${changed === 1 ? 'page' : 'pages'}`;

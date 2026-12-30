@@ -1,0 +1,184 @@
+# The Mac app for a GitHub release: built, signed, notarized and attached, as Seshboard does it.
+#
+# Runs when a release is published:
+# - mac: builds the .dmg to download, the .zip that updates and Homebrew install, and the file that
+#   offers it to the apps people have (latest-mac.yml, or beta-mac.yml).
+# - publish: attaches them, that last file at the end, fills in empty notes from CHANGELOG.md, and
+#   updates the Homebrew cask.
+#
+# A release has a tag like v0.1.0, on main. A pre-release with a tag like v0.2.0-beta.1, on dev,
+# only goes to who chose test versions. See .github/scripts.
+#
+# Run it by hand (Actions → Release → Run workflow) to try it without a release: what was built is
+# then kept with the run for a week. Nothing is ever attached unsigned.
+#
+# The secrets have the same names as those of Seshboard; see desktop/RELEASING.md.
+name: Release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event.release.tag_name || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  mac:
+    name: Build, sign and notarize the Mac app
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      TAG: ${{ github.event.release.tag_name }}
+      DRY_RUN: ${{ github.event_name != 'release' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.release.tag_name || github.ref }}
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      # The apps read the releases without signing in, so from a private repository they get nothing.
+      - name: Check that people can get it
+        if: github.event_name == 'release' && github.event.repository.private
+        run: |
+          echo "::error::This repository is private, so nobody can download the app or its updates. Make it public first."
+          exit 1
+
+      - name: Version and updates, from the tag
+        env:
+          PRERELEASE: ${{ github.event.release.prerelease }}
+        run: bash .github/scripts/release-version.sh
+
+      - name: Check the branch it comes from
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+        run: bash .github/scripts/release-branch.sh
+
+      - name: Install
+        run: npm ci
+
+      # The tests make real Git repositories and commits.
+      - name: Git identity for the tests
+        run: |
+          git config --global user.name "Front Matter CI"
+          git config --global user.email "ci@frontmatter.invalid"
+
+      - name: Checks and unit tests
+        run: npm run check && npm run lint && npm test
+
+      - name: Put the certificate in a keychain
+        env:
+          CERTIFICATE: ${{ secrets.MAC_CERTIFICATE_P12_BASE64 }}
+          # Only when the .p12 was exported with one.
+          CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+        run: |
+          if [ -z "$CERTIFICATE" ]; then
+            echo "::error::The secret MAC_CERTIFICATE_P12_BASE64 is missing. See desktop/RELEASING.md."
+            exit 1
+          fi
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password="$(openssl rand -hex 24)"
+          (umask 077 && printf '%s' "$CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12")
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 7200 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/certificate.p12"
+          # Without this, codesign waits for someone to click Allow.
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+
+      - name: Build, sign and notarize
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: FM_VERSION="$VERSION" npm run release
+
+      - name: Remove the keychain
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
+
+      - name: Keep the build
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-mac
+          path: |
+            dist-mac/release/*.dmg
+            dist-mac/release/*.zip
+            dist-mac/release/*.zip.blockmap
+            dist-mac/release/*-mac.yml
+          if-no-files-found: error
+          retention-days: 7
+
+  # On its own, so what builds the app can't write to the repository.
+  publish:
+    name: Attach it to the release
+    needs: mac
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.release.tag_name }}
+
+      - name: Version and updates, from the tag
+        env:
+          PRERELEASE: ${{ github.event.release.prerelease }}
+        run: bash .github/scripts/release-version.sh
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: release-mac
+          path: dist-mac/release
+
+      # The notes first: the apps show them as soon as they are offered the version.
+      - name: Fill in empty notes from the changelog
+        env:
+          BODY: ${{ github.event.release.body }}
+        run: |
+          if [ -n "$(echo "$BODY" | tr -d '[:space:]')" ]; then
+            exit 0
+          fi
+          bash .github/scripts/release-notes.sh "$VERSION" > "$RUNNER_TEMP/notes.md"
+          if [ -n "$(tr -d '[:space:]' < "$RUNNER_TEMP/notes.md")" ]; then
+            gh release edit "$TAG" --notes-file "$RUNNER_TEMP/notes.md" --repo "$GITHUB_REPOSITORY"
+          else
+            echo "::warning::CHANGELOG.md says nothing about $VERSION, so the notes stay empty."
+          fi
+
+      # What offers it comes last, so it never points at a file that is not there yet.
+      - name: Attach it to the release
+        run: |
+          cd dist-mac/release
+          gh release upload "$TAG" ./*.dmg ./*.zip ./*.zip.blockmap --clobber --repo "$GITHUB_REPOSITORY"
+          if [ "$FEED" != "none" ]; then
+            gh release upload "$TAG" "$FEED-mac.yml" --clobber --repo "$GITHUB_REPOSITORY"
+          fi
+
+      # Only for a release: a cask has one version, and it is for everyone.
+      - name: Update the Homebrew cask
+        if: env.FEED == 'latest'
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ -z "$HOMEBREW_TAP_TOKEN" ]; then
+            echo "::warning::HOMEBREW_TAP_TOKEN is not set, so Homebrew still has the previous version. See desktop/RELEASING.md."
+            exit 0
+          fi
+          ./homebrew/publish-cask.sh --push

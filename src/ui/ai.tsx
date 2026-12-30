@@ -1,5 +1,4 @@
-// AI help: suggestions for a field, and a chat next to the page. Only in the desktop app,
-// where it uses a command-line tool the person has installed and signed in to.
+// AI help: suggestions for a field, and a chat next to the page. It uses a command-line tool the person has installed and signed in to.
 
 import { Check, Send, Sparkles, Square, X } from 'lucide-react';
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react';
@@ -26,14 +25,10 @@ interface Ai {
 const AiContext = createContext<Ai>({ state: null, ready: false, reload: () => {}, offers: null, load: () => {}, choose: () => {}, problem: '' });
 export const useAi = () => useContext(AiContext);
 
-export function AiProvider({ on, children }: { on: boolean; children: ReactNode }) {
+export function AiProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<AiState | null>(null);
   const reload = useCallback((again = false) => void getAi(again).then(setState, () => setState(null)), []);
-  useEffect(() => {
-    if (on) {
-      reload();
-    }
-  }, [on, reload]);
+  useEffect(() => reload(), [reload]);
   const [offers, setOffers] = useState<Ai['offers']>(null);
   const [problem, setProblem] = useState('');
   const asked = useRef(0);
@@ -60,7 +55,7 @@ export function AiProvider({ on, children }: { on: boolean; children: ReactNode 
     keeping.current = kept.catch(() => {});
     kept.then(show).catch((e: ApiError) => (setProblem(e.message), show().catch(() => {})));
   }, []);
-  return <AiContext value={{ state, ready: on && !!state?.tool, reload, offers, load, choose, problem }}>{children}</AiContext>;
+  return <AiContext value={{ state, ready: !!state?.tool, reload, offers, load, choose, problem }}>{children}</AiContext>;
 }
 
 /** Ask for suggestions for one field, and let the person take one. */

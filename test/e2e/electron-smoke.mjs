@@ -1,5 +1,5 @@
-// Opens the real desktop app once and checks that the window shows the first screen.
-//   npm run desktop:build && node test/e2e/electron-smoke.mjs
+// Opens the real app once and checks that the window shows the first screen.
+//   npm run build && npm run test:window
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

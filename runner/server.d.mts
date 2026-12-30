@@ -1,10 +1,8 @@
-// The parts of the runner the desktop app uses directly.
+// The parts of the runner the app uses.
 
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 
 export interface RunSpec {
-  version?: string;
-  sources?: Array<{ path: string; url: string; name: string }>;
   root?: string;
   env?: Record<string, string>;
   start?: string;
@@ -13,7 +11,7 @@ export interface RunSpec {
 }
 
 export class Workspace {
-  constructor(dir: string, options?: { onUse?: () => void; inPlace?: boolean });
+  constructor(dir: string);
   dir: string;
   phase: string;
   spec: RunSpec | null;
@@ -35,7 +33,6 @@ export class Workspace {
 }
 
 export function servePreview(ws: Workspace, host?: string, port?: number): Promise<Workspace>;
-export function startRunner(options: { folder: string; key?: string; port?: number; previewPort?: number; host?: string; idle?: number }): Promise<{ url: string; close: () => Promise<void>; workspaces: Map<string, Workspace> }>;
 
 /** Why a command could not start, when its program is not on this computer; else ''. */
 export function notHere(command: string, code: number | null, path?: string): string;

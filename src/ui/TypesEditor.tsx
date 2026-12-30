@@ -184,9 +184,9 @@ function TypeForm({ site, info, raw, sources, collections, elsewhere, disabled, 
               label="Start with the text of" code placeholder="Nothing" value={plainPath(type.template)} disabled={disabled} pick={{ kind: 'file', extensions: ['md', 'mdx', 'markdown'] }}
               options={site.templates.map((t) => (root ? t.slice(root.length + 1) : t))} hint="A file whose text every new page of this type begins with." onChange={(v) => onEdit((t) => setAt(t, [...path, 'template'], v ? workspacePath(v) : undefined))}
             />
-            {site.local && <AfterScript type={type} path={path} sources={sources} disabled={disabled} onEdit={onEdit} />}
+            <AfterScript type={type} path={path} sources={sources} disabled={disabled} onEdit={onEdit} />
           </div>
-          <Extras value={type} known={[...(site.local ? ['postScript'] : []), ...(type.slugTemplate ? KNOWN.filter((k) => k !== 'slugTemplate') : KNOWN)]} />
+          <Extras value={type} known={[...(['postScript']), ...(type.slugTemplate ? KNOWN.filter((k) => k !== 'slugTemplate') : KNOWN)]} />
         </div>
         {at !== null && fields[at] ? (
           <section key={at} className="form-preview" aria-label={fields[at].title || fields[at].name || 'New field'}>

@@ -35,7 +35,7 @@ export function HomeView({ site, pages: files, unsaved, offline, recent, onOpen,
     const byPath = new Map(pages.map((p) => [p.path, p]));
     const published = pages.filter((p) => p.date && statusOf(p, site.config) === 'published').sort((a, b) => b.date!.getTime() - a.date!.getTime());
     const newest = pages.filter((p) => p.date).sort((a, b) => b.date!.getTime() - a.date!.getTime());
-    const known = [...new Set([...unsaved, ...recent, ...site.drafts.map((d) => d.path)])].flatMap((path) => byPath.get(path) ?? []);
+    const known = [...new Set([...unsaved, ...recent])].flatMap((path) => byPath.get(path) ?? []);
     return {
       // Without anything opened before, the newest pages are the most likely ones.
       goOn: (known.length > 0 ? known : newest).slice(0, RECENT),
@@ -44,7 +44,7 @@ export function HomeView({ site, pages: files, unsaved, offline, recent, onOpen,
       last: published[0],
     };
   }, [files, site, unsaved, recent]);
-  const known = recent.length > 0 || unsaved.length > 0 || site.drafts.length > 0;
+  const known = recent.length > 0 || unsaved.length > 0;
   const state = (p: Summary) => (unsaved.includes(p.path) ? 'Not saved yet' : offline.has(p.path) ? (p.published ? 'Changed, not online yet' : 'New, not online yet') : p.draft ? 'Draft' : '');
   const about = (p: Summary) => (state(p) ? <span className="state waiting"><span className="dot waiting" aria-hidden />{state(p)}</span> : <span className="hint">{p.date ? `${p.date.getTime() > Date.now() ? 'Planned for' : 'From'} ${day(p.date)}` : 'No date'}</span>);
   const days = last ? Math.floor((Date.now() - last.date!.getTime()) / 86_400_000) : 0;

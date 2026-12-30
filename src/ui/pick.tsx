@@ -1,5 +1,4 @@
 // The computer's own dialog to choose a file or folder of the site, next to a field with a path.
-// Only in the desktop app: a site on GitHub is not on this computer.
 
 import { FolderOpen } from 'lucide-react';
 import { createContext, useContext, useState } from 'react';

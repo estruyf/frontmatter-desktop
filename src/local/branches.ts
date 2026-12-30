@@ -2,8 +2,7 @@
 // is not in a version yet is never lost: Git refuses, or it goes along.
 
 import { join } from 'node:path';
-import { branchName, branchProblem } from '../core/branches';
-import { DRAFTS } from '../core/drafts';
+import { branchName, branchProblem, DRAFTS } from '../core/branches';
 import type { Branch, BranchList, GitRepoState, GitRules, GitState } from '../core/types';
 import { COMMIT, explain, GitError, gitState, hasLoose, remoteOf, repoState, run } from './git';
 

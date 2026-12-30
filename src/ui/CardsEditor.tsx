@@ -57,8 +57,7 @@ export function CardsEditor(props: PanelProps) {
           <Switch label="Show the date" checked={look.date} disabled={disabled} onChange={(on) => set(CARD.date, on)} />
           <Switch label="Show the status" hint="Such as Draft or Online. A page with changes that are not online yet always says so." checked={look.state} disabled={disabled} onChange={(on) => set(CARD.state, on)} />
         </section>
-        {site.local && (
-          <section className="sheet entry stack" aria-label="Buttons">
+        <section className="sheet entry stack" aria-label="Buttons">
             <h2>Buttons on the card</h2>
             {page.length === 0 ? <p className="hint">A script for pages can have a button on every card, to run it with one click. Add one under Scripts first.</p> : (
               <>
@@ -71,8 +70,7 @@ export function CardsEditor(props: PanelProps) {
               </>
             )}
           </section>
-        )}
-        {site.local && <Drawn {...props} />}
+        <Drawn {...props} />
       </div>
       {example && (
         <aside className="card-example" aria-label="Example">

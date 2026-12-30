@@ -1,7 +1,9 @@
 // Names of branches, from what someone types.
 
-import { DRAFTS } from './drafts';
 import { clean } from './media';
+
+/** Where the version of this app on the web kept its drafts. Those are not branches to work on. */
+export const DRAFTS = 'frontmatter-drafts/';
 
 /** A name Git and GitHub accept: “Summer redesign!” is `summer-redesign`. Empty when nothing is left. */
 export const branchName = (typed: string): string =>

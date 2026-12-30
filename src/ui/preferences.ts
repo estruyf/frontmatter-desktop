@@ -29,3 +29,26 @@ export async function prefer(change: Partial<Preferences>): Promise<void> {
 }
 
 export const usePreferences = () => useSyncExternalStore((f) => (watching.add(f), () => void watching.delete(f)), get);
+
+declare global {
+  interface Window {
+    /** Show the preferences: false when there is nothing on the screen yet to show them on. */
+    frontMatterPreferences?: () => boolean;
+  }
+}
+
+/** The menu of the app belongs to the window (`desktop/main.ts`), which asks the page to show them. */
+export function offerSettings(open: () => void): () => void {
+  const mine = () => {
+    if (!document.querySelector('dialog[open]')) {
+      open();
+    }
+    return true;
+  };
+  window.frontMatterPreferences = mine;
+  return () => {
+    if (window.frontMatterPreferences === mine) {
+      delete window.frontMatterPreferences;
+    }
+  };
+}

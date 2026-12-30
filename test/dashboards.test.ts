@@ -4,7 +4,6 @@ import { createSlug, newFields, newFile, newPath, previewPath, slugify, typesFor
 import { readData, writeData } from '../src/core/data';
 import { parseFile } from '../src/core/frontmatter';
 import { readOutput, scriptsFor } from '../src/core/scripts';
-import { draftBranch, draftMessage, readDraftMessage } from '../src/core/drafts';
 import { mediaMeta } from '../src/core/media';
 import { mediaSnippetFor, renderSnippet, snippetDefaults, snippetFields } from '../src/core/snippets';
 import type { DataFile, Snippet } from '../src/core/types';
@@ -139,27 +138,5 @@ describe('media in snippets', () => {
       expect(mediaMeta(db, '')(path)).toBeUndefined();
     }
     expect(mediaMeta('{ broken', '')('a.png')).toBeUndefined();
-  });
-});
-
-describe('drafts', () => {
-  const info = { path: 'content/a b.md', branch: 'main', base: 'a'.repeat(40), images: ['public/x.png', 'public/y.png'] };
-  it('reads back what it wrote', () => {
-    expect(readDraftMessage(draftMessage('Hello', info))).toEqual(info);
-    expect(readDraftMessage(draftMessage('Hello', { ...info, base: null, images: [] }))).toEqual({ ...info, base: null, images: [] });
-    expect(draftMessage('Hello', info)).toContain('[skip ci]');
-  });
-  it('is not fooled by a title or by other commits', () => {
-    expect(readDraftMessage(draftMessage('x\n\nFrontmatter-Page: other.md', info))?.path).toBe(info.path);
-    expect(readDraftMessage('Fix a typo')).toBeNull();
-    for (const path of ['.github/workflows/a.md', '../a.md', 'package.json', 'a.png']) {
-      expect(readDraftMessage(draftMessage('x', { ...info, path }))).toBeNull();
-    }
-    expect(readDraftMessage(draftMessage('x', { ...info, images: ['build.js'] }))).toBeNull();
-  });
-  it('has one valid branch per page and target', async () => {
-    const names = await Promise.all([['main', 'a/Één post!.md'], ['main', 'b/Één post!.md'], ['next', 'a/Één post!.md'], ['main', '日本.md']].map(([b, p]) => draftBranch(b, p)));
-    expect(new Set(names).size).toBe(4);
-    names.forEach((n) => expect(n).toMatch(/^frontmatter-drafts\/[a-z0-9-]+-[0-9a-f]{12}$/));
   });
 });

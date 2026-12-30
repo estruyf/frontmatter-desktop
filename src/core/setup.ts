@@ -1,4 +1,4 @@
-// A first frontmatter.json, from what the repository already has.
+// A first frontmatter.json, from what the folder already has.
 
 import type { Collection } from './astro';
 import { DEFAULT_CONTENT_TYPE } from './config';

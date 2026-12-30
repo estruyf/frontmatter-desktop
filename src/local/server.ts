@@ -1,5 +1,4 @@
-// The desktop app's backend: a web server on this computer only, that answers the same
-// requests as the hosted app's API, from folders on disk. The window is its one client.
+// The app's backend: a web server on this computer only, that answers from folders on disk. The window is its one client.
 //
 // Plain Node, no Electron: `host` is how it asks the app around it for a folder dialog and
 // the like. That is also what lets the browser tests drive it without a window.
@@ -16,6 +15,7 @@ import { ConfigError, NoConfigError } from '../core/config';
 import { isMedia, isPdf, isSafePath, isWritablePath, mediaMime } from '../core/paths';
 import { type Preferences, readPreferences } from '../core/preferences';
 import type { FileChange, Settled } from '../core/types';
+import { COMMANDS, type UpdateCommand, type UpdateState } from '../core/updates';
 import { locate } from './files';
 import { AiError, aiStatus, createAi } from './aiApi';
 import type { AiToolSpec } from './ai/tools';
@@ -39,6 +39,8 @@ export interface Host {
   refresh?: () => Promise<void>;
   /** How the app looks, when it starts and after every change. */
   prefer?: (preferences: Preferences) => void;
+  /** Updating the app. Without it, for example in a browser, there is nothing to show. */
+  updates?: { state: () => UpdateState; run: (command: UpdateCommand) => void };
 }
 
 export interface LocalOptions {
@@ -122,7 +124,7 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
     if (known) {
       return known;
     }
-    const ws = await servePreview(new Workspace(p.root, { inPlace: true }));
+    const ws = await servePreview(new Workspace(p.root));
     workspaces.set(p.id, ws);
     return ws;
   };
@@ -211,7 +213,7 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
       // the internet, as they do in VS Code. Every other site gets the narrow policy.
       const id = /^local\/([\w.-]{1,100})$/.exec(url.searchParams.get('repo') ?? '')?.[1];
       const wide = id ? !!(await (await registry.get(id))?.loadsExtensions().catch(() => false)) : false;
-      const html = (await readFile(join(ui, 'index.html'), 'utf8')).replaceAll('__FM_NONCE__', nonce).replaceAll('__FM_USER__', user.replace(/[^\w.-]/g, '')).replaceAll('__FM_EXTENDED__', wide ? id! : '').replaceAll('__FM_THEME__', preferences.theme).replaceAll('__FM_SIZE__', preferences.size).replaceAll('__FM_AUTOSAVE__', preferences.autosave);
+      const html = (await readFile(join(ui, 'index.html'), 'utf8')).replaceAll('__FM_NONCE__', nonce).replaceAll('__FM_USER__', user.replace(/[^\w.-]/g, '')).replaceAll('__FM_EXTENDED__', wide ? id! : '').replaceAll('__FM_THEME__', preferences.theme).replaceAll('__FM_SIZE__', preferences.size).replaceAll('__FM_AUTOSAVE__', preferences.autosave).replaceAll('__FM_UPDATES__', preferences.updates).replaceAll('__FM_CHANNEL__', preferences.channel);
       const policy = [
         "default-src 'self'",
         wide ? "script-src 'self' https:" : "script-src 'self'",
@@ -283,7 +285,7 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
           installed: true,
           installUrl: '',
           local: { version, startWith: await registry.startsWith(), canPick: !!host.pickFolder, parent: usualPlace(list.find((p) => !p.missing)?.folder) },
-          repos: list.filter((p) => !p.missing).map((p) => ({ owner: 'local', name: p.id, title: p.name, folder: p.folder, icon: !!siteIcon(p.folder), private: true, canPush: true, pushedAt: p.openedAt })),
+          repos: list.filter((p) => !p.missing).map((p) => ({ owner: 'local', name: p.id, title: p.name, folder: p.folder, icon: !!siteIcon(p.folder), canPush: true, pushedAt: p.openedAt })),
         };
       }
       case 'POST local/start-with': {
@@ -324,6 +326,17 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
         await mkdir(dataDir, { recursive: true });
         await writeFile(seenFile, JSON.stringify({ at: new Date().toISOString() }));
         return { ok: true };
+      case 'GET local/updates':
+        return { state: host.updates?.state() ?? null };
+      case 'POST local/updates': {
+        const asked = (await body(req)).command;
+        const command = COMMANDS.find((c) => c === asked);
+        if (!command) {
+          throw new BadRequest('Invalid request.');
+        }
+        host.updates?.run(command);
+        return { state: host.updates?.state() ?? null };
+      }
       case 'POST local/preferences': {
         const next = readPreferences(await body(req), preferences);
         await mkdir(dataDir, { recursive: true });
@@ -604,12 +617,6 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
         const p = await project(given.repo);
         return (syncing = syncing.catch(() => null).then(() => undoChange(p.root, text(given.path))));
       }
-      // A folder has no drafts on GitHub: the file on disk is the draft.
-      case 'GET draft':
-        throw new NotFound('This draft no longer exists.');
-      case 'POST auth/refresh':
-      case 'POST auth/logout':
-        return { ok: true };
     }
 
     const action = /^workspace\/([a-z]+)$/.exec(url.pathname.slice(5))?.[1];
@@ -644,7 +651,7 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
           } catch {
             throw new BadRequest('The saved variables can no longer be read. Enter them again under Preview → Details → Start settings.');
           }
-          ws.open({ version: 'local', sources: [], root: rootOf(), env, start: text(given.start), prepare: text(given.prepare, 5000) });
+          ws.open({ root: rootOf(), env, start: text(given.start), prepare: text(given.prepare, 5000) });
           return { skipped: [] };
         }
         case 'variables': {
@@ -655,8 +662,6 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
           // Kept by the window on this computer; there is no server to hide them from.
           return { sealed: Buffer.from(JSON.stringify(Object.fromEntries(values))).toString('base64') };
         }
-        case 'files':
-          return { ok: false };
         case 'script': {
           if (!ws.spec) {
             const root = (await p.load().catch(() => null))?.config.root ?? '';

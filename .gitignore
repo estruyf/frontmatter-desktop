@@ -1,12 +1,10 @@
-dist/
-.astro/
-.wrangler/
 node_modules/
-.dev.vars
+dist-desktop/
+dist-mac/
+test/e2e/output/
 .env
 .env.*
 .DS_Store
-test/e2e/output/
-.workspaces/
-dist-desktop/
-dist-mac/
+
+# Credentials of the former hosted version
+.dev.vars

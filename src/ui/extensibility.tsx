@@ -57,7 +57,7 @@ async function load(src: string, nonce: string): Promise<boolean> {
 export function Extensions({ site, nonce, extended, children }: { site: Site | null; nonce: string; extended?: string; children: ReactNode }) {
   const [loaded, setLoaded] = useState(0);
   const [problem, setProblem] = useState<Trouble>(null);
-  const scripts = site?.local?.extensions;
+  const scripts = site?.local.extensions;
   const allowed = site?.repo === extended;
   useEffect(() => {
     setProblem(null);

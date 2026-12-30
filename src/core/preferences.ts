@@ -1,4 +1,6 @@
-// How the desktop app itself looks and works: for this person on this computer, not for a site.
+// How the app itself looks and works: for this person on this computer, not for a site.
+
+import { CHANNELS, type UpdateChannel } from './updates';
 
 export const THEMES = ['system', 'light', 'dark'] as const;
 export const SIZES = ['small', 'normal', 'large', 'larger'] as const;
@@ -11,10 +13,19 @@ export interface Preferences {
   size: (typeof SIZES)[number];
   /** Write a page to the folder a moment after each change, instead of when someone asks. */
   autosave: (typeof SWITCH)[number];
+  /** Look for a new version of the app by itself. */
+  updates: (typeof SWITCH)[number];
+  channel: UpdateChannel;
 }
 
 /** Whatever was given or saved, with the usual choice for what is missing or unknown. */
-export function readPreferences(given: unknown, usual: Preferences = { theme: 'system', size: 'normal', autosave: 'on' }): Preferences {
-  const { theme, size, autosave } = (given && typeof given === 'object' ? given : {}) as Partial<Preferences>;
-  return { theme: THEMES.includes(theme!) ? theme! : usual.theme, size: SIZES.includes(size!) ? size! : usual.size, autosave: SWITCH.includes(autosave!) ? autosave! : usual.autosave };
+export function readPreferences(given: unknown, usual: Preferences = { theme: 'system', size: 'normal', autosave: 'on', updates: 'on', channel: 'stable' }): Preferences {
+  const { theme, size, autosave, updates, channel } = (given && typeof given === 'object' ? given : {}) as Partial<Preferences>;
+  return {
+    theme: THEMES.includes(theme!) ? theme! : usual.theme,
+    size: SIZES.includes(size!) ? size! : usual.size,
+    autosave: SWITCH.includes(autosave!) ? autosave! : usual.autosave,
+    updates: SWITCH.includes(updates!) ? updates! : usual.updates,
+    channel: CHANNELS.includes(channel!) ? channel! : usual.channel,
+  };
 }

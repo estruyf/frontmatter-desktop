@@ -4,9 +4,9 @@ import type { Clicked } from '../core/locate';
 import { store, stored } from './site';
 import type { Workspace } from './workspace';
 
-/** The running site in a frame. It is on another address, so it can't reach the app.
- *  `local`: it runs from the person's own folder, and so shows what is saved there. */
-export function SiteFrame({ workspace, path, local, unsaved, onPick }: { workspace: Workspace; path: string; local: boolean; unsaved?: boolean; /** Go to what was clicked on the site. Says whether that was found. */ onPick?: (clicked: Clicked) => boolean }) {
+/** The running site in a frame. It is on another address, so it can't reach the app. It runs
+ *  from the person's own folder, and so shows what is saved there. */
+export function SiteFrame({ workspace, path, unsaved, onPick }: { workspace: Workspace; path: string; unsaved?: boolean; /** Go to what was clicked on the site. Says whether that was found. */ onPick?: (clicked: Clicked) => boolean }) {
   const [reload, setReload] = useState(0);
   const [phone, setPhone] = useState(() => stored('site-phone', false));
   const { status, state, error } = workspace;
@@ -41,13 +41,12 @@ export function SiteFrame({ workspace, path, local, unsaved, onPick }: { workspa
     return (
       <div className="sheet frame off">
         {state === 'busy' ? (
-          <p role="status">{{ downloading: 'Getting your site…', installing: 'Installing packages…' }[status?.phase as string] ?? 'Starting your site…'}</p>
+          <p role="status">{status?.phase === 'installing' ? 'Installing packages…' : 'Starting your site…'}</p>
         ) : (
           <>
             {(state === 'failed' || error) && <p className="notice bad" role="alert">{error || status?.error || status?.server.error}</p>}
-            {state === 'running' && !status?.preview && <p className="notice bad">No address is set up to show running sites on. See PREVIEW_HOST in the README.</p>}
             <h2>See your site before anyone else does</h2>
-            <p>{local ? 'It runs on this computer, and shows a change as soon as it is saved. Nothing goes online.' : 'It runs only for you, with your unsaved changes. Nothing goes online.'}</p>
+            <p>It runs on this computer, and shows a change as soon as it is saved. Nothing goes online.</p>
             <button className="button primary" onClick={() => void workspace.open()}><Play size={16} /> Start the site</button>
           </>
         )}
@@ -62,7 +61,7 @@ export function SiteFrame({ workspace, path, local, unsaved, onPick }: { workspa
     <div className={phone ? 'sheet frame phone' : 'sheet frame'}>
       <div className="row">
         <span className="page-path grow">{path}</span>
-        {local && unsaved && <span className="hint">Save to see your changes</span>}
+        {unsaved && <span className="hint">Save to see your changes</span>}
         {onPick && <button className="ghost" aria-label="Click to edit" title={editing ? 'Click something on the site to change it. Turn this off to use its links' : 'Go to the text of what you click'} aria-pressed={editing} onClick={() => (setEditing(!editing), store('site-edit', !editing), setLost(false), tell(!editing))}><SquareMousePointer size={15} /></button>}
         <button className="ghost" aria-label="Phone width" title={phone ? 'Use all the room' : 'Show it as wide as on a phone'} aria-pressed={phone} onClick={() => (setPhone(!phone), store('site-phone', !phone))}><Smartphone size={15} /></button>
         <button className="ghost" aria-label="Reload" title="Reload" onClick={() => setReload((n) => n + 1)}><RotateCw size={15} /></button>

@@ -390,13 +390,6 @@ export interface Mount {
   branch: string;
 }
 
-/** A page with a version that is saved but not published. */
-export interface DraftFile {
-  path: string;
-  commit: string;
-  head: string;
-}
-
 export interface Site {
   owner: string;
   repo: string;
@@ -407,13 +400,11 @@ export interface Site {
   /** Whether this app can run the site: its preview and scripts. */
   runner: boolean;
   canPush: boolean;
-  private: boolean;
-  /** Set when the site is a folder on this computer and not a repository on GitHub. */
-  local?: { name: string; folder: string; trusted: boolean; /** There is a dialog to choose files with. */ canPick?: boolean; terminals?: Terminal[]; /** It opens when the app starts. */ first?: boolean; /** What the site's own code would do here, when it is not trusted yet. */ /** The kind of computer, for scripts that differ by it. */ platform: Platform; asksTrust: string[]; /** The site's own scripts for this app, once it is trusted. */ extensions: string[] };
+  /** The folder on this computer. */
+  local: { name: string; folder: string; trusted: boolean; /** There is a dialog to choose files with. */ canPick?: boolean; terminals?: Terminal[]; /** It opens when the app starts. */ first?: boolean; /** What the site's own code would do here, when it is not trusted yet. */ /** The kind of computer, for scripts that differ by it. */ platform: Platform; asksTrust: string[]; /** The site's own scripts for this app, once it is trusted. */ extensions: string[] };
   config: SiteConfig;
   pages: PageFile[];
   media: MediaFile[];
-  drafts: DraftFile[];
   /** Files that a new page can start with. */
   templates: string[];
   /** Pages that stay on top of the list. Only where they can be changed from here. */

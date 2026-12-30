@@ -106,7 +106,7 @@ export function AddToType({ site, fit, data, onSettings, waiting, onClose }: Add
         const now = await getSettings(site);
         try {
           for (const { path, text } of addToType(sourcesOf(now), fit.type.name, chosen)) {
-            await saveSettings(site, { path, sha: path === now.path ? now.sha : now.others!.find((o) => o.path === path)!.sha }, text, `Add fields to ${fit.type.name}`);
+            await saveSettings(site, { path, sha: path === now.path ? now.sha : now.others!.find((o) => o.path === path)!.sha }, text);
             await onSettings(path, text);
           }
         } catch (e) {

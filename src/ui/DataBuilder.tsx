@@ -143,10 +143,10 @@ export function DataBuilder({ site, draft, setDraft, onSettings, onSaved, toSett
           }
         }
         if (moved.length > 0) {
-          onSaved(moved, (await saveFiles(site, moved, `Update ${file.title}`)).shas);
+          onSaved(moved, (await saveFiles(site, moved)).shas);
         }
         for (const s of changeDataFile(at, form, draft.before)) {
-          await saveSettings(site, { path: s.path, sha: shaIn(s.path) }, s.text, `Change the fields of ${form.title}`);
+          await saveSettings(site, { path: s.path, sha: shaIn(s.path) }, s.text);
           await onSettings(s.path, s.text);
         }
         onClose?.({ file: file.file, status: 'The fields are saved.' });
@@ -156,12 +156,12 @@ export function DataBuilder({ site, draft, setDraft, onSettings, onSaved, toSett
         throw new Error(`There already is a file “${path}”. Choose another name under “Where it is kept”.`);
       }
       const added = addDataFile(now, form, path);
-      await saveSettings(site, { path: added.path, sha: shaIn(added.path) }, added.text, `Add ${form.title}`);
+      await saveSettings(site, { path: added.path, sha: shaIn(added.path) }, added.text);
       await onSettings(added.path, added.text);
       if (!adopt) {
         const files: FileChange[] = [{ path, baseSha: null, content: form.single ? '{}\n' : '[]\n' }];
         // It is also made when the first entry is saved, so this may fail.
-        await saveFiles(site, files, `Add ${form.title}`).then(({ shas }) => onSaved(files, shas), () => {});
+        await saveFiles(site, files).then(({ shas }) => onSaved(files, shas), () => {});
       }
       onClose?.({ file: path, status: adopt ? 'It has a form now.' : 'It is made. Fill in the first one.' });
     } catch (e) {
@@ -249,7 +249,7 @@ export function DataBuilder({ site, draft, setDraft, onSettings, onSaved, toSett
             const at = placeOfData(sourcesOf(now), file!, site.config, dirname(now.path));
             if (at) {
               const text = forgetDataFile(at);
-              await saveSettings(site, { path: at.source.path, sha: at.source.path === now.path ? now.sha : now.others!.find((o) => o.path === at.source.path)!.sha }, text, `Remove ${file!.title}`);
+              await saveSettings(site, { path: at.source.path, sha: at.source.path === now.path ? now.sha : now.others!.find((o) => o.path === at.source.path)!.sha }, text);
               await onSettings(at.source.path, text);
             }
             onClose?.({ status: `“${file!.title}” is off the list.` });
@@ -350,7 +350,7 @@ function FieldRow({ field: f, index, count, disabled, depth, focus, onChange, on
       </div>
       {about && !open && <p className="hint build-about">{about.charAt(0).toUpperCase() + about.slice(1)}</p>}
       {f.kind === 'choice' && (
-        <div className="build-more"><Text label="To choose from" long placeholder={'One on each line'} value={f.choices.join('\n')} disabled={disabled} onChange={(v) => onChange({ choices: v.split('\n') })} /></div>
+        <div className="build-more"><Text label="To choose from" long placeholder="One on each line" value={f.choices.join('\n')} disabled={disabled} onChange={(v) => onChange({ choices: v.split('\n') })} /></div>
       )}
       {open && (
         <div className="build-more stack">

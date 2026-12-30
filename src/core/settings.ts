@@ -1,11 +1,8 @@
 // What is in frontmatter.json, what is wrong with it, and what may be changed from here.
 // Changes are made in its text (see jsonc.ts), so comments and order stay as they are.
 
-import { CARD } from './cards';
 import { align } from './diff';
 import { findNodeAtLocation, parse, type ParseError, parseTree, printParseErrorCode } from 'jsonc-parser';
-import { frameworks } from './frameworks';
-import { IMAGE_RULES } from './imageRules';
 import { readJsonc, setAt } from './jsonc';
 import { renderSnippet } from './snippets';
 import type { ContentType, Field, Snippet } from './types';
@@ -188,49 +185,6 @@ export function findProblems(raw: Raw, known: string[], exists: (folder: string)
 /** A path as people write it: from the site's own folder, without `[[workspace]]`. */
 export const plainPath = (path: unknown) => String(path ?? '').replace('[[workspace]]', '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
 export const workspacePath = (path: string) => `[[workspace]]/${plainPath(path)}`;
-
-/** The settings that can be changed here. */
-const CHANGEABLE = new Set([
-  '$schema', TYPES, FOLDERS, SNIPPETS, MEDIA_TYPES,
-  ...['content.i18n', 'content.publicFolder', 'content.autoUpdateDate', 'content.defaultFileType', 'content.draftField', 'framework.id', 'framework.startCommand', 'preview.host', 'preview.pathName',
-    'preview.trailingSlash', 'website.host', 'global.timezone', 'taxonomy.dateFormat', 'taxonomy.seoTitleLength', 'taxonomy.seoDescriptionLength', 'templates.prefix', IMAGE_RULES,
-    CARD.title, CARD.description, CARD.date, CARD.state, CARD.tags].map((k) => `frontMatter.${k}`),
-]);
-/** Parts of a content type that run something. */
-const RUNS = new Set(['postScript', 'actions', 'script', 'command', 'nodeBin']);
-
-/** Whether a save is something this app does. Settings can name commands that run on the
- *  computers of everyone who works on the site, so the server lets no new ones through.
- *  Returns what is wrong, or null. */
-export function refuseSettings(before: string | null, after: string): string | null {
-  const old = before === null ? {} : readSettings(before);
-  const next = readSettings(after);
-  if (!old || !next) {
-    return 'These settings are not valid JSON.';
-  }
-  for (const key of new Set([...Object.keys(old), ...Object.keys(next)])) {
-    if (!CHANGEABLE.has(key) && JSON.stringify(old[key]) !== JSON.stringify(next[key])) {
-      return `“${key}” can not be changed from here.`;
-    }
-  }
-  const command = 'frontMatter.framework.startCommand';
-  if (next[command] !== undefined && next[command] !== old[command] && !frameworks.some((f) => f.start === next[command])) {
-    return 'This start command can not be set from here.';
-  }
-  const known = new Set(commands(old));
-  return commands(next).some((c) => !known.has(c)) ? 'Scripts can not be added from here.' : null;
-}
-
-/** Everything in the settings that runs something, wherever it is. */
-function commands(value: unknown): string[] {
-  if (Array.isArray(value)) {
-    return value.flatMap(commands);
-  }
-  if (!value || typeof value !== 'object') {
-    return [];
-  }
-  return Object.entries(value).flatMap(([k, v]) => (RUNS.has(k) && v ? [`${k} ${JSON.stringify(v)}`] : commands(v)));
-}
 
 /** Lines that were removed and added, with where they are. */
 export function changedLines(before: string, after: string): Array<{ sign: '-' | '+' | ' '; text: string }> {

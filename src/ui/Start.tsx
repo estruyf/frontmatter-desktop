@@ -1,22 +1,24 @@
-// The desktop app's first screen: the sites opened before, and three ways to begin.
+// The first screen: the sites opened before, and three ways to begin.
 
 import { ChevronRight, CloudDownload, FolderOpen, Sparkles, X } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { ago } from '../core/ago';
 import { folderName } from '../core/starter';
 import { AppSettingsDialog, StartsWith } from './AppSettings';
+import { offerSettings } from './preferences';
 import { isSettingsKey } from './Palette';
 import { Needs } from './Needs';
 import { cloneSite, createSite, forgetFolder, getNeeds, needsSeen, openFolder, siteIconUrl, pickFolder, type Repo, type RepoList } from './api';
 
 type Way = 'new' | 'open' | 'clone' | 'settings';
-const local = (id: string): Repo => ({ owner: 'local', name: id, private: true, canPush: true, pushedAt: null });
+const local = (id: string): Repo => ({ owner: 'local', name: id, canPush: true, pushedAt: null });
 
 export function Start({ list, onPick, onChange }: { list: RepoList; onPick: (repo: Repo) => void; onChange: () => void }) {
   const [way, setWay] = useState<Way | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const { canPick, parent, version } = list.local!;
-  const [opensWith, setOpensWith] = useState(list.local!.startWith ?? '');
+  const { canPick, parent, version } = list.local;
+  const [opensWith, setOpensWith] = useState(list.local.startWith ?? '');
   const first = list.repos.length === 0;
   /** Null until it is known whether this is the first time the app is open. */
   const [checking, setChecking] = useState<boolean | null>(first ? null : false);
@@ -68,6 +70,9 @@ export function Start({ list, onPick, onChange }: { list: RepoList; onPick: (rep
     addEventListener('keydown', onKey);
     return () => removeEventListener('keydown', onKey);
   }, []);
+
+  // From the menu of the app.
+  useEffect(() => checking === false ? offerSettings(() => setWay('settings')) : undefined, [checking]);
 
   if (checking === null) {
     return <Shell version={version} sites={list.repos.length}><main className="start"><p className="hint" role="status">Looking at this computer…</p></main></Shell>;
@@ -154,13 +159,6 @@ function SiteIcon({ repo }: { repo: Repo }) {
   const [broken, setBroken] = useState(false);
   const name = repo.title ?? repo.name;
   return <span className="site-icon" aria-hidden>{repo.icon && !broken ? <img src={siteIconUrl(repo.name)} alt="" onError={() => setBroken(true)} /> : name.replace(/^(web|www|site)[-_. ]+(?=\w)/i, '')[0]?.toUpperCase()}</span>;
-}
-
-/** “2 hours ago”, for when a site was opened. */
-function ago(at: string): string {
-  const seconds = Math.max(0, (Date.now() - Date.parse(at)) / 1000);
-  const [unit, size] = ([['day', 86400], ['hour', 3600], ['minute', 60]] as const).find(([, s]) => seconds >= s) ?? ['minute', 0];
-  return size === 0 ? 'just now' : new Intl.RelativeTimeFormat('en', { numeric: 'auto' }).format(-Math.floor(seconds / size), unit);
 }
 
 /** A dialog that does one thing, which can take a while. */

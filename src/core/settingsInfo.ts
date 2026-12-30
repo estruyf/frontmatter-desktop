@@ -1,5 +1,5 @@
 // What the settings editor and the setup screen need to know about a site, worked out from
-// its list of files. The backend says how a file is read.
+// its list of files. The caller says how a file is read.
 
 import { aboutFiles, readAbout } from './about';
 import { looksLikeData } from './dataForm';

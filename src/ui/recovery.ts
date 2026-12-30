@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Site } from '../core/types';
 import { done, inCopies } from './remember';
-import { type Draft, isUnsaved } from './site';
+import { type Draft, isDirty } from './site';
 
 interface Copy {
   id: string;
@@ -51,7 +51,7 @@ export function useRecovery(user: string, site: Site | null, drafts: Record<stri
     for (const path of new Set([...active.current.keys(), ...Object.keys(drafts)])) {
       const draft = drafts[path];
       const last = active.current.get(path);
-      if (!draft || !isUnsaved(draft, site)) {
+      if (!draft || !isDirty(draft)) {
         if (last) {
           active.current.delete(path);
           void remove(last.id).then((result) => { if (result === null) setFailed(true); });

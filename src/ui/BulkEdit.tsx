@@ -44,7 +44,7 @@ export function BulkEdit({ site, pages, unsaved, known, onSaved, onDone, onClose
           remove: (['tags', 'categories'] as const).flatMap((kind) => (remove[kind] ? [{ kind, name: remove[kind] }] : [])),
           ...(draft && { draft: draftField.type === 'choice' ? draft : draft === 'draft' }),
         };
-        const { changed, failed } = await changePages(site, ready.map((p) => p.path), edit, 'Edit pages', onSaved);
+        const { changed, failed } = await changePages(site, ready.map((p) => p.path), edit, onSaved);
         onDone(`${changed === 0 ? 'Nothing had to change.' : `Changed ${count(changed)}.`}${failed.length > 0 ? ` Not changed: ${failed.map((f) => `${f.path} (${f.why})`).join('; ')}` : ''}`);
       }}
     >

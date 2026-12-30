@@ -136,7 +136,7 @@ export function FileField({ field, value, disabled, onChange, id }: Props) {
   const list = listOf(value);
   const store = (next: string[]) => onChange(next.length === 0 ? undefined : field.multiple ? next : next[0]);
   const root = at?.site.config.staticFolder ?? '';
-  const { pick, error, busy } = usePick(at?.site.local?.canPick ? { site: at.site, root: '' } : null);
+  const { pick, error, busy } = usePick(at?.site.local.canPick ? { site: at.site, root: '' } : null);
   const address = (path: string) => (root && path.startsWith(`${root}/`) ? path.slice(root.length) : `/${path}`);
   const known = useMemo(() => (at?.site.media ?? []).map((m) => address(m.path)).filter((p) => !field.fileExtensions?.length || field.fileExtensions.some((e) => p.toLowerCase().endsWith(`.${e.replace(/^\./, '').toLowerCase()}`))), [at?.site.media, root, field.fileExtensions]); // eslint-disable-line react-hooks/exhaustive-deps
   const add = (given = text.trim()) => {
@@ -153,7 +153,7 @@ export function FileField({ field, value, disabled, onChange, id }: Props) {
       {(field.multiple || list.length === 0) && (
         <div className="row">
           <input id={id} className="grow" value={text} list={`${id}-files`} placeholder="/files/name.pdf" disabled={disabled} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), add())} onBlur={() => add()} />
-          {at?.site.local?.canPick && <button type="button" className="button" title="Choose a file" disabled={disabled || busy} onClick={() => void pick({ kind: 'file', extensions: field.fileExtensions?.map((e) => e.replace(/^\./, '')) }, root, (path) => add(address(path)))}>Choose…</button>}
+          {at?.site.local.canPick && <button type="button" className="button" title="Choose a file" disabled={disabled || busy} onClick={() => void pick({ kind: 'file', extensions: field.fileExtensions?.map((e) => e.replace(/^\./, '')) }, root, (path) => add(address(path)))}>Choose…</button>}
           <datalist id={`${id}-files`}>{known.slice(0, 500).map((p) => <option key={p} value={p} />)}</datalist>
         </div>
       )}

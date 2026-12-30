@@ -141,7 +141,7 @@ export function SnippetBuilder({ site, nonce, draft, setDraft, onSettings, toSet
       }
       const next = at ? { path: at.source.path, text: changeSnippet(at, form, snippet!) } : addSnippet(sources, form);
       if (next.text !== sources.find((s) => s.path === next.path)!.text) {
-        await write(now, next, `${snippet ? 'Change' : 'Add'} the snippet ${form.title.trim()}`);
+        await write(now, next);
       }
       onClose(`“${form.title.trim()}” is saved. It is under the snippet button when you write.`);
     } catch (e) {
@@ -149,8 +149,8 @@ export function SnippetBuilder({ site, nonce, draft, setDraft, onSettings, toSet
       setBusy(false);
     }
   };
-  const write = async (now: SettingsInfo, next: { path: string; text: string }, message: string) => {
-    await saveSettings(site, { path: next.path, sha: next.path === now.path ? now.sha : now.others!.find((o) => o.path === next.path)!.sha }, next.text, message);
+  const write = async (now: SettingsInfo, next: { path: string; text: string }) => {
+    await saveSettings(site, { path: next.path, sha: next.path === now.path ? now.sha : now.others!.find((o) => o.path === next.path)!.sha }, next.text);
     await onSettings(next.path, next.text);
   };
 
@@ -160,7 +160,7 @@ export function SnippetBuilder({ site, nonce, draft, setDraft, onSettings, toSet
       <span role="status" className="muted">{busy ? 'Saving…' : ''}</span>
       {draft.chosen && !snippet && <button className="button" disabled={busy} onClick={() => (!hasWork(draft) || confirm('Start again, and lose this snippet?')) && (setTried(false), setDraft(newSnippet))}>Start again</button>}
       <button className="button" disabled={busy} onClick={() => (!hasWork(draft) || confirm('Leave without saving this snippet?')) && onClose()}>Cancel</button>
-      {draft.chosen && <button className="button primary" disabled={busy || !info || !!toSettings || (!!snippet && !place)} onClick={() => void save()}>{site.local ? (snippet ? 'Save' : 'Create') : `Save to ${site.branch}`}</button>}
+      {draft.chosen && <button className="button primary" disabled={busy || !info || !!toSettings || (!!snippet && !place)} onClick={() => void save()}>{snippet ? 'Save' : 'Create'}</button>}
     </div>
   );
   const wrong = error && <p className="notice bad" role="alert">{error}</p>;
@@ -232,7 +232,7 @@ export function SnippetBuilder({ site, nonce, draft, setDraft, onSettings, toSet
             const now = await getSettings(site);
             const at = placeOfSnippet(sourcesOf(now), snippet!.title);
             if (at && at.path.length > 0) {
-              await write(now, { path: at.source.path, text: forgetSnippet(at) }, `Delete the snippet ${snippet!.title}`);
+              await write(now, { path: at.source.path, text: forgetSnippet(at) });
             }
             onClose(`“${snippet!.title}” is deleted.`);
           }}

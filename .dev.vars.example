@@ -1,8 +1,0 @@
-# `npm run dev` creates .dev.vars for you. Only copy this file to use an existing GitHub App.
-GITHUB_CLIENT_ID=
-GITHUB_CLIENT_SECRET=
-GITHUB_APP_SLUG=
-# Optional here, required online: the GitHub logins that may use the app. * is everyone.
-# ALLOWED_USERS=octocat, hubot
-# Optional: the public address, when it differs from the request's.
-# APP_BASE_URL=https://cms.example.com

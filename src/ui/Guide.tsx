@@ -1,4 +1,4 @@
-// The first things to try with a site in the desktop app. Each goes away when it is done.
+// The first things to try with a site. Each goes away when it is done.
 
 import { Check, X } from 'lucide-react';
 import { useState } from 'react';

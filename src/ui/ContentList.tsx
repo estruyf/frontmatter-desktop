@@ -40,7 +40,7 @@ export function summarise(page: PageFile, site: Site) {
 /** What the extension hands a site's card script: the front matter, with these always set. */
 export function cardData(p: ReturnType<typeof read>, site: Site): Record<string, unknown> {
   const { naming } = site.config;
-  const file = site.local ? `${site.local.folder}/${p.path}` : p.path;
+  const file = `${site.local.folder}/${p.path}`;
   return {
     ...p.data,
     fmFilePath: file,
@@ -161,7 +161,7 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, offli
   const [layout, setLayout] = useState<'cards' | 'list'>(() => stored('layout', 'cards'));
   const [editing, setEditing] = useState(false);
   const [filtering, setFiltering] = useState(false);
-  /** In the desktop app, the pages with the words in their text. */
+  /** The pages with the words in their text. */
   const [inText, setInText] = useState<{ q: string; found: Record<string, string> }>({ q: '', found: {} });
   /** The pages to delete, once that is confirmed. */
   const [deleting, setDeleting] = useState<Summary[] | null>(null);
@@ -188,7 +188,7 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, offli
       return { ...f, value, options: [...new Set([...pages.flatMap((p) => valuesOf(p, f.name)), ...(value ? [value] : [])])].sort((a, b) => a.localeCompare(b)) };
     });
   }, [filters, pages, by]);
-  const wanted = site.local && q.trim().length > 1 ? q.trim() : '';
+  const wanted = (q.trim().length > 1) ? q.trim() : '';
   useEffect(() => {
     if (!wanted) {
       return;
@@ -205,7 +205,6 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, offli
   /** The piece of text it was found by, when the words are not in what the list shows anyway. */
   const foundIn = (p: Summary) => (texts?.[p.path] && !words.every((w) => p.words.includes(w)) ? texts[p.path] : '');
   const main = languages[0]?.code;
-  const drafts = useMemo(() => new Set(site.drafts.map((d) => d.path)), [site.drafts]);
   // Everything that matches, by status, so that the counts are about what you look for.
   const { found, states } = useMemo(() => {
     const names = site.config.draftField.type === 'choice' ? [...new Set(pages.flatMap((p) => (p.draft ? [`is:${p.draft}`] : []))), 'none'] : ['published', 'draft', 'scheduled'];
@@ -216,7 +215,7 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, offli
     for (const p of pages) {
       const matches = inLanguage(p) && (!folder || p.folder === folder) && (!tag || p.tags.includes(tag) || p.categories.includes(tag)) && own.every((f) => !f.value || valuesOf(p, f.name).includes(f.value)) && (words.every((w) => p.words.includes(w)) || (!!texts && p.path in texts));
       const status = statusOf(p, site.config);
-      for (const s of ['', ...(status ? [status] : []), ...(drafts.has(p.path) || unsaved.includes(p.path) || offline.has(p.path) ? ['changes'] : [])]) {
+      for (const s of ['', ...(status ? [status] : []), ...(unsaved.includes(p.path) || offline.has(p.path) ? ['changes'] : [])]) {
         const state = states.get(s)!;
         state.all++;
         if (matches) {
@@ -240,15 +239,14 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, offli
     }
     const compare = order[sort] ?? order.date;
     return { states, found: [...(states.get(status) ?? states.get('')!).found].sort((a, b) => compare(a, b) || a.title.localeCompare(b.title)) };
-  }, [pages, words, texts, folder, lang, main, there, tag, own, status, sort, drafts, unsaved, offline, site.config]);
+  }, [pages, words, texts, folder, lang, main, there, tag, own, status, sort, unsaved, offline, site.config]);
   const shown = pageOf(found, PER_PAGE[layout], query.page);
 
   const everything = useMemo(() => found.map((p) => p.path), [found]);
   const selection = useSelection(everything);
   const picked = found.filter((p) => selection.picked.has(p.path));
   const scripts = canRun ? site.config.scripts.filter((s) => s.type === 'content') : [];
-  // In the hosted app a page can also have a draft, so there it is deleted from the page itself.
-  const canDelete = !!site.local && site.canPush;
+  const canDelete = site.canPush;
 
   const start = !q && !folder && !lang && !tag && !by && !status && shown.page === 1;
   const pinned = useMemo(() => {
@@ -286,7 +284,6 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, offli
   const badges = (p: (typeof pages)[number], plain = true) => {
     const status = statusOf(p, site.config);
     const [name, tone] = unsaved.includes(p.path) ? ['Unsaved', 'waiting']
-      : drafts.has(p.path) ? ['Unpublished changes', 'waiting']
       : offline.has(p.path) ? [status === 'draft' ? 'Draft, not online yet' : online ? 'Changed, not online yet' : 'Changed', 'waiting']
       : status === 'draft' || p.draft ? [p.draft === 'draft' ? 'Draft' : (p.draft ?? 'Draft'), '']
       : status === 'scheduled' ? ['Scheduled', 'planned']
@@ -332,9 +329,9 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, offli
     <main className="list">
       <div className="list-head">
         <h1>Pages</h1>
-        <input type="search" aria-label="Search pages" placeholder={site.local ? 'Search in titles, tags and text' : 'Search by title, tag or file name'} value={q} onChange={(e) => change({ q: e.target.value })} />
+        <input type="search" aria-label="Search pages" placeholder="Search in titles, tags and text" value={q} onChange={(e) => change({ q: e.target.value })} />
       </div>
-      {!site.canPush && <p className="notice">You can read this repository but not change it.</p>}
+      {!site.canPush && <p className="notice">You can read this site but not change it.</p>}
       {site.config.notices.length > 0 && (
         <details className="notice">
           <summary>Some settings of this site don’t work here</summary>
@@ -498,7 +495,7 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, offli
             const shas = new Map(files.map((f) => [f.path, f.sha]));
             const gone = deleting.filter((p) => shas.get(p.path)).map((p): FileChange => ({ path: p.path, baseSha: shas.get(p.path)!, remove: true }));
             if (gone.length > 0) {
-              await saveAll(site, gone, `Delete ${gone.length === 1 ? gone[0].path : `${gone.length} pages`}`, onDeleted);
+              await saveAll(site, gone, onDeleted);
             }
             selection.stop();
             onDeleted(deleting.filter((p) => !gone.some((g) => g.path === p.path)).map((p) => ({ path: p.path, baseSha: null, remove: true })));

@@ -10,8 +10,8 @@ export const filesIn = (platform?: Platform) => ({ macos: 'Finder', windows: 'Fi
 
 /** The ways out to the folder, for the menu and for the list of commands. */
 export const waysOut = (site: Site) => [
-  { label: `Show in ${filesIn(site.local?.platform)}`, run: () => showInFolder(site) },
-  ...(site.local?.terminals ?? []).map((t) => ({ label: `Open in ${t.name}`, run: () => openTerminal(site, t.id) })),
+  { label: `Show in ${filesIn(site.local.platform)}`, run: () => showInFolder(site) },
+  ...(site.local.terminals ?? []).map((t) => ({ label: `Open in ${t.name}`, run: () => openTerminal(site, t.id) })),
 ];
 
 export function FolderMenu({ site }: { site: Site }) {
@@ -19,8 +19,8 @@ export function FolderMenu({ site }: { site: Site }) {
   const button = useRef<HTMLButtonElement>(null);
   const [error, setError] = useState('');
   const [open, setOpen] = useState(false);
-  const [first, setFirst] = useState(!!site.local?.first);
-  useEffect(() => setFirst(!!site.local?.first), [site.local?.first]);
+  const [first, setFirst] = useState(!!site.local.first);
+  useEffect(() => setFirst(!!site.local.first), [site.local.first]);
   useEffect(() => {
     const box = ref.current!;
     const place = (e: Event) => {
@@ -39,7 +39,7 @@ export function FolderMenu({ site }: { site: Site }) {
     <>
       <button ref={button} className="ghost" popoverTarget="folder-menu" aria-label="Folder of this site" title="Open the folder of this site, or a terminal in it"><FolderOpen size={17} /></button>
       <div ref={ref} id="folder-menu" popover="auto" className="page-menu" role="group" aria-label="Folder of this site">
-        {open && <p className="page-path">{site.local!.folder}</p>}
+        {open && <p className="page-path">{site.local.folder}</p>}
         {open && waysOut(site).map((w) => (
           <button key={w.label} onClick={() => void w.run().then(() => ref.current?.hidePopover(), (e: Error) => setError(e.message))}>{w.label}</button>
         ))}

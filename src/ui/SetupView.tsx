@@ -35,12 +35,11 @@ export function SetupView({ place, onDone, onLeave }: Props) {
     };
   }, [owner, repo, branch]);
 
-  const local = owner === 'local';
   // The name of a folder ends with what tells it apart from another with the same name.
-  const name = local ? repo.replace(/-[0-9a-f]{8}$/, '') : repo;
+  const name = repo.replace(/-[0-9a-f]{8}$/, '');
   return (
     <main className="list setup">
-      <div className="list-head"><h1>Set up {name}</h1><button className="button" onClick={onLeave}>{local ? 'Choose another site' : 'Choose another repository'}</button></div>
+      <div className="list-head"><h1>Set up {name}</h1><button className="button" onClick={onLeave}>Choose another site</button></div>
       <p>This site is new to Front Matter. Nothing in it changes: only one file is added, <code>frontmatter.json</code>. You can change all of this later, under Site settings.</p>
       {error ? <p className="notice bad" role="alert">{error}</p> : loaded ? <Plan {...loaded} place={place} onDone={onDone} /> : <p className="hint" role="status">Looking at what is there…</p>}
     </main>
@@ -57,8 +56,6 @@ function Plan({ info, collections, place, onDone }: { info: SettingsInfo; collec
   const [extra, setExtra] = useState(folders.length > 0 ? '' : info.framework?.id === 'astro' ? 'src/content/blog' : 'content');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const local = place.owner === 'local';
-  const where = local ? 'folder' : 'repository';
   const images = own ?? suggestImages(info, framework, !!info.astro && usesRelativeImages(info.astro.files));
   const found = useMemo(
     () => newSettings(framework, info.framework?.folder === '' && info.framework.id === framework, folders.filter((f) => chosen.has(f.path)), images, host),
@@ -90,7 +87,7 @@ function Plan({ info, collections, place, onDone }: { info: SettingsInfo; collec
         e.preventDefault();
         setBusy(true);
         setError('');
-        saveSettings({ ...place, branch: info.branch }, info, text, 'Set up Front Matter').then(onDone, (x: Error) => (setError(x.message), setBusy(false)));
+        saveSettings({ ...place, branch: info.branch }, info, text).then(onDone, (x: Error) => (setError(x.message), setBusy(false)));
       }}
     >
       <h2>{count > 0 || title ? 'We looked at your site. Is this right?' : 'Tell us about your site'}</h2>
@@ -124,7 +121,7 @@ function Plan({ info, collections, place, onDone }: { info: SettingsInfo; collec
       <section className="sheet entry stack" aria-label="Your site">
         <h3>Your site</h3>
         <div className="pair">
-          <Select label="Made with" value={framework} hint={title ? `${title} was found in this ${where}.` : 'If you don’t know, leave it at “Something else”.'} options={[['', 'Something else'], ...frameworks.map((f): [string, string] => [f.id, f.title])]} onChange={setFramework} />
+          <Select label="Made with" value={framework} hint={title ? `${title} was found in this folder.` : 'If you don’t know, leave it at “Something else”.'} options={[['', 'Something else'], ...frameworks.map((f): [string, string] => [f.id, f.title])]} onChange={setFramework} />
           <Text label="Address of your site" type="url" placeholder="https://example.com" value={host} hint="If it is online. You can fill this in later." onChange={setHost} />
         </div>
       </section>
@@ -133,9 +130,9 @@ function Plan({ info, collections, place, onDone }: { info: SettingsInfo; collec
         <pre className="result">{text}</pre>
       </details>
       {error && <p className="notice bad" role="alert">{error}</p>}
-      {!info.canPush && <p className="notice bad">You have no write access to this repository, so you can’t save this.</p>}
+      {!info.canPush && <p className="notice bad">You have no write access to this folder, so you can’t save this.</p>}
       <div className="row">
-        <button className="button primary" disabled={busy || !ready || !info.canPush}>{busy ? 'Saving…' : local ? 'Looks good, start writing' : `Save frontmatter.json to ${info.branch}`}</button>
+        <button className="button primary" disabled={busy || !ready || !info.canPush}>{busy ? 'Saving…' : 'Looks good, start writing'}</button>
       </div>
     </form>
     </PickContext>

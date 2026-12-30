@@ -1,5 +1,5 @@
 // "Set up with AI": suggestions for the settings of a site, to choose from one by one. The
-// same in the setup of a new site and in its settings. Only in the desktop app.
+// same in the setup of a new site and in its settings.
 
 import { Sparkles } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';

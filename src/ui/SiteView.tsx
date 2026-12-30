@@ -36,19 +36,18 @@ export function SiteView({ site, pages, workspace, onRun }: Props) {
     <main className="list wide site-view">
       <div className="list-head">
         <h1>Preview</h1>
-        <p className="hint grow">{state === 'running' ? 'Only you can see this. It runs on ' + (site.local ? 'this computer.' : 'a machine of your own.') : ''}</p>
+        <p className="hint grow">{state === 'running' ? 'Only you can see this. It runs on this computer.' : ''}</p>
         {(state === 'running' || status?.server.state === 'starting') && <button className="button" onClick={() => void workspace.stop()}><Square size={15} aria-hidden /> Stop</button>}
         <button className="button" aria-expanded={details} onClick={() => (setDetails(!details), store('site-details', !details))}><SlidersHorizontal size={15} aria-hidden /> Details</button>
       </div>
       <div className={details || state === 'failed' ? 'site with-details' : 'site'}>
-        <SiteFrame local={!!site.local} workspace={workspace} path="/" />
+        <SiteFrame workspace={workspace} path="/" />
         {(details || state === 'failed') && (
           <aside className="fields" aria-label="Details">
             <section>
               <h2>Running the site</h2>
               <div className="row wrap">
                 {state === 'running' && <button className="button" onClick={() => void workspace.restart()}><RotateCw size={15} aria-hidden /> Restart</button>}
-                {!site.local && (state === 'running' || state === 'failed' || workspace.ready) && <button className="button" title="Download the site from GitHub again and start it" onClick={() => void workspace.open()}><Play size={15} aria-hidden /> Get the latest</button>}
                 <button className="button" onClick={() => setEditing(true)}><Settings size={15} aria-hidden /> Start settings</button>
               </div>
             </section>
@@ -113,7 +112,7 @@ function SettingsDialog({ site, workspace, onClose }: { site: Site; workspace: W
         ) : (
           <div className="field"><span className="label">Variables</span><p>{settings.names!.join(', ')} <button type="button" className="link" onClick={() => setReplace(true)}>Replace all</button></p></div>
         )}
-        <p className="hint">One per line, as in a .env file. They are kept encrypted in this browser and only given to your running site and its scripts.</p>
+        <p className="hint">One per line, as in a .env file. They are kept on this computer and only given to your running site and its scripts.</p>
         {error && <p className="notice bad" role="alert">{error}</p>}
         <p className="hint">Changes count from the next start.</p>
         <div className="row end">

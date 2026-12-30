@@ -1,7 +1,7 @@
 // The way around the app: where to write, what to reuse, and the site itself. At the bottom it
 // always says whether the site shows what is written here.
 
-import { CalendarDays, ChartColumn, ChevronsUpDown, Cloud, CloudUpload, Download, GitBranch, HardDrive, House, FileText, Image, ListTree, LogOut, MonitorPlay, PanelLeftClose, PanelLeftOpen, Plus, RefreshCw, Save, Search, Settings, SlidersHorizontal, Tags, TextQuote } from 'lucide-react';
+import { CalendarDays, ChartColumn, ChevronsUpDown, Cloud, CloudUpload, Download, GitBranch, HardDrive, House, FileText, Image, ListTree, MonitorPlay, PanelLeftClose, PanelLeftOpen, Plus, RefreshCw, Save, Search, Settings, SlidersHorizontal, Tags, TextQuote } from 'lucide-react';
 import { type ReactNode, useEffect, useState, useSyncExternalStore } from 'react';
 import type { Site } from '../core/types';
 import { FolderMenu } from './FolderMenu';
@@ -73,22 +73,20 @@ interface Props {
   onFind: () => void;
   onLeave: () => void;
   onPreferences?: () => void;
-  onSignOut?: () => void;
-  signingOut: boolean;
   children: ReactNode;
 }
 
-export function Sidebar({ site, rail, onRail, name, view, counts, running, checking, onView, onNew, onFind, onLeave, onPreferences, onSignOut, signingOut, children }: Props) {
+export function Sidebar({ site, rail, onRail, name, view, counts, running, checking, onView, onNew, onFind, onLeave, onPreferences, children }: Props) {
   return (
     <aside className="sidebar" id="sidebar" aria-label="Sidebar">
       <div className="sidebar-top" />
       <div className="sidebar-site">
-        <button className="crumb" onClick={onLeave} title={site.local ? 'Choose another site' : 'Choose another repository'}>
+        <button className="crumb" onClick={onLeave} title="Choose another site">
           <img src="/icon.svg" alt={rail ? name : ''} width={26} height={26} />
-          <span className="grow"><strong>{name}</strong>{!site.local && !/^(main|master)$/.test(site.branch) && <span className="hint" title="Saves go to this branch">{site.branch}</span>}</span>
+          <span className="grow"><strong>{name}</strong></span>
           <ChevronsUpDown size={15} aria-hidden />
         </button>
-        {site.local && <FolderMenu site={site} />}
+        <FolderMenu site={site} />
       </div>
       <div className="sidebar-do">
         {site.canPush && <button className="button primary" title={rail ? 'New page' : undefined} onClick={onNew}><Plus size={16} aria-hidden /> <span>New page</span></button>}
@@ -115,7 +113,6 @@ export function Sidebar({ site, rail, onRail, name, view, counts, running, check
         {children}
         <div className="row">
           {onPreferences && <button className="ghost hint" title={rail ? 'App preferences' : undefined} onClick={onPreferences}>{rail && <Settings size={17} aria-hidden />} <span>App preferences</span></button>}
-          {onSignOut && <button className="ghost hint" title={rail ? 'Sign out' : undefined} disabled={signingOut} onClick={onSignOut}><LogOut size={rail ? 17 : 15} aria-hidden /> <span>Sign out</span></button>}
           {onRail && <button className="ghost hint rail-toggle" aria-label="Sidebar" aria-expanded={!rail} title={`${rail ? 'Open the sidebar' : 'Show only the icons'} (${SIDEBAR_KEY()})`} onClick={onRail}>{rail ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}</button>}
         </div>
       </div>

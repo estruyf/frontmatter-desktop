@@ -1,4 +1,4 @@
-// What one file in a save may look like. Checked by every backend before it writes.
+// What one file in a save may look like. Checked before it is written.
 
 import { isMedia, isSafePath, isWritablePath } from './paths';
 import type { FileChange } from './types';

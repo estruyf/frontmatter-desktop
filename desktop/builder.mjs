@@ -1,6 +1,6 @@
-// How the Mac app is packaged: `npm run desktop:mac` puts Front Matter.app and a .dmg in
-// dist-mac. It is signed for the computer it is built on only. To give it to someone else it
-// needs a Developer ID signature and Apple's notarization.
+// How the Mac app is packaged: `npm run package` puts Front Matter.app and a .dmg in
+// dist-mac. It is signed for the computer it is built on only. The one for other people is
+// made by `npm run release`; see RELEASING.md.
 
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';

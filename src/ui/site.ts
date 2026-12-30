@@ -4,13 +4,13 @@ import { resolveImage } from '../core/media';
 import { frontMatterHead, parseFile, sameValue, updateFile, whatIsWrong } from '../core/frontmatter';
 import { isMedia } from '../core/paths';
 import type { FileChange, FrontMatterData, MediaFile, Site } from '../core/types';
-import { assetUrl, getAsset, getDraft, getPage } from './api';
-import { toBase64, type Upload } from './images';
+import { assetUrl, getPage } from './api';
+import type { Upload } from './images';
 
 export interface Draft {
-  /** null for a page that is not on GitHub yet. */
+  /** null for a page that is not in the folder yet. */
   sha: string | null;
-  /** The file as it is on GitHub, which every edit is applied to when saving. */
+  /** The file as it is in the folder, which every edit is applied to when saving. */
   original: string;
   changes: FrontMatterData;
   /** The file with its front matter as someone typed that, comments and order included. The
@@ -18,18 +18,16 @@ export interface Draft {
   raw?: string;
   body: string;
   uploads: Upload[];
-  /** The version saved as a draft on GitHub, if there is one. */
-  stored?: { commit: string; text: string | null };
   /** Raised when the text is replaced from outside, to restart the text editor. */
   revision: number;
 }
 
 export type SetDraft = (path: string, change: (d: Draft | undefined) => Draft | undefined) => void;
-/** Called after files were saved to GitHub, with their new versions. */
+/** Called after files were saved, with their new versions. */
 export type Saved = (files: FileChange[], shas?: Record<string, string>) => void;
 
 export const freshDraft = (sha: string | null, original: string, revision = 0): Draft => ({ sha, original, changes: {}, body: parseFile(original).body, uploads: [], revision });
-/** Whether it differs from what is published. */
+/** Whether it differs from the file: there are edits that exist only here. */
 export const isDirty = (d: Draft) => d.sha === null || Object.keys(d.changes).length > 0 || (d.raw !== undefined && frontMatterHead(d.raw) !== frontMatterHead(d.original)) || d.body !== parseFile(d.original).body;
 
 /** The file that the changes are to. */
@@ -87,26 +85,10 @@ export function draftText(d: Draft, site: Pick<Site, 'config'>): string | null {
   }
 }
 
-/** Whether there are edits that exist only in this tab. */
-export const isUnsaved = (d: Draft, site: Site) => (d.stored ? d.stored.text === null || draftText(d, site) !== d.stored.text : isDirty(d));
-
-/** Open a page: its draft when it has one, and else the published version. */
-export async function openPage(site: Site, path: string, look = site.drafts.some((d) => d.path === path)): Promise<Draft> {
-  const found = look && !site.local ? await getDraft(site, path) : null;
-  if (!found) {
-    const { sha, text } = await getPage(site, path);
-    return freshDraft(sha, text);
-  }
-  const uploads = await Promise.all(
-    found.images.map(async ({ path: p, sha }) => {
-      const blob = await getAsset(site, p, sha);
-      return { path: p, base64: await toBase64(blob), url: URL.createObjectURL(blob) };
-    }),
-  );
-  // A page that was deleted in the meantime is a new one again.
-  const published = found.base && site.pages.some((p) => p.path === path);
-  const draft = { ...(found.base && published ? withText(freshDraft(found.base.sha, found.base.text), found.text) : freshDraft(null, found.text)), uploads };
-  return { ...draft, stored: { commit: found.commit, text: draftText(draft, site) } };
+/** Open a page as it is in the folder. */
+export async function openPage(site: Site, path: string): Promise<Draft> {
+  const { sha, text } = await getPage(site, path);
+  return freshDraft(sha, text);
 }
 
 /** Take over a whole new version of the file, such as one a script wrote. */

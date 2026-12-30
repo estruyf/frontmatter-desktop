@@ -1,4 +1,3 @@
-import { isAllowed, secureUrl } from '../src/core/access';
 import { describe, expect, it } from 'vitest';
 import { buildConfig, configFiles, findConfigFile, folderFor } from '../src/core/config';
 import { formatDate, fromInput, isDateOnly, parseDate, toInput } from '../src/core/dates';
@@ -148,33 +147,5 @@ describe('images', () => {
     expect(uploadPath('public/img', 'a.png', exists)).toBe('public/img/a-1.png');
     expect(uploadPath('public', '../../x.png', exists)).toBe('public/x.png');
     expect(imageMarkdown('/a b(1).png', 'x]y')).toBe('![xy](/a%20b%281%29.png)');
-  });
-});
-
-describe('who may use the app', () => {
-  it('knows the people on the list, however it is written', () => {
-    for (const list of ['octocat, hubot', '@Octocat\nhubot', ' hubot  octocat,']) {
-      expect(isAllowed(list, 'OctoCat', false)).toBe(true);
-      expect(isAllowed(list, 'octo', false)).toBe(false);
-      expect(isAllowed(list, '', false)).toBe(false);
-      expect(isAllowed(list, 'stranger', true), 'also on your own computer').toBe(false);
-    }
-  });
-  it('is closed online without a list, and open for * or locally', () => {
-    for (const list of [undefined, '', ' , ']) {
-      expect(isAllowed(list, 'octocat', false)).toBe(false);
-      expect(isAllowed(list, 'octocat', true)).toBe(true);
-    }
-    expect(isAllowed('*', 'octocat', false)).toBe(true);
-  });
-});
-
-describe('encryption', () => {
-  it('is asked for everywhere but on your own computer', () => {
-    expect(secureUrl('http://app.example.com/app?repo=a/b&x=1')).toBe('https://app.example.com/app?repo=a/b&x=1');
-    expect(secureUrl('http://localhost.example.com/')).toBe('https://localhost.example.com/');
-    for (const own of ['https://app.example.com/', 'http://localhost:4330/app', 'http://127.0.0.1:4322/', 'http://[::1]:4330/']) {
-      expect(secureUrl(own), own).toBeNull();
-    }
   });
 });

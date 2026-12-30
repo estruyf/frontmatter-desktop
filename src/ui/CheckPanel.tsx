@@ -46,7 +46,7 @@ export function CheckPanel({ site, check, share, onJump, onField, onFix, childre
   // The site's settings can ask for this without a click: once, when the panel opens.
   const asked = useRef(false);
   useEffect(() => {
-    if (site.local && site.config.health.external && !asked.current && urls.length > 0) {
+    if (site.config.health.external && !asked.current && urls.length > 0) {
       asked.current = true;
       void ask(urls.map((l) => l.url));
     }
@@ -76,7 +76,7 @@ export function CheckPanel({ site, check, share, onJump, onField, onFix, childre
         </ul>
       </section>
       {children}
-      {site.local && urls.length > 0 && (
+      {(urls.length > 0) && (
         <section className="stack tight" aria-label="Links to other sites">
           <h3>Links to other sites</h3>
           <p className="hint" role="status">

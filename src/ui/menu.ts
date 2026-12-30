@@ -1,4 +1,4 @@
-// What this page adds to the right-click menu of the desktop app. That menu belongs to the
+// What this page adds to the right-click menu. That menu belongs to the
 // window (`desktop/main.ts`), which asks here what was clicked. A browser never asks.
 
 interface Offer {

@@ -1,5 +1,5 @@
-// The sites opened last, kept in this browser so that they show right away the next time while
-// GitHub is asked what changed. Nothing depends on it: without storage, every visit is a first one.
+// The sites opened last, kept in this window’s storage so that they show right away the next time while
+// the folder is read again. Nothing depends on it: without storage, every visit is a first one.
 
 import type { Site } from '../core/types';
 import type { Ref } from './api';
@@ -68,15 +68,6 @@ export const remember = (user: string, ref: Ref, site: Site) =>
   });
 
 export const forget = (user: string, ref: Ref) => inSites('readwrite', (sites) => done(sites.delete(idOf(user, ref))));
-
-export function forgetAll() {
-  try {
-    Object.keys(localStorage).filter((k) => k.startsWith(RECENT) || k.startsWith(FOLDERS)).forEach((k) => localStorage.removeItem(k));
-  } catch {
-    // Nothing is kept there either.
-  }
-  return Promise.all([inSites('readwrite', (sites) => done(sites.clear())), inCopies('readwrite', (copies) => done(copies.clear()))]);
-}
 
 /** Where these are, for `stored` and `store`: new folders for images, which Git only knows
  *  once there is a file in them, and the paths of the pages opened last. */

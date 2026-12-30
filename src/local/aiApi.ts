@@ -1,4 +1,4 @@
-// The AI help of the desktop app, as the window asks for it. It drives a command-line tool
+// The AI help of the app, as the window asks for it. It drives a command-line tool
 // the person has installed and signed in to, so the app itself holds no key or account.
 
 import { mkdir, readFile, writeFile } from 'node:fs/promises';

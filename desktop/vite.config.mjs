@@ -4,7 +4,7 @@ import { defineConfig } from 'vite';
 
 const here = (p) => fileURLToPath(new URL(p, import.meta.url));
 
-/** The interface of the desktop app, as plain files the local server hands out. */
+/** The interface of the app, as plain files the local server hands out. */
 export default defineConfig({
   root: here('.'),
   publicDir: here('../public'),

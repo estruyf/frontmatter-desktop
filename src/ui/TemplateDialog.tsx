@@ -37,7 +37,7 @@ export function TemplateDialog({ site, path, type, data, body, onSaved, onClose 
         }
         const target = there ?? file;
         try {
-          await saveFiles(site, [{ path: target, baseSha: there ? (await getPage(site, there)).sha : null, content: asTemplate(data, whole ? body : '', type, site.config) }], `Add the template ${name.trim()}`);
+          await saveFiles(site, [{ path: target, baseSha: there ? (await getPage(site, there)).sha : null, content: asTemplate(data, whole ? body : '', type, site.config) }]);
         } catch (e) {
           throw (e as ApiError).status === 409 ? new Error('There is a file with this name already. Choose another name.') : e;
         }

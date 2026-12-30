@@ -36,7 +36,7 @@ const show = (value: unknown) => (typeof value === 'string' ? value : JSON.strin
 
 /** Every setting the VS Code extension knows, with a control that fits its kind. A change
  *  goes to the file the setting is in now; a new one to the file that is open. */
-export function AllSettings({ site, sources, file, disabled, onEdit, search, onPanel }: PanelProps & { search: string; onPanel: (label: string) => void }) {
+export function AllSettings({ sources, file, disabled, onEdit, search, onPanel }: PanelProps & { search: string; onPanel: (label: string) => void }) {
   const [schema, setSchema] = useState<Setting[] | null>(null);
   const [onlySet, setOnlySet] = useState(false);
   // Large, and only needed on this screen.
@@ -72,7 +72,7 @@ export function AllSettings({ site, sources, file, disabled, onEdit, search, onP
             const set = (next: unknown) => onEdit((t) => setAt(t, [s.key], next), target);
             return (
               <div key={s.key} className={`setting ${from ? 'set' : ''}`} role="group" aria-label={s.key}>
-                {OWN[s.key] && (site.local || OWN[s.key] !== 'Scripts') ? (
+                {OWN[s.key] ? (
                   <div className="field"><span className="label">{titleOf(s.key)}</span><p className="hint">{s.description} <button type="button" className="link" onClick={() => onPanel(OWN[s.key])}>Change this under “{OWN[s.key]}”</button></p></div>
                 ) : (
                   <Control setting={s} value={value} source={from && textAt(from.text, [s.key])} disabled={disabled} onChange={set} onText={(next) => write(s.key, next, target)} />

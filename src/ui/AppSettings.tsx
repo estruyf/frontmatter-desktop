@@ -6,6 +6,7 @@ import { type Preferences, SIZES } from '../core/preferences';
 import { getRepos, type RepoList, startWith } from './api';
 import { NeedsPart } from './Needs';
 import { prefer, usePreferences } from './preferences';
+import { UpdateSettings } from './Updates';
 
 export const THEME_NAMES: Record<Preferences['theme'], [name: string, hint: string]> = {
   system: ['Same as this computer', 'Changes along when the computer goes from light to dark.'],
@@ -76,7 +77,7 @@ export function AppSettings({ looks, onLooks, onStart }: Props) {
   const [problem, setProblem] = useState('');
   useEffect(() => {
     let current = true;
-    getRepos().then((l) => current && (setList(l), setFirst(l.local?.startWith ?? '')), (e: Error) => current && setProblem(e.message));
+    getRepos().then((l) => current && (setList(l), setFirst(l.local.startWith ?? '')), (e: Error) => current && setProblem(e.message));
     return () => {
       current = false;
     };
@@ -89,6 +90,7 @@ export function AppSettings({ looks, onLooks, onStart }: Props) {
       <label className="row"><input type="checkbox" checked={looks} onChange={(e) => onLooks(e.target.checked)} /> Look for changes from others every 15 minutes</label>
       {problem && <p className="notice bad" role="alert">{problem}</p>}
     </section>
+    <UpdateSettings className="sheet entry stack" />
     <NeedsPart />
     </>
   );
@@ -103,6 +105,7 @@ export function AppSettingsDialog({ onClose }: { onClose: () => void }) {
       <form method="dialog">
         <h2>App preferences</h2>
         <Looks />
+        <UpdateSettings className="stack" />
         <div className="row end"><button className="button primary">Done</button></div>
       </form>
     </dialog>

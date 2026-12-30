@@ -100,8 +100,8 @@ export function NewPage({ site, paths, folder: wanted, language: spoken, workspa
   }
   const needed = start ? scriptsInTemplate(start.data, config) : type ? scriptsNeeded(expandFields(type.fields, config), config) : [];
   const after = type?.postScript ? config.postScripts.find((s) => s.id === type.postScript) : undefined;
-  const mayRun = !!site.local?.trusted && workspace.available;
-  const runsAfter = workspace.available && (!site.local || site.local.trusted);
+  const mayRun = !!site.local.trusted && workspace.available;
+  const runsAfter = workspace.available && (site.local.trusted);
   const create = async (without = false) => {
     if (running) {
       return;
@@ -158,7 +158,7 @@ export function NewPage({ site, paths, folder: wanted, language: spoken, workspa
       return;
     }
     try {
-      await saveFiles(site, [{ path: from, baseSha: read.sha, remove: true }], `Delete the template ${templateName(from)}`);
+      await saveFiles(site, [{ path: from, baseSha: read.sha, remove: true }]);
       setFrom('');
       await onTemplates();
     } catch (e) {
@@ -216,8 +216,8 @@ export function NewPage({ site, paths, folder: wanted, language: spoken, workspa
               </div>
             )}
             {(problem || error) ? <p className="hint bad" role="alert">{problem || error}</p> : <p className="hint">{path ? <>The file will be <code>{path}</code></> : 'You can change the title later.'}</p>}
-            {needed.length > 0 && !mayRun && <p className="hint">{needed.map((p) => `{{${p.id}}}`).join(', ')} {needed.length === 1 ? 'needs a script' : 'need scripts'} of the site, so what {needed.length === 1 ? 'it fills' : 'they fill'} in starts empty. {site.local ? 'Trust this folder to let that run.' : 'That works in the desktop app.'}</p>}
-            {after && <p className="hint">{runsAfter ? `Then “${after.title}” runs for it.` : `“${after.title}” would run for it, but ${site.local ? 'this folder is not trusted yet' : 'scripts can’t run here'}.`}</p>}
+            {needed.length > 0 && !mayRun && <p className="hint">{needed.map((p) => `{{${p.id}}}`).join(', ')} {needed.length === 1 ? 'needs a script' : 'need scripts'} of the site, so what {needed.length === 1 ? 'it fills' : 'they fill'} in starts empty. {'Trust this folder to let that run.'}</p>}
+            {after && <p className="hint">{runsAfter ? `Then “${after.title}” runs for it.` : `“${after.title}” would run for it, but this folder is not trusted yet.`}</p>}
             {running && <p role="status">Running the site’s script for “{running}”…</p>}
             {failed && <div className="notice bad" role="alert"><p>The script for “{failed.id}” did not work, so the page is not made yet.</p><pre className="result">{failed.why}</pre></div>}
           </>

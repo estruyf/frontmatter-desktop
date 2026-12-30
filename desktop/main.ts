@@ -1,12 +1,15 @@
-// The desktop app: one window on the local server, which does the work. This file is the
+// The app: one window on the local server, which does the work. This file is the
 // only place that knows about Electron.
 
 import { app, BrowserWindow, dialog, Menu, nativeTheme, type OpenDialogOptions, shell } from 'electron';
 import { randomBytes } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import type { Preferences } from '../src/core/preferences';
 import { startLocal } from '../src/local/server';
 import { useShellEnv } from '../src/local/shell';
 import { contextItems } from './context-menu';
+import { Updater, whyDisabled } from './updater';
 
 /** The computer's own dialog. Hidden files are shown when the one that is set now is hidden too. */
 async function ask(title: string, from: string | undefined, { properties = [], ...more }: OpenDialogOptions): Promise<string | null> {
@@ -19,6 +22,8 @@ let local: Awaited<ReturnType<typeof startLocal>> | null = null;
 let window: BrowserWindow | null = null;
 /** The whole app is asked to stop, and not only its window. */
 let quitting = false;
+/** Called when someone chooses to stay, instead of closing the window. */
+let stayed: (() => void) | null = null;
 
 /** As high as the header of the page, which is the title bar. It leaves room for these buttons. */
 const BAR = 42;
@@ -122,6 +127,8 @@ function show() {
     const answer = dialog.showMessageBoxSync(window!, { type: 'warning', message: 'Leave without saving?', detail: 'There are changes that you did not save yet.', buttons: ['Stay', 'Leave'], defaultId: 0, cancelId: 0 });
     if (answer === 1) {
       event.preventDefault();
+    } else {
+      stayed?.();
     }
   });
   // There are no buttons in the header then, so it needs no room for them.
@@ -132,6 +139,62 @@ function show() {
   window.on('closed', () => (window = null));
   void window.loadURL(url);
 }
+
+/** Close the window as a person would, with everything saved. False when they choose to stay. */
+const closeWindow = () =>
+  new Promise<boolean>((done) => {
+    if (!window) {
+      return done(true);
+    }
+    stayed = () => done(false);
+    window.once('closed', () => done(true));
+    window.close();
+  }).finally(() => (stayed = null));
+
+function startUpdater(preferences: Preferences): Updater {
+  const feed = process.env.FM_UPDATE_FEED;
+  return new Updater({
+    version: app.getVersion(),
+    channel: preferences.channel,
+    auto: preferences.updates === 'on',
+    // Only an app that was made to be released has this file, which says where its releases are.
+    disabledReason: whyDisabled({ off: !!process.env.FM_DISABLE_UPDATES, feed: !!feed, packaged: app.isPackaged, hasFeed: existsSync(join(process.resourcesPath, 'app-update.yml')) }),
+    marker: join(app.getPath('userData'), 'update.json'),
+    feed,
+    onState: () => void window?.webContents.executeJavaScript('window.frontMatterUpdates?.()').catch(() => {}),
+    beforeInstall: closeWindow,
+    installFailed: show,
+    log: (message) => console.error(`Update: ${message}`),
+  });
+}
+
+/** Opens the preferences too, where the answer is shown. */
+async function checkForUpdates(updater: Updater) {
+  updater.run('check');
+  show();
+  // A window that was just opened first has to load.
+  for (let i = 0; i < 40 && window; i++) {
+    if (await window.webContents.executeJavaScript('window.frontMatterPreferences?.() ?? false').catch(() => false)) {
+      return;
+    }
+    await new Promise((done) => setTimeout(done, 250));
+  }
+}
+
+/** The usual menu of a Mac app, and looking for an update. */
+const macMenu = (updater: Updater) =>
+  Menu.buildFromTemplate([
+    {
+      label: 'Front Matter',
+      submenu: [
+        { role: 'about' }, { id: 'check-updates', label: 'Check for Updates…', click: () => void checkForUpdates(updater) }, { type: 'separator' },
+        { role: 'services' }, { type: 'separator' },
+        { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' },
+        { role: 'quit' },
+      ],
+    },
+    { role: 'fileMenu' }, { role: 'editMenu' }, { role: 'viewMenu' }, { role: 'windowMenu' },
+  ]);
 
 // While working on the app: its own list of sites, and next to the installed one.
 if (!app.isPackaged && !app.commandLine.hasSwitch('user-data-dir')) {
@@ -166,6 +229,7 @@ if (!app.requestSingleInstanceLock()) {
 
   void app.whenReady().then(async () => {
     await useShellEnv();
+    let updater: Updater | undefined;
     local = await startLocal({
       dataDir: app.getPath('userData'),
       ui: join(import.meta.dirname, 'ui'),
@@ -175,14 +239,19 @@ if (!app.requestSingleInstanceLock()) {
         pickFolder: (title = 'Open the folder of your site', from) => ask(title, from, { properties: ['openDirectory', 'createDirectory'] }),
         refresh: useShellEnv,
         // Also for the menus and dialogs of the system.
-        prefer: ({ theme }) => (nativeTheme.themeSource = theme),
+        prefer: (preferences) => {
+          nativeTheme.themeSource = preferences.theme;
+          updater ??= startUpdater(preferences);
+          updater.choose({ auto: preferences.updates === 'on', channel: preferences.channel });
+        },
+        updates: { state: () => updater!.state, run: (command) => updater!.run(command) },
         pickFile: (title, from, extensions) => ask(title, from, { properties: ['openFile'], ...(extensions.length > 0 && { filters: [{ name: extensions.map((e) => `.${e}`).join(', '), extensions }] }) }),
       },
     });
-    if (process.platform !== 'darwin') {
-      Menu.setApplicationMenu(null);
-    }
+    Menu.setApplicationMenu(process.platform === 'darwin' ? macMenu(updater!) : null);
     show();
+    updater!.start();
+    app.on('will-quit', () => updater!.stop());
   }).catch((e: Error) => {
     // Without this there would be an icon in the Dock and nothing else.
     dialog.showErrorBox('Front Matter could not start', e.message);

@@ -1,4 +1,4 @@
-// One site in a folder on this computer: the same answers the GitHub backend gives, read
+// One site in a folder on this computer: its settings, pages and files, read
 // from and written to disk.
 
 import { allDataFiles, buildConfig, configFiles, dynamicConfigPath, extensibilityScripts, placeholderScripts, runsAfterCreating, findConfigFile, localExtends, NoConfigError, rawConfig, remoteExtends, stripWorkspace } from '../core/config';
@@ -119,7 +119,7 @@ export class Project {
   async load(known = new Set<string>()): Promise<SiteAnswer> {
     const opened = await this.open();
     const config = await this.config(opened);
-    const pages = pagesOf(opened.entries, config, Infinity);
+    const pages = pagesOf(opened.entries, config);
     const looked: Array<{ path: string; sha: string; head?: string }> = [];
     for (let i = 0; i < pages.length; i += 128) {
       const group = await Promise.all(pages.slice(i, i + 128).map(async (e) => ({ path: e.path, found: await this.look(e) })));
@@ -134,7 +134,6 @@ export class Project {
       repo: this.id,
       branch: await this.branch(),
       mounts: [],
-      private: true,
       canPush: true,
       runner: true,
       local: { name: this.name, folder: this.root, platform: process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'macos' : 'linux', trusted: this.trusted, asksTrust: this.trusted ? [] : this.asksTrust, extensions: this.trusted ? await this.extensionUrls() : [] },
@@ -142,7 +141,6 @@ export class Project {
       pages: looked,
       media: opened.entries.filter((e) => isSiteMedia(e.path, config)).map((e) => ({ path: e.path, sha: statSha(e), meta: meta(e.path) })),
       data: dataFiles.filter((d): d is { path: string; sha: string } => !!d.sha),
-      drafts: [],
       templates: templatesOf(opened.entries.map((e) => e.path), config),
       pins: (await this.pinned(config)).pins,
     };
@@ -214,7 +212,7 @@ export class Project {
     }
     const opened = await this.open();
     const config = await this.config(opened);
-    const pages = pagesOf(opened.entries, config, Infinity).map((p) => p.path);
+    const pages = pagesOf(opened.entries, config).map((p) => p.path);
     const single = pages.includes(from);
     if (single ? !isPage(to) || extname(from) !== extname(to) : !pages.some((p) => isInside(from, p)) || holdsPages(from, config) || isInside(from, to)) {
       throw new BadRequest('Only a page can be renamed or moved from here.');
@@ -268,7 +266,7 @@ export class Project {
   /** The pages and data files with their whole text. A file that did not change is not read again. */
   private async written(opened: Awaited<ReturnType<Project['open']>>, config: SiteConfig): Promise<Array<{ path: string; text: string }>> {
     const data = new Set(config.dataFiles.map((d) => d.file));
-    const wanted = [...pagesOf(opened.entries, config, Infinity), ...opened.entries.filter((e) => data.has(e.path))];
+    const wanted = [...pagesOf(opened.entries, config), ...opened.entries.filter((e) => data.has(e.path))];
     const out: Array<{ path: string; text: string }> = [];
     for (let i = 0; i < wanted.length; i += 128) {
       const group = await Promise.all(wanted.slice(i, i + 128).map(async ({ path, size, mtime }) => {

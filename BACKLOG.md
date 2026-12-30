@@ -1,32 +1,28 @@
 # Backlog
 
-Not planned yet, most useful first.
+Not planned yet, most useful first. [PARITY.md](PARITY.md) has the full comparison with the VS Code extension.
 
 ## Before other people can use it
 
-- **A limit per person** on running sites and hours.
-- **Terms and a privacy page.**
-- **A first run on real Cloudflare.** The production version has only run locally.
+- **A first notarized release.** Signing and updating work; notarizing and the release workflow have not run yet.
+- **Git in the app.** Now it checks for Git and helps to install it.
+- **Windows and Linux.** The runner uses `sh -c` and Unix process groups.
 
 ## Settings
 
-- **Change settings that are in other files**: extended ones, and the parts in `.frontmatter/config`. Now only `frontmatter.json` itself can be changed.
-- Data files, taxonomies and field groups in the settings editor.
-- **`frontmatter.config.js`.** A site can build its settings with JavaScript, and those are skipped now, with a notice. The code can't run in the Worker. It can run in the site's own container, which is already where its scripts run: read the settings without it first, and offer to load the rest once the site is started. Remember the result per commit, so it isn't needed on every visit.
-- Settings extended from a URL (`frontMatter.extends`).
+- Change settings in `.frontmatter/config`. They are read, but not edited.
+- Editors for the settings that are JSON now, such as modes and placeholders.
 - Page folders with `{{placeholders}}`, and Hexo post asset folders.
 
 ## Writing
 
-- Fields that are locked now: `block`, `json`, `file`, `dataFile`, `contentRelationship`, `customField`.
-- Rename or move a page.
 - Edit the fields of pages with TOML or JSON front matter.
-- Choose the branch in the app.
-- A draft with an image that belongs in another repository than its page.
-- Show a draft to someone else, for example as a pull request. That needs one more permission for the GitHub App.
+- Rich text in fields.
+- `promptCopilot` for scripts.
+- Show a change to someone else before it is online, for example as a pull request.
 
-## Media and tags
+## Pages and media
 
-- Edit the title, alt text and caption of an image.
-- Rename and merge tags.
-- Play videos in Safari, which wants them in pieces.
+- See changes in the folder at once. Now it is read again when the window gets the focus or a page is opened.
+- Small versions of images in lists.
+- Group the list of pages, and show it as a tree of folders.

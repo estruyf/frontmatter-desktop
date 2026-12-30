@@ -1,4 +1,4 @@
-// What the desktop app does outside the browser: programs, files and its own list of sites.
+// What the app does outside the browser: programs, files and its own list of sites.
 import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -44,7 +44,7 @@ describe('scripts in a folder without Git', () => {
   };
   it('can be undone', async () => {
     const dir = site();
-    const ws = new Workspace(dir, { inPlace: true });
+    const ws = new Workspace(dir);
     const { id } = ws.script({ command: 'node', script: 's.mjs' });
     const job = await finished(ws, id);
     expect(job.changed?.map((c) => c.path).sort()).toEqual(['a.md', 'b.md', 'new.txt']);
@@ -55,7 +55,7 @@ describe('scripts in a folder without Git', () => {
   });
   it('says so when there is no earlier copy', async () => {
     const dir = site();
-    const ws = new Workspace(dir, { inPlace: true });
+    const ws = new Workspace(dir);
     ws.worthKeeping = () => ['b.md'];
     const { id } = ws.script({ command: 'node', script: 's.mjs' });
     await finished(ws, id);
@@ -69,14 +69,14 @@ describe('programs the app started', () => {
   it('stop with it: a script and an install', async () => {
     const dir = temp();
     writeFileSync(join(dir, 's.mjs'), "import { writeFileSync } from 'node:fs'; writeFileSync('pid', String(process.pid)); setInterval(() => {}, 1000);");
-    const script = new Workspace(dir, { inPlace: true });
+    const script = new Workspace(dir);
     script.script({ command: 'node', script: 's.mjs' });
     await until(() => existsSync(join(dir, 'pid')) && readFileSync(join(dir, 'pid'), 'utf8'));
     await script.close();
     expect(alive(Number(readFileSync(join(dir, 'pid'), 'utf8')))).toBe(false);
 
     rmSync(join(dir, 'pid'));
-    const install = new Workspace(dir, { inPlace: true });
+    const install = new Workspace(dir);
     install.open({ install: 'node s.mjs', start: 'true' });
     await until(() => existsSync(join(dir, 'pid')) && readFileSync(join(dir, 'pid'), 'utf8'));
     await install.stopServer();

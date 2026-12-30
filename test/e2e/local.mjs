@@ -1,17 +1,18 @@
-// Browser tests of the desktop app's server: a site in a folder on this computer, in the
+// Browser tests of the app's server: a site in a folder on this computer, in the
 // installed Chrome. Each scenario has its own copy of the sample site and its own server.
-//   npm run desktop:build && npm run test:local            all scenarios
-//   npm run test:local -- save                              only scenarios with "save" in their name
+//   npm run build && npm run test:e2e            all scenarios
+//   npm run test:e2e -- save                              only scenarios with "save" in their name; "a|b" for either
 
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
-import { tmpdir } from 'node:os';
+import { cpus, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { parse as parseJsonc } from 'jsonc-parser';
 import { chromium } from 'playwright-core';
 import { startLocalApp } from '../../scripts/local.mjs';
+import { diskOf, editing, editingOptions } from './editing.mjs';
 import { onlySeen } from './seen.mjs';
 import { files } from './site.mjs';
 
@@ -4002,7 +4003,7 @@ const scenarios = {
     for (let i = 0; i < 50 && !(existsSync(join(t.dataDir, 'preferences.json')) && kept().size === 'larger'); i++) {
       await page.waitForTimeout(50);
     }
-    assert.deepEqual(kept(), { autosave: 'off', theme: 'dark', size: 'larger' });
+    assert.deepEqual(kept(), { autosave: 'off', theme: 'dark', size: 'larger', updates: 'on', channel: 'stable' });
     assert.match(await (await page.request.get(`${t.app.origin}/app`)).text(), /data-theme="dark" data-size="larger"/);
     await page.reload();
     assert.equal(await color(), DARK);
@@ -4017,7 +4018,7 @@ const scenarios = {
     assert.equal(await page.locator('.cm-scroller').evaluate((s) => getComputedStyle(s).fontSize), '22px');
     // Nothing that is not a choice gets in the page.
     await page.evaluate(() => fetch('/api/local/preferences', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ theme: '"><script>', size: 7 }) }));
-    assert.deepEqual(kept(), { autosave: 'off', theme: 'light', size: 'larger' });
+    assert.deepEqual(kept(), { autosave: 'off', theme: 'light', size: 'larger', updates: 'on', channel: 'stable' });
     // The first screen has it too.
     await page.goto(`${t.app.origin}/app`);
     await page.getByRole('button', { name: 'App preferences' }).click();
@@ -4027,6 +4028,62 @@ const scenarios = {
     await page.screenshot({ path: `${OUT}local-app-settings-start.png` });
     await dialog.getByRole('button', { name: 'Done' }).click();
     assert.equal(await page.getByLabel('When the app starts, open').inputValue(), t.app.id);
+  },
+
+  async 'app update: a message for every step, and the preferences'(t) {
+    const { page, updates } = t;
+    const tell = (change) => (Object.assign(updates.now, change), page.evaluate(() => window.frontMatterUpdates()));
+    const news = page.getByRole('complementary', { name: 'App update' });
+    // What went wrong without being asked, for example offline, is not worth a message.
+    await tell({ status: 'error', error: 'No connection', canRetry: true });
+    assert.equal(await news.count(), 0);
+    await tell({ status: 'available', availableVersion: '0.2.0', notes: 'Added\n- <b>Tables</b>', error: null, canRetry: false });
+    await news.getByText('Front Matter 0.2.0 is available').waitFor();
+    await news.getByText('What is new').click();
+    await news.getByText('<b>Tables</b>').waitFor();
+    await page.screenshot({ path: `${OUT}local-update.png` });
+    await page.setViewportSize({ width: 390, height: 700 });
+    const box = await news.boundingBox();
+    assert.ok(box.x >= 0 && box.x + box.width <= 390 && box.y >= 0, JSON.stringify(box));
+    await page.setViewportSize({ width: 1360, height: 860 });
+    // Closed for now, and it is back with the next step.
+    await news.getByRole('button', { name: 'Not now' }).click();
+    assert.equal(await news.count(), 0);
+    await tell({ status: 'downloading', percent: 40 });
+    assert.equal(await news.getByRole('progressbar').getAttribute('value'), '40');
+    // It is asked again while this goes on, without being told.
+    updates.now.percent = 70;
+    await news.locator('progress[value="70"]').waitFor({ timeout: 3000 });
+    await tell({ status: 'downloaded', downloadedVersion: '0.2.0' });
+    await news.getByRole('button', { name: 'Restart to update' }).click();
+    // From the menu of the app.
+    await page.waitForFunction(() => window.frontMatterPreferences?.());
+    const panel = page.getByRole('region', { name: 'Updates' });
+    await panel.getByText('Version 0.2.0 is ready.').waitFor();
+    await panel.getByRole('button', { name: 'Check for updates' }).click();
+    assert.deepEqual(updates.commands, ['install', 'check']);
+    await panel.getByRole('checkbox', { name: /Look for updates by itself/ }).uncheck();
+    await panel.getByLabel('Versions').selectOption('beta');
+    const kept = () => JSON.parse(readFileSync(join(t.dataDir, 'preferences.json'), 'utf8'));
+    for (let i = 0; i < 50 && kept().channel !== 'beta'; i++) {
+      await page.waitForTimeout(50);
+    }
+    assert.deepEqual([kept().updates, kept().channel], ['off', 'beta']);
+    await panel.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${OUT}local-update-settings.png` });
+    await tell({ status: 'error', error: 'The download stopped.', canRetry: true });
+    await news.getByRole('button', { name: 'Try again' }).click();
+    assert.equal(updates.commands.at(-1), 'retry');
+    // After the restart, once, also on the first screen.
+    await tell({ status: 'idle', availableVersion: null, downloadedVersion: null, error: null, currentVersion: '0.2.0', updatedTo: '0.2.0' });
+    await page.goto(`${t.app.origin}/app`);
+    await news.getByText('Updated to Front Matter 0.2.0').waitFor();
+    assert.match(await news.getByRole('link', { name: 'What is new' }).getAttribute('href'), /\/releases\/tag\/v0\.2\.0$/);
+    await news.getByRole('button', { name: 'Close' }).click();
+    assert.equal(updates.commands.at(-1), 'dismiss');
+    await page.waitForFunction(() => window.frontMatterPreferences?.());
+    await page.getByRole('dialog', { name: 'App preferences' }).getByText('This is version 0.2.0.').waitFor();
+    assert.equal(await page.evaluate(() => fetch('/api/local/updates', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"command":"other"}' }).then((r) => r.status)), 400);
   },
 
   async 'calendar: what was published when, and what is coming'(t) {
@@ -4444,6 +4501,8 @@ const scenarios = {
 };
 
 const options = {
+  ...editingOptions,
+  'app update: a message for every step, and the preferences': { updates: true },
   'home: goes on where I left off, and says what is next': { home: true },
   'autosave: what I write is in the file, and I publish one page from its own screen': { remote: true, autosave: true },
   'undo: the text, the fields and what AI did, also after it was saved': { autosave: true, ai: true },
@@ -4658,7 +4717,7 @@ while [ ! -f "${dir}/approved" ]; do sleep 0.1; done
   };
 }
 const wanted = process.argv[2] ?? '';
-const chosen = Object.entries(scenarios).filter(([name]) => wanted.split('|').some((w) => name.includes(w)));
+const chosen = Object.entries({ ...scenarios, ...editing }).filter(([name]) => wanted.split('|').some((w) => name.includes(w)));
 const started = Date.now();
 const base = mkdtempSync(join(tmpdir(), 'frontmatter-local-'));
 const browser = await chromium.launch({ channel: 'chrome' });
@@ -4667,9 +4726,14 @@ let failed = 0;
 async function runOne([name, run], index) {
   // What the dialog of the computer answers, and what it was asked.
   const [choice, asked] = [{ path: null }, []];
-  const host = options[name]?.dialog && {
-    pickFolder: async (title, from) => (asked.push({ title, from }), choice.path),
-    pickFile: async (title, from, extensions) => (asked.push({ title, from, extensions }), choice.path),
+  // An update as the app around the server would tell it. What the page asks is in `commands`.
+  const updates = { commands: [], now: { status: 'idle', currentVersion: '0.1.0', availableVersion: null, downloadedVersion: null, percent: null, notes: null, error: null, canRetry: false, disabledReason: null, channel: 'stable', checkedAt: null, updatedTo: null } };
+  const host = {
+    ...(options[name]?.dialog && {
+      pickFolder: async (title, from) => (asked.push({ title, from }), choice.path),
+      pickFile: async (title, from, extensions) => (asked.push({ title, from, extensions }), choice.path),
+    }),
+    ...(options[name]?.updates && { updates: { state: () => updates.now, run: (command) => void updates.commands.push(command) } }),
   };
   const folder = join(base, String(index), 'site');
   mkdirSync(folder, { recursive: true });
@@ -4679,7 +4743,7 @@ async function runOne([name, run], index) {
   // Most scenarios are about what happens at the moment something is saved, so they do that themselves.
   mkdirSync(join(base, String(index), 'data'), { recursive: true });
   writeFileSync(join(base, String(index), 'data', 'preferences.json'), JSON.stringify({ autosave: options[name]?.autosave ? 'on' : 'off' }));
-  const app = await startLocalApp({ dataDir: join(base, String(index), 'data'), folder, env: machine?.env, launch: async (program, args, cwd) => void launched.push({ program, args, cwd }), host: host || undefined, aiTools: options[name]?.ai ? [{ id: 'test', name: 'Test tool', command: process.execPath, args: [new URL('../ai/fake-agent.mjs', import.meta.url).pathname, '--models', '--long-names'] }, { id: 'claude', name: 'Claude Code', command: process.execPath, args: [new URL('../ai/fake-claude.mjs', import.meta.url).pathname], speaks: 'claude' }, ...['copilot', 'gemini', 'antigravity'].map((id) => ({ id, name: id, command: 'not-installed-here', args: [] }))] : [{ id: 'copilot', name: 'x', command: 'not-installed-here', args: [] }, { id: 'gemini', name: 'x', command: 'not-installed-here', args: [] }, { id: 'antigravity', name: 'x', command: 'not-installed-here', args: [] }, { id: 'claude', name: 'x', command: 'not-installed-here', args: [] }] });
+  const app = await startLocalApp({ dataDir: join(base, String(index), 'data'), folder, env: machine?.env, launch: async (program, args, cwd) => void launched.push({ program, args, cwd }), host, aiTools: options[name]?.ai ? [{ id: 'test', name: 'Test tool', command: process.execPath, args: [new URL('../ai/fake-agent.mjs', import.meta.url).pathname, '--models', '--long-names'] }, { id: 'claude', name: 'Claude Code', command: process.execPath, args: [new URL('../ai/fake-claude.mjs', import.meta.url).pathname], speaks: 'claude' }, ...['copilot', 'gemini', 'antigravity'].map((id) => ({ id, name: id, command: 'not-installed-here', args: [] }))] : [{ id: 'copilot', name: 'x', command: 'not-installed-here', args: [] }, { id: 'gemini', name: 'x', command: 'not-installed-here', args: [] }, { id: 'antigravity', name: 'x', command: 'not-installed-here', args: [] }, { id: 'claude', name: 'x', command: 'not-installed-here', args: [] }] });
   const context = await browser.newContext({ viewport: { width: 1360, height: 860 } });
   if (!options[name]?.usual) {
     // Most scenarios type Markdown, and look at it.
@@ -4702,15 +4766,15 @@ async function runOne([name, run], index) {
       await page.getByRole('heading', { level: 1 }).waitFor();
     }
     const cookie = (await context.cookies()).map((c) => `${c.name}=${c.value}`).join('; ');
-    const t = { ...machine, launched, page, context, app, choice, asked, folder, cookie, dataDir: join(base, String(index), 'data') };
+    const t = { ...machine, launched, updates, page, context, app, disk: diskOf(folder), choice, asked, folder, cookie, dataDir: join(base, String(index), 'data') };
     await run(t);
     assert.deepEqual(problems.filter((p) => !t.expected?.test(p)), [], 'errors in the browser console');
     console.log(`✓ ${name}`);
   } catch (e) {
     failed++;
     await page.screenshot({ path: `${OUT}local-failed-${index}.png` }).catch(() => {});
-    const line = /local\.mjs:(\d+)/.exec(e.stack ?? '')?.[1];
-    console.log(`✗ ${name}${line ? ` (line ${line})` : ''}\n  ${String(e.message).split('\n').slice(0, 14).join('\n  ')}\n  ${problems.join('\n  ')}`);
+    const line = /(?:local|editing)\.mjs:\d+/.exec(e.stack ?? '')?.[0];
+    console.log(`✗ ${name}${line ? ` (${line})` : ''}\n  ${String(e.message).split('\n').slice(0, 14).join('\n  ')}\n  ${problems.join('\n  ')}`);
   } finally {
     await context.close();
     await app.close();
@@ -4719,7 +4783,7 @@ async function runOne([name, run], index) {
 
 try {
   const queue = chosen.map((s, i) => [s, i]);
-  await Promise.all(Array.from({ length: 4 }, async () => {
+  await Promise.all(Array.from({ length: Math.max(2, Math.min(8, Math.floor(cpus().length / 2))) }, async () => {
     for (let next = queue.shift(); next; next = queue.shift()) {
       await runOne(...next);
     }

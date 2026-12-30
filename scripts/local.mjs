@@ -1,5 +1,5 @@
-// `npm run local -- [folder]`: the desktop app's server without the window, for a browser.
-// For working on the app and for the browser tests. Run `npm run desktop:build` first.
+// `npm run local -- [folder]`: the app's server without the window, for a browser.
+// For working on the app and for the browser tests. Run `npm run build` first.
 
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';

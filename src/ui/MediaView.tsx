@@ -1,4 +1,4 @@
-import { CheckSquare, Copy, Crop, Download, ExternalLink, Folder, FolderOpen, FolderPlus, Pencil, Play, Puzzle, Trash2, TriangleAlert, Upload as UploadIcon, X } from 'lucide-react';
+import { CheckSquare, Copy, Crop, ExternalLink, Folder, FolderOpen, FolderPlus, Pencil, Play, Puzzle, Trash2, TriangleAlert, Upload as UploadIcon, X } from 'lucide-react';
 import { type DragEvent, type RefObject, useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_CONTENT_TYPE } from '../core/config';
 import { holdsMedia, imageValue, listFolder, mediaFields, mediaTop, newFolder, uploadPath } from '../core/media';
@@ -37,7 +37,7 @@ function useUses(site: Site, paths: string[]): Record<string, string[]> | null {
   const [uses, setUses] = useState<Record<string, string[]> | null>(null);
   const key = paths.join('\n');
   useEffect(() => {
-    if (!site.local || !key) {
+    if (!key) {
       return;
     }
     let current = true;
@@ -108,12 +108,12 @@ export function MediaView({ site, query, onQuery, onSaved, canRun, onRun, unsave
       for (const given of files) {
         const file = await prepareImage(given, config);
         [before, after] = [before + given.size, after + file.size];
-        checkUpload(file.name, file.size, !!site.local);
+        checkUpload(file.name, file.size);
         const path = uploadPath(target, file.name, (p) => index.has(p) || changes.some((c) => c.path === p));
         changes.push({ path, baseSha: null, base64: await toBase64(file) });
       }
       const names = changes.map((c) => basename(c.path));
-      await saveAll(site, changes, names.length === 1 ? `Add ${names[0]}` : `Add ${names.length} files`, onSaved);
+      await saveAll(site, changes, onSaved);
       const size = (n: number) => (n < 1e6 ? `${Math.max(1, Math.round(n / 1000))} KB` : `${(n / 1e6).toFixed(1)} MB`);
       setStatus(`${names.length === 1 ? `Added ${names[0]}` : `Added ${names.length} files`}${after < before ? `, made smaller: from ${size(before)} to ${size(after)}` : ''}.`);
     } catch (e) {
@@ -141,7 +141,7 @@ export function MediaView({ site, query, onQuery, onSaved, canRun, onRun, unsave
       removeEventListener('drop', stop);
     };
   }, []);
-  const canMove = !!site.local && site.canPush;
+  const canMove = site.canPush;
   /** What makes a place take what is dropped on it. `to` is the folder it ends up in. */
   const drop = (to: string, own = true) => {
     const fits = (e: DragEvent) => site.canPush && holdsMedia(to, config) && (dragged.current.length > 0 ? own && dragged.current.some((p) => dirname(p) !== to) : e.dataTransfer.types.includes('Files'));
@@ -258,7 +258,7 @@ export function MediaView({ site, query, onQuery, onSaved, canRun, onRun, unsave
       {shown.length === 0 && folders.length === 0 && (
         words ? <p className="hint">Nothing matches.</p> : (
           <div className="stack">
-            <p className="hint">{site.media.length ? 'This folder is empty.' : 'This site has no images or other media yet.'}{empty.includes(folder) && (site.local ? ' It is made with the first file you upload here.' : ' It is saved to GitHub with the first file you upload here, because Git doesn’t keep empty folders.')}</p>
+            <p className="hint">{site.media.length ? 'This folder is empty.' : 'This site has no images or other media yet.'}{empty.includes(folder) && ' It is made with the first file you upload here.'}</p>
             {empty.includes(folder) && <div><button className="button" onClick={() => (keepFolders(added.filter((f) => f !== folder)), openFolder(crumbs.at(-2) ?? top))}><Trash2 size={14} /> Remove folder</button></div>}
           </div>
         )
@@ -284,11 +284,11 @@ export function MediaView({ site, query, onQuery, onSaved, canRun, onRun, unsave
       {deleting && (
         <Confirm
           title={picked.length === 1 ? `Delete ${basename(picked[0])}?` : `Delete ${picked.length} files?`}
-          action={site.local ? 'Delete' : `Delete from ${site.branch}`}
+          action="Delete"
           onClose={() => setDeleting(false)}
           onConfirm={async () => {
             const gone = picked.map((path): FileChange => ({ path, baseSha: index.get(path)!, remove: true }));
-            await saveAll(site, gone, `Delete ${gone.length === 1 ? basename(gone[0].path) : `${gone.length} files`}`, onSaved);
+            await saveAll(site, gone, onSaved);
             selection.stop();
           }}
         >
@@ -412,7 +412,6 @@ function ImagePanel({ site, path, onSaved, onClose, canRun, onRun, unsaved, onOp
   const edited = Object.keys(typed).some((k) => detail(k).trim() !== (meta?.[k] ?? ''));
   const paths = useMemo(() => [path], [path]);
   const uses = useUses(site, paths)?.[path];
-  const local = !!site.local;
   const snippets = site.config.snippets.filter((s) => s.isMediaSnippet);
   const scripts = canRun ? site.config.scripts.filter((s) => s.type === 'mediaFile') : [];
   const page = (p: string) => site.pages.find((x) => x.path === p);
@@ -447,10 +446,9 @@ function ImagePanel({ site, path, onSaved, onClose, canRun, onRun, unsaved, onOp
         </div>
         <div>
           <h2>{basename(path)}</h2>
-          <p className="hint">{[size, !local && (meta?.caption || meta?.alt || meta?.title)].filter(Boolean).join(' · ')}</p>
+          <p className="hint">{size}</p>
         </div>
-        {local && (
-          <form
+        <form
             className="stack"
             onSubmit={(e) => {
               e.preventDefault();
@@ -474,7 +472,6 @@ function ImagePanel({ site, path, onSaved, onClose, canRun, onRun, unsaved, onOp
             {edited && <p className="hint">Used when you add this {noun} to a page. Pages that have it already stay as they are.</p>}
             {(edited || said) && <div className="row">{edited && <button className="button primary" disabled={busy}>Save details</button>}<span role="status" className="saved">{said}</span></div>}
           </form>
-        )}
         {error && <p className="notice bad" role="alert">{error}</p>}
         {uses && (
           <section className="stack tight" aria-label="Used in">
@@ -487,14 +484,12 @@ function ImagePanel({ site, path, onSaved, onClose, canRun, onRun, unsaved, onOp
           </section>
         )}
         <div className="media-actions">
-          {isPdf(path) && (local
-            ? <button className="ghost" onClick={() => void openPdf(site, path).catch((x: Error) => setError(x.message))}><ExternalLink size={15} aria-hidden /> Open</button>
-            : <a className="ghost" href={assetUrl(site, path, sha)} download={basename(path)}><Download size={15} aria-hidden /> Download</a>)}
+          {isPdf(path) && (<button className="ghost" onClick={() => void openPdf(site, path).catch((x: Error) => setError(x.message))}><ExternalLink size={15} aria-hidden /> Open</button>)}
           <button className="ghost" onClick={() => void navigator.clipboard.writeText(value).then(() => setCopied(true))}><Copy size={15} aria-hidden /> {copied ? 'Copied' : 'Copy path'}</button>
           {snippets.length > 0 && <button className="ghost" onClick={() => setAsSnippet(true)}><Puzzle size={15} aria-hidden /> Copy as snippet</button>}
           {site.canPush && canCrop(path) && <button className="ghost" onClick={() => setCropping(true)}><Crop size={15} aria-hidden /> Crop</button>}
-          {local && <button className="ghost" disabled={!uses} onClick={() => (setName(basename(path).replace(/\.[^.]+$/, '')), setRenaming(true))}><Pencil size={15} aria-hidden /> Rename</button>}
-          {local && <button className="ghost" onClick={() => void showInFolder(site, path).catch((x: Error) => setError(x.message))}><FolderOpen size={15} aria-hidden /> Show in {filesIn(site.local?.platform)}</button>}
+          <button className="ghost" disabled={!uses} onClick={() => (setName(basename(path).replace(/\.[^.]+$/, '')), setRenaming(true))}><Pencil size={15} aria-hidden /> Rename</button>
+          <button className="ghost" onClick={() => void showInFolder(site, path).catch((x: Error) => setError(x.message))}><FolderOpen size={15} aria-hidden /> Show in {filesIn(site.local.platform)}</button>
           {scripts.map((s) => (
             <button key={s.title} className="ghost" onClick={() => leave() && onRun({ script: s, targets: [{ path }] })}><Play size={15} aria-hidden /> {s.title}</button>
           ))}
@@ -537,16 +532,16 @@ function ImagePanel({ site, path, onSaved, onClose, canRun, onRun, unsaved, onOp
       {deleting && (
         <Confirm
           title={`Delete ${basename(path)}?`}
-          action={site.local ? 'Delete' : `Delete from ${site.branch}`}
+          action="Delete"
           onClose={() => setDeleting(false)}
           onConfirm={async () => {
             const files: FileChange[] = [{ path, baseSha: sha, remove: true }];
-            await saveFiles(site, files, `Delete ${basename(path)}`);
+            await saveFiles(site, files);
             onClose();
             onSaved(files);
           }}
         >
-          <p>{uses?.length ? `${uses.length === 1 ? '1 file still shows' : `${uses.length} files still show`} this ${noun}, and will have an empty spot.` : uses ? `No page or data file shows this ${noun}. The design of your site was not checked.` : `Pages that show this ${noun} will have an empty spot.`} {site.local ? 'The file is removed from the folder. One you never published can’t be brought back.' : 'The file stays in the history of the repository.'}</p>
+          <p>{uses?.length ? `${uses.length === 1 ? '1 file still shows' : `${uses.length} files still show`} this ${noun}, and will have an empty spot.` : uses ? `No page or data file shows this ${noun}. The design of your site was not checked.` : `Pages that show this ${noun} will have an empty spot.`} {'The file is removed from the folder. One you never published can’t be brought back.'}</p>
         </Confirm>
       )}
     </>

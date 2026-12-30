@@ -27,10 +27,10 @@ export function DataImages({ site, file, onSaved, children }: { site: Site; file
   const picked = (path: string): Picked => ({ path, value: imageValue(path, file, DEFAULT_CONTENT_TYPE, config), url: urlOf(path) });
   const add = async (given: File, folder = config.staticFolder): Promise<Picked> => {
     const image = await prepareImage(given, config);
-    checkUpload(image.name, image.size, !!site.local);
+    checkUpload(image.name, image.size);
     const path = uploadPath(folder, image.name, (p) => media.includes(p));
     const files: FileChange[] = [{ path, baseSha: null, base64: await toBase64(image) }];
-    const { shas } = await saveFiles(site, files, `Add ${image.name}`);
+    const { shas } = await saveFiles(site, files);
     onSaved(files, shas);
     return { ...picked(path), url: assetUrl(site, path, shas[path]) };
   };

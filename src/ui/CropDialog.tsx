@@ -85,7 +85,7 @@ export function CropDialog({ site, path, onSaved, onClose }: { site: Site; path:
       checkUpload(basename(path), data.length * 0.75);
       const to = copy ? uploadPath(dirname(path), basename(path).replace(/(\.\w+)$/, '-cropped$1'), (p) => index.has(p)) : path;
       const files: FileChange[] = [{ path: to, baseSha: copy ? null : index.get(path)!, base64: data }];
-      const { shas } = await saveFiles(site, files, copy ? `Add ${basename(to)}` : `Crop ${basename(path)}`);
+      const { shas } = await saveFiles(site, files);
       onSaved(files, shas);
       onClose(to);
     } catch (e) {

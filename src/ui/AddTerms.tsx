@@ -78,7 +78,7 @@ export function AddKind({ site, onSettings, onAdded, onClose }: KindProps) {
         const chosen = typesFor(sources, title).filter((t) => !t.taken && !without.includes(t.name)).map((t) => t.name);
         try {
           for (const { path, text } of addTaxonomy(sources, title, namesOf(typed), chosen)) {
-            await saveSettings(site, { path, sha: path === now.path ? now.sha : now.others!.find((o) => o.path === path)!.sha }, text, `Add ${title.trim()}`);
+            await saveSettings(site, { path, sha: path === now.path ? now.sha : now.others!.find((o) => o.path === path)!.sha }, text);
             await onSettings(path, text);
           }
         } catch (e) {

@@ -15,7 +15,7 @@ const KEY = 'frontMatter.';
 const CONFIG_FILE = 'frontmatter.json';
 
 export class ConfigError extends Error {}
-/** The repository is fine, but was never set up. */
+/** The folder is fine, but was never set up. */
 export class NoConfigError extends ConfigError {}
 
 export const DEFAULT_CONTENT_TYPE: ContentType = {
@@ -336,7 +336,7 @@ function scripts(list: Raw[], hidden = false): Script[] {
     });
 }
 
-/** The script and command for a kind of computer. The hosted app runs scripts on Linux. */
+/** The script and command for a kind of computer. */
 export function scriptFor(script: Script, platform: Platform = 'linux'): Pick<Script, 'script' | 'command'> {
   const own = script.environments?.find((e) => e.type === platform);
   return { script: own?.script ?? script.script, command: own?.command ?? script.command };
@@ -395,7 +395,7 @@ function pageFolders(list: Raw[], i18n: Raw[], root: string, notices: string[]):
     }
     const path = join(root, stripWorkspace(f.path));
     if (path === null) {
-      notices.push(`The folder "${f.path}" is outside this repository and is not shown.`);
+      notices.push(`The folder "${f.path}" is outside this site and is not shown.`);
       continue;
     }
     const folder: PageFolder = {

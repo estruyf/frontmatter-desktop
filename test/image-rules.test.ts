@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { imageRules, isAnimated, nameAs, sizeWithin, writtenAs } from '../src/core/imageRules';
-import { refuseSettings } from '../src/core/settings';
 
 describe('image rules', () => {
   it('reads the setting, and has none when nothing useful is in it', () => {
@@ -41,8 +40,5 @@ describe('image rules', () => {
     expect(isAnimated(webp(2))).toBe(true);
     expect(isAnimated(webp(16))).toBe(false);
     expect(isAnimated(new Uint8Array())).toBe(false);
-  });
-  it('can be set in the hosted app', () => {
-    expect(refuseSettings('{}', '{ "frontMatter.media.optimize": { "maxWidth": 1600 } }')).toBeNull();
   });
 });

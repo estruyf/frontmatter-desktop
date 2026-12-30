@@ -47,7 +47,7 @@ export function PageMenu({ site, page, pages, unsaved, button, scripts, onClose,
   const paths = pages.map((p) => p.path);
   const pinned = !!site.pins?.includes(page.path);
   const pending = unsaved.some((p) => p === unit.path || isInside(unit.path, p));
-  const canMove = !!site.local && site.canPush && page.published;
+  const canMove = site.canPush && page.published;
   const better = canMove && type ? nameFromTitle(unit, page, folderFor(page.path, config), type, config, paths) : null;
   const own = scripts.filter((s) => !s.contentTypes?.length || s.contentTypes.includes(page.type));
   const translations = translationsOf(page.path, config);
@@ -117,7 +117,7 @@ export function PageMenu({ site, page, pages, unsaved, button, scripts, onClose,
         return () => onPins(pins);
       })}>{pinned ? 'Unpin' : 'Pin'}</button>}
       {config.websiteHost && page.published && <a href={config.websiteHost.replace(/\/$/, '') + addressOf(page, config)} target="_blank" rel="noreferrer" onClick={then(() => {})}>Open on the website <ExternalLink size={13} aria-hidden /></a>}
-      {site.local && page.published && <button onClick={attempt(async () => (await showInFolder(site, page.path), () => {}))}>Show in {filesIn(site.local.platform)}</button>}
+      {page.published && <button onClick={attempt(async () => (await showInFolder(site, page.path), () => {}))}>Show in {filesIn(site.local.platform)}</button>}
       {canMove && (
         <>
           <hr />

@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CARD, CARD_PARTS, cardFields, type CardPart, cardWords, drawsPart, withPart } from '../src/core/cards';
 import { buildConfig } from '../src/core/config';
-import { refuseSettings } from '../src/core/settings';
 
 const settings = (more: object) => ({ 'frontmatter.json': JSON.stringify(Object.fromEntries(Object.entries(more).map(([k, v]) => [`frontMatter.${k}`, v]))) });
 const look = (more: object = {}) => buildConfig('frontmatter.json', settings(more)).cards;
@@ -25,11 +24,6 @@ describe('what a card shows', () => {
     const config = { contentTypes: [{ name: 'a', fields: [{ name: 'sub', title: 'Subtitle', type: 'string' }, { name: 'pic', type: 'image' }] }, { name: 'b', fields: [{ name: 'sub', type: 'string' }, { name: 'kinds', type: 'list' }] }] } as never;
     expect(cardFields(config)).toEqual([['sub', 'Subtitle'], ['kinds', 'kinds']]);
     expect(cardFields(config, true)).toEqual([['kinds', 'kinds']]);
-  });
-  it('can be set on GitHub too, but no script can', () => {
-    const { 'frontmatter.json': before } = settings({});
-    expect(refuseSettings(before, settings({ [CARD.title]: 'sub', [CARD.date]: false })['frontmatter.json'])).toBeNull();
-    expect(refuseSettings(before, settings({ 'extensibility.scripts': ['x.js'] })['frontmatter.json'])).not.toBeNull();
   });
 });
 

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+  <dict>
+    <!-- What the app may do under the hardened runtime, which Apple asks for. -->
+    <!-- V8 compiles JavaScript while it runs. -->
+    <key>com.apple.security.cs.allow-jit</key>
+    <true/>
+    <!-- A site's scripts and settings run with the Node in this app, and load native packages
+         such as sharp, which are not signed by us. -->
+    <key>com.apple.security.cs.disable-library-validation</key>
+    <true/>
+  </dict>
+</plist>

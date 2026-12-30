@@ -100,15 +100,15 @@ export function DataView({ site, onSaved, kept: before, onEdit, draft, setDraft,
     try {
       const text = writeData(loaded!.text, value, loaded!.file);
       const files: FileChange[] = [{ path: loaded!.file.file, baseSha: loaded!.sha, content: text }];
-      const result = await saveFiles(site, files, `Update ${loaded!.file.title}`);
+      const result = await saveFiles(site, files);
       onSaved(files, result.shas);
       // Also when this screen was left before the answer came.
       onEdit(null);
       setLoaded({ ...loaded!, sha: result.shas[loaded!.file.file], text, value });
-      setStatus(site.local ? 'Saved.' : `Saved to ${site.branch}.`);
+      setStatus('Saved.');
     } catch (e) {
       const api = e as ApiError;
-      setError(api.status === 409 ? `${site.local ? 'This file changed on disk' : 'Someone else changed this file'} since you opened it. Copy what you need, then load it again.` : api.message);
+      setError(api.status === 409 ? 'This file changed on disk since you opened it. Copy what you need, then load it again.' : api.message);
     } finally {
       setSaving(false);
     }
@@ -116,7 +116,7 @@ export function DataView({ site, onSaved, kept: before, onEdit, draft, setDraft,
   const update = (next: unknown[] | Entry) => (setStatus(''), setValue(next));
 
   // The settings of a site can name any file, so only the app on a computer lets you change these.
-  const canBuild = !!site.local && site.canPush;
+  const canBuild = site.canPush;
   if (canBuild && (draft || dataFiles.length === 0)) {
     return (
       <DataBuilder
@@ -160,7 +160,7 @@ export function DataView({ site, onSaved, kept: before, onEdit, draft, setDraft,
         <h1>Site data</h1>
         <span role="status" className={status ? 'saved' : 'muted'}>{saving ? 'Saving…' : status || (dirty ? 'Unsaved changes' : '')}</span>
         {dirty && <button className="button" disabled={saving} onClick={() => update(loaded!.value)}>Discard</button>}
-        <button className="button primary" disabled={!dirty || disabled} onClick={() => void save()}>{site.local ? 'Save' : `Commit to ${site.branch}`}</button>
+        <button className="button primary" disabled={!dirty || disabled} onClick={() => void save()}>Save</button>
       </div>
       <p className="hint">Lists and texts your site uses in more than one place, such as a menu or the people of a team.</p>
       {(dataFiles.length > 1 || canBuild) && (

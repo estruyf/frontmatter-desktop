@@ -13,7 +13,7 @@ import { imageUrl } from './site';
 const MOST_TAGS = 3;
 
 export const PartOfCard = ({ part, site, page, children }: { part: CardPart; site: Site; page: Summary; children?: ReactNode }) =>
-  <CardSlot part={part} path={site.local ? `${site.local.folder}/${page.path}` : page.path} page={page} data={() => cardData(page, site)}>{children}</CardSlot>;
+  <CardSlot part={part} path={`${site.local.folder}/${page.path}`} page={page} data={() => cardData(page, site)}>{children}</CardSlot>;
 
 /** `state`: what to say about its status, or nothing. `text`: shown instead of the description. */
 export function PageCard({ site, page, look, state, text }: { site: Site; page: Summary; look: CardLook; state: ReactNode; text?: ReactNode }) {

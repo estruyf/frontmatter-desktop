@@ -74,13 +74,12 @@ export async function prepareImage(file: File, config: Pick<SiteConfig, 'imageRu
   }
 }
 
-/** Refuse a file that can't be saved, with the reason. `local`: into a folder on this computer,
- *  where a recording can be a lot larger than what fits in one save to GitHub. */
-export function checkUpload(name: string, size: number, local = false) {
+/** Refuse a file that can't be saved, with the reason. */
+export function checkUpload(name: string, size: number) {
   if (!isUploadable(name)) {
     throw new Error(`“${name}” can’t be used. Use a PNG, JPEG, GIF, WebP or AVIF image, an MP4 or WebM video, a sound file such as MP3, or a PDF.`);
   }
-  const limit = isImage(name) ? LARGEST : local ? 40_000_000 : 15_000_000;
+  const limit = isImage(name) ? LARGEST : 40_000_000;
   if (size > limit) {
     throw new Error(`“${name}” is ${(size / 1e6).toFixed(1)} MB. The limit is ${limit / 1e6} MB.`);
   }

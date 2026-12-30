@@ -12,7 +12,7 @@ const typed = file.replace('title: One # mine\n', '').replace('---\n\nText', '# 
 describe('the whole file, typed by hand', () => {
   it('is saved exactly as it was typed', () => {
     const d = withWhole(freshDraft('1', file), typed, site);
-    expect(filesFor(site, 'a.md', d, true).text).toBe(typed);
+    expect(filesFor(site, 'a.md', d).text).toBe(typed);
     expect(dataOf(d)).toEqual({ title: 'Two', tags: ['a'] });
     expect(isDirty(d)).toBe(true);
     expect(isDirty(withWhole(d, file, site))).toBe(false);
@@ -40,7 +40,7 @@ describe('the whole file, typed by hand', () => {
     for (const text of [file.replace('One', '"One'), file.replace('title: One # mine', 'title'), '---\ntitle: One\n\nText.\n']) {
       const d = withWhole(freshDraft('1', file), text, site);
       expect(brokenIn(d)?.line).toBeGreaterThan(0);
-      expect(() => filesFor(site, 'a.md', d, true)).toThrow(/^Line/);
+      expect(() => filesFor(site, 'a.md', d)).toThrow(/^Line/);
       expect(wholeText(d, site)).toBe(text);
     }
     expect(brokenIn(freshDraft('1', '---\ntitle: "One\n---\nText'))).toBeNull();
@@ -50,9 +50,9 @@ describe('the whole file, typed by hand', () => {
     expect(whatIsWrong('+++\na = 1\nb = \n+++\n')?.line).toBe(3);
   });
   it('can take away the front matter, and change one of another kind', () => {
-    expect(filesFor(site, 'a.md', withWhole(freshDraft('1', file), 'Text.\n', site), true).text).toBe('Text.\n');
+    expect(filesFor(site, 'a.md', withWhole(freshDraft('1', file), 'Text.\n', site)).text).toBe('Text.\n');
     const toml = '+++\ntitle = "One"\n+++\nText.\n';
-    expect(filesFor(site, 'a.md', withWhole(freshDraft('1', toml), toml.replace('One', 'Two'), site), true).text).toBe(toml.replace('One', 'Two'));
+    expect(filesFor(site, 'a.md', withWhole(freshDraft('1', toml), toml.replace('One', 'Two'), site)).text).toBe(toml.replace('One', 'Two'));
   });
   it('can be undone, comments and all', () => {
     const before = freshDraft('1', file);

@@ -1,4 +1,4 @@
-// The sample site behind `npm run demo` and the browser tests: a small bakery blog that
+// The sample site behind the browser tests: a small bakery blog that
 // uses most field types.
 
 import { crc32, deflateSync } from 'node:zlib';

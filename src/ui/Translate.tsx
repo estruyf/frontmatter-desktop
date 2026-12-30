@@ -89,7 +89,7 @@ export function Translate({ site, path, title, to, read, onCreate, onClose }: Pr
             </label>
           ))}
         </fieldset>
-        {site.local && !ai.ready && <p className="hint">With an AI tool, it can be translated for you. Set one up under Site settings, “AI assistant”.</p>}
+        {!ai.ready && <p className="hint">With an AI tool, it can be translated for you. Set one up under Site settings, “AI assistant”.</p>}
         <p className="hint">It goes in <code>{to}</code></p>
         {busy && chosen === 'ai' && <p role="status" className="row"><Languages size={16} aria-hidden /> Translating. A long page can take a few minutes.</p>}
         {error && <p className="notice bad" role="alert">{error}</p>}
