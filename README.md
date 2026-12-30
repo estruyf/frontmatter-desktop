@@ -10,7 +10,7 @@
   <a href="https://github.com/estruyf/frontmatter-desktop/releases/latest"><b>Download for Mac</b></a> · <code>brew install --cask estruyf/tap/front-matter</code> · <a href="https://frontmatter.codes">frontmatter.codes</a>
 </p>
 
-![The pages of a bakery blog in the app, as cards with a cover image, tags and status](docs/screenshots/pages.webp)
+![The pages of a web studio's blog in the app, as cards with a cover image, tags and status](docs/screenshots/pages.webp)
 
 Front Matter is a CMS for sites whose pages are Markdown files. You open the folder of your site, and get a list of your pages, forms for their details, an editor and a publish button. You don't need a code editor, an account or a database: your content stays in the files you already have.
 
