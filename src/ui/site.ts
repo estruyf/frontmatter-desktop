@@ -1,7 +1,7 @@
 // The site as the screens share it: pages, images and data files, kept up to date after a save.
 
 import { resolveImage } from '../core/media';
-import { frontMatterHead, parseFile, sameValue, updateFile } from '../core/frontmatter';
+import { frontMatterHead, parseFile, sameValue, updateFile, whatIsWrong } from '../core/frontmatter';
 import { isMedia } from '../core/paths';
 import type { FileChange, FrontMatterData, MediaFile, Site } from '../core/types';
 import { assetUrl, getAsset, getDraft, getPage } from './api';
@@ -13,6 +13,9 @@ export interface Draft {
   /** The file as it is on GitHub, which every edit is applied to when saving. */
   original: string;
   changes: FrontMatterData;
+  /** The file with its front matter as someone typed that, comments and order included. The
+   *  changes are to this one then, and not to the original. Its own text is that in `body`. */
+  raw?: string;
   body: string;
   uploads: Upload[];
   /** The version saved as a draft on GitHub, if there is one. */
@@ -27,12 +30,58 @@ export type Saved = (files: FileChange[], shas?: Record<string, string>) => void
 
 export const freshDraft = (sha: string | null, original: string, revision = 0): Draft => ({ sha, original, changes: {}, body: parseFile(original).body, uploads: [], revision });
 /** Whether it differs from what is published. */
-export const isDirty = (d: Draft) => d.sha === null || Object.keys(d.changes).length > 0 || d.body !== parseFile(d.original).body;
+export const isDirty = (d: Draft) => d.sha === null || Object.keys(d.changes).length > 0 || (d.raw !== undefined && frontMatterHead(d.raw) !== frontMatterHead(d.original)) || d.body !== parseFile(d.original).body;
+
+/** The file that the changes are to. */
+export const baseOf = (d: Draft): string => d.raw ?? d.original;
+
+const BOM = '\uFEFF';
+/** The whole file as it is shown to change it by hand. */
+export const wholeText = (d: Draft, site: Pick<Site, 'config'>): string => (draftText(d, site) ?? frontMatterHead(baseOf(d)) + d.body).replace(BOM, '').replace(/\r\n/g, '\n');
+
+/** The page with its whole file typed by hand. */
+export function withWhole(d: Draft, typed: string, site: Pick<Site, 'config'>): Draft {
+  const plain = (s: string) => s.replace(BOM, '').replace(/\r\n/g, '\n');
+  if (typed === plain(d.original)) {
+    return { ...d, raw: undefined, changes: {}, body: parseFile(d.original).body };
+  }
+  const text = (d.original.startsWith(BOM) ? BOM : '') + (d.original.includes('\r\n') ? typed.replace(/\n/g, '\r\n') : typed);
+  const { body } = parseFile(text);
+  const now = draftText(d, site);
+  if (now !== null && frontMatterHead(now) === frontMatterHead(text)) {
+    return { ...d, body };
+  }
+  return { ...d, raw: text, changes: {}, body };
+}
+
+/** The same edits, as fields that are different. Comments and order that were typed are not in
+ *  there, so this is only for putting them on top of what someone else saved. */
+export function asChanges(d: Draft): Draft {
+  if (d.raw === undefined) {
+    return d;
+  }
+  const [before, after] = [parseFile(d.original), parseFile(d.raw)];
+  if (!before.editable || !after.editable) {
+    return d;
+  }
+  const data: FrontMatterData = { ...after.data, ...d.changes };
+  const names = new Set([...Object.keys(before.data), ...Object.keys(data)]);
+  return { ...d, raw: undefined, changes: Object.fromEntries([...names].filter((n) => !sameValue(before.data[n], data[n])).map((n) => [n, data[n]])) };
+}
+
+/** What is wrong in front matter that was typed here, so that it can't be saved. */
+export function brokenIn(d: Draft): ReturnType<typeof whatIsWrong> {
+  if (d.raw !== undefined) {
+    return whatIsWrong((frontMatterHead(d.raw) + d.body).replace(BOM, '').replace(/\r\n/g, '\n'));
+  }
+  // Front matter that was not there yet is only the start of one while it is typed.
+  return frontMatterHead(d.original) || !/^(---|\+\+\+)/.test(d.body) || d.body === parseFile(d.original).body ? null : whatIsWrong(d.body);
+}
 
 /** The file as it would be saved now, or null when a change can't be written. */
-export function draftText(d: Draft, site: Site): string | null {
+export function draftText(d: Draft, site: Pick<Site, 'config'>): string | null {
   try {
-    return updateFile(d.original, d.changes, d.body, site.config);
+    return updateFile(baseOf(d), d.changes, d.body, site.config);
   } catch {
     return null;
   }
@@ -43,7 +92,7 @@ export const isUnsaved = (d: Draft, site: Site) => (d.stored ? d.stored.text ===
 
 /** Open a page: its draft when it has one, and else the published version. */
 export async function openPage(site: Site, path: string, look = site.drafts.some((d) => d.path === path)): Promise<Draft> {
-  const found = look ? await getDraft(site, path) : null;
+  const found = look && !site.local ? await getDraft(site, path) : null;
   if (!found) {
     const { sha, text } = await getPage(site, path);
     return freshDraft(sha, text);
@@ -62,7 +111,10 @@ export async function openPage(site: Site, path: string, look = site.drafts.some
 
 /** Take over a whole new version of the file, such as one a script wrote. */
 export function withText(d: Draft, text: string): Draft {
-  const [before, after] = [parseFile(d.original), parseFile(text)];
+  const [before, after] = [parseFile(baseOf(d)), parseFile(text)];
+  if (d.raw !== undefined && !before.editable) {
+    return { ...d, raw: text, changes: {}, body: after.body, revision: d.revision + 1 };
+  }
   if (!before.editable || !after.editable) {
     return { ...d, body: after.body, revision: d.revision + 1 };
   }

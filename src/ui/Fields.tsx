@@ -1,9 +1,15 @@
-import { ImageOff, ImagePlus, RefreshCw, X } from 'lucide-react';
-import { type ReactNode, useId, useState } from 'react';
+import { Suggest } from './ai';
+import { CustomField } from './extensibility';
+import { BlockField, DataFileField, FieldSiteContext, FileField, JsonField, RelationshipField } from './MoreFields';
+import { ImageOff, ImagePlus, Play, RefreshCw, X } from 'lucide-react';
+import { type ReactNode, useContext, useId, useLayoutEffect, useRef, useState } from 'react';
 import { stringify } from 'yaml';
-import { groupFields } from '../core/config';
+import { expandFields, fieldActions, groupFields } from '../core/config';
 import { formatDate, fromInput, isDateOnly, parseDate, toInput } from '../core/dates';
 import { asList, choicesOf, isEditableType, isEmpty, isVisible, optionsOf } from '../core/fields';
+import { misfitOf } from '../core/fits';
+import { hasSize, type ImageSize, imageSize, sizeText } from '../core/imageRules';
+import type { SuggestInput } from '../core/ai';
 import type { Field, FrontMatterData, SiteConfig } from '../core/types';
 import { useImages } from './images';
 
@@ -16,13 +22,15 @@ interface GroupProps {
   onChange: (name: string, value: unknown) => void;
   onGenerateSlug?: (name: string) => void;
   depth?: number;
+  /** All fields next to these, when they are not shown together: what one says can depend on another. */
+  among?: Field[];
 }
 
-export function Fields({ fields, data, config, disabled, onChange, onGenerateSlug, depth = 0 }: GroupProps) {
+export function Fields({ fields, data, config, disabled, onChange, onGenerateSlug, depth = 0, among = fields }: GroupProps) {
   return fields
-    .filter((f) => isVisible(f, data, fields))
+    .filter((f) => isVisible(f, data, among))
     .map((field, i) => (
-      <FieldRow key={`${field.name}-${i}`} field={field} value={data[field.name]} config={config} disabled={disabled} onChange={(v) => onChange(field.name, v)} onGenerateSlug={onGenerateSlug} depth={depth} />
+      <FieldRow key={`${field.name}-${i}`} field={field} value={data[field.name]} config={config} disabled={disabled} onChange={(v) => onChange(field.name, v)} onGenerateSlug={onGenerateSlug} depth={depth} page={depth === 0 ? data : undefined} />
     ));
 }
 
@@ -34,12 +42,29 @@ interface RowProps {
   onChange: (value: unknown) => void;
   onGenerateSlug?: (name: string) => void;
   depth: number;
+  /** The front matter of the whole page, for a field at the top. */
+  page?: FrontMatterData;
 }
 
 function FieldRow(props: RowProps) {
   const { field, value, config, disabled, onChange, depth } = props;
   const id = useId();
   const label = field.title || field.name;
+  const at = useContext(FieldSiteContext);
+  /** To find it again on the screen. */
+  const known = depth === 0 ? field.name : undefined;
+  /** A button that asks the person's AI tool for values for this field. */
+  const suggest = (kind: SuggestInput['kind'], what: string, onPick: (value: string) => void, more: Partial<SuggestInput> = {}) =>
+    at && props.page && (
+      <Suggest
+        site={at.site}
+        what={what}
+        own={buttons}
+        disabled={disabled}
+        onPick={onPick}
+        input={() => ({ kind, title: String(props.page?.[config.seo.titleField] ?? props.page?.title ?? ''), description: typeof props.page?.[config.seo.descriptionField] === 'string' ? String(props.page[config.seo.descriptionField]) : undefined, body: at.body?.() ?? '', ...more })}
+      />
+    );
 
   if (field.type === 'divider') {
     return <hr />;
@@ -49,19 +74,30 @@ function FieldRow(props: RowProps) {
   }
 
   const name = <>{label}{field.required && <span className="required" title="Required"> *</span>}</>;
-  const hint = field.description && <p className="hint">{field.description}</p>;
-  const frame = (control: ReactNode, extra?: ReactNode) => (
-    <div className="field">
+  const misfit = misfitOf(field, value, config);
+  const wrong = misfit && (
+    <p className="misfit"><span>{misfit.text}</span>{misfit.fix && !disabled && <button type="button" className="link" onClick={() => onChange(misfit.fix!.value)}>{misfit.fix.label}</button>}</p>
+  );
+  const hint = <>{wrong}{field.description && <p className="hint">{field.description}</p>}</>;
+  /** The site's own scripts for this field. They get the whole page, so only at the top. */
+  const own = props.page && at?.onAction ? fieldActions(field) : [];
+  const buttons = own.length > 0 && own.map((s, i) => <button key={`${s.title} ${i}`} type="button" className="ghost hint" disabled={disabled} onClick={() => at!.onAction!(s, field.name)}><Play size={13} aria-hidden /> {s.title}</button>);
+  const actions = buttons && <div className="row wrap field-actions">{buttons}</div>;
+  /** `below`: what comes under the control, when that is more than these buttons. */
+  const frame = (control: ReactNode, extra?: ReactNode, below: ReactNode = actions) => (
+    <div className="field" data-field={known}>
       <div className="row"><label htmlFor={id} className="grow">{name}</label>{extra}</div>
       {control}
+      {below}
       {hint}
     </div>
   );
   // A <label> would replace the name of the button inside, or point at nothing.
   const group = (control: ReactNode) => (
-    <div className="field" role="group" aria-labelledby={id}>
+    <div className="field" role="group" aria-labelledby={id} data-field={known}>
       <span id={id} className="label">{name}</span>
       {control}
+      {actions}
       {hint}
     </div>
   );
@@ -71,7 +107,7 @@ function FieldRow(props: RowProps) {
     return group(
       <div className="locked">
         {isEmpty(value) ? <span className="muted">Empty</span> : <pre>{typeof value === 'string' ? value : stringify(value).trim()}</pre>}
-        <p className="hint">This field can only be edited in VS Code for now.</p>
+        <p className="hint">{!isEditableType(field) ? 'This field can only be edited in VS Code for now.' : 'It is left as it is. To change it, use the raw view of the page.'}</p>
       </div>,
     );
   }
@@ -84,7 +120,7 @@ function FieldRow(props: RowProps) {
       }
       const object = (value as FrontMatterData) ?? {};
       return (
-        <fieldset>
+        <fieldset data-field={known}>
           <legend>{label}</legend>
           {field.description && <p className="hint">{field.description}</p>}
           <Fields
@@ -104,18 +140,34 @@ function FieldRow(props: RowProps) {
         </fieldset>
       );
     }
+    case 'json':
+      return frame(<JsonField {...props} id={id} />);
+    case 'file':
+      return frame(<FileField {...props} id={id} />);
+    case 'dataFile':
+      return frame(<DataFileField {...props} id={id} />);
+    case 'contentRelationship':
+      return frame(<RelationshipField {...props} id={id} />);
+    case 'block':
+      return depth > 5 ? null : (
+        <BlockField {...props} label={label} known={known} render={(fields, data, change) => <Fields fields={expandFields(fields, config)} data={data} config={config} disabled={disabled} depth={depth + 1} onChange={change} />} />
+      );
+    case 'customField':
+      // Drawn by a script of the site; without it, the value can still be read and typed.
+      return frame(<CustomField type={field.customType} value={value} onChange={onChange} fallback={<input id={id} value={typeof value === 'string' || typeof value === 'number' ? String(value) : value === undefined ? '' : JSON.stringify(value)} disabled={disabled} onChange={(e) => onChange(e.target.value || undefined)} />} />);
     case 'boolean':
     case 'draft':
       if (field.type === 'draft' && config.draftField.type === 'choice') {
         return choice();
       }
       return (
-        <div className="field">
+        <div className="field" data-field={known}>
           <label className="switch">
             <input type="checkbox" role="switch" checked={value === true || value === 'true'} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
             <span>{label}</span>
           </label>
-          {field.description && <p className="hint">{field.description}</p>}
+          {actions}
+          {hint}
         </div>
       );
     case 'number':
@@ -138,7 +190,11 @@ function FieldRow(props: RowProps) {
     case 'tags':
     case 'categories':
     case 'taxonomy':
-      return frame(<TagInput {...props} id={id} options={optionsOf(field, config)} free={config.freeform} limit={field.taxonomyLimit} />);
+      return frame(
+        <TagInput {...props} id={id} options={optionsOf(field, config)} free={config.freeform} limit={field.taxonomyLimit} />,
+        undefined,
+        (depth === 0 && suggest(field.type, field.type === 'taxonomy' ? label : field.type, (v) => !asList(value).includes(v) && onChange([...asList(value), v]), { known: optionsOf(field, config), current: asList(value), name: label })) || actions,
+      );
     case 'list':
       return frame(<TagInput {...props} id={id} options={[]} free />);
     case 'image':
@@ -149,8 +205,11 @@ function FieldRow(props: RowProps) {
       const limit = depth > 0 ? 0 : field.name === config.seo.titleField ? config.seo.title : field.name === config.seo.descriptionField ? config.seo.description : 0;
       const change = (v: string) => onChange(v);
       const counter = limit > 0 && text && <span className={text.length > limit ? 'count over' : 'count'} title={`Search engines show about ${limit} characters`}>{text.length}/{limit}</span>;
+      const asks = depth > 0 ? null : field.name === config.seo.titleField ? 'title' : field.name === config.seo.descriptionField ? 'description' : null;
       return frame(
-        field.single || field.type === 'slug' || ((slug || field.name === config.seo.titleField) && !text.includes('\n')) ? (
+        depth === 0 && field.name === config.seo.titleField ? (
+          <TitleInput id={id} value={text} disabled={disabled} onChange={change} />
+        ) : field.single || field.type === 'slug' || (slug && !text.includes('\n')) ? (
           <input id={id} value={text} disabled={disabled} onChange={(e) => change(e.target.value)} />
         ) : (
           <textarea id={id} rows={2} value={text} disabled={disabled} onChange={(e) => change(e.target.value)} />
@@ -160,9 +219,27 @@ function FieldRow(props: RowProps) {
             <RefreshCw size={14} /> {text ? 'Update slug' : 'Generate slug'}
           </button>
         ) : counter,
+        (asks && suggest(asks, `${asks}s`, change, { limit: limit || undefined })) || actions,
       );
     }
   }
+}
+
+/** A title is one line in the file, but can need more on the screen. */
+function TitleInput({ id, value, disabled, onChange }: { id: string; value: string; disabled: boolean; onChange: (value: string) => void }) {
+  const input = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    // Not every browser lets the box follow its text by itself.
+    const el = input.current;
+    if (el && !CSS.supports('field-sizing', 'content')) {
+      el.style.height = 'auto';
+      el.style.height = `${el.scrollHeight}px`;
+    }
+  }, [value]);
+  const oneLine = !value.includes('\n');
+  return (
+    <textarea ref={input} id={id} className="title-input" rows={1} value={value} disabled={disabled} onKeyDown={(e) => oneLine && e.key === 'Enter' && e.preventDefault()} onChange={(e) => onChange(oneLine ? e.target.value.replace(/\s*\n\s*/g, ' ') : e.target.value)} />
+  );
 }
 
 /** A value the control can't show faithfully. Editing it would destroy something. */
@@ -179,6 +256,11 @@ function isUnexpected(field: Field, value: unknown): boolean {
       return typeof value !== 'number';
     case 'boolean':
       return typeof value !== 'boolean' && value !== 'true' && value !== 'false';
+    case 'json':
+    case 'customField':
+      return false;
+    case 'block':
+      return !Array.isArray(value) || !value.every((v) => v && typeof v === 'object' && !Array.isArray(v));
     default:
       return Array.isArray(value) ? !value.every(simple) : !simple(value);
   }
@@ -310,9 +392,23 @@ function TagInput({ field, value, disabled, onChange, id, options, free, limit }
   );
 }
 
+const isVector = (value: string) => /\.svg([?#]|$)/i.test(value);
+
+/** An image, and a word about it when it has another size than the field asks for. */
+function SizedImage({ url, size }: { url: string; size?: ImageSize }) {
+  const [is, setIs] = useState<{ width: number; height: number } | null>(null);
+  return (
+    <>
+      <img src={url} alt="" onLoad={(e) => setIs({ width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight })} />
+      {size && is && !hasSize(is.width, is.height, size) && <p className="hint image-size">This image is {sizeText(is)}. This field asks for {sizeText(size)}.</p>}
+    </>
+  );
+}
+
 function ImageInput({ field, value, disabled, onChange }: RowProps) {
   const images = useImages();
   const list = asRaw(value);
+  const size = imageSize(field.imageSize);
   const store = (next: string[]) => onChange(next.length === 0 ? undefined : field.multiple ? next : next[0]);
   return (
     <div className="images">
@@ -320,15 +416,16 @@ function ImageInput({ field, value, disabled, onChange }: RowProps) {
         const url = images.urlFor(v);
         return (
           <figure key={`${v}-${i}`}>
-            {url ? <img src={url} alt="" /> : <div className="missing"><ImageOff size={20} /> Image not found</div>}
+            {url ? <SizedImage key={url} url={url} size={isVector(v) ? undefined : size} /> : <div className="missing"><ImageOff size={20} /> Image not found</div>}
             <figcaption title={v}>{v}</figcaption>
             <button className="ghost" aria-label={`Remove ${v}`} disabled={disabled} onClick={() => store(list.filter((_, n) => n !== i))}><X size={14} /></button>
           </figure>
         );
       })}
-      <button className="button" disabled={disabled} onClick={() => images.choose(({ value: v }) => store(field.multiple ? [...list, v] : [v]))}>
+      <button className="button" disabled={disabled} onClick={() => images.choose(({ value: v }) => store(field.multiple ? [...list, v] : [v]), false, size)}>
         <ImagePlus size={16} /> {list.length === 0 ? 'Choose an image' : field.multiple ? 'Add another' : 'Replace'}
       </button>
+      {size && list.length === 0 && <p className="hint">Size: {sizeText(size)}</p>}
     </div>
   );
 }

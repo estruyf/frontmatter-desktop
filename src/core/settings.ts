@@ -1,9 +1,12 @@
 // What is in frontmatter.json, what is wrong with it, and what may be changed from here.
 // Changes are made in its text (see jsonc.ts), so comments and order stay as they are.
 
-import { parse, type ParseError } from 'jsonc-parser';
+import { CARD } from './cards';
+import { align } from './diff';
+import { findNodeAtLocation, parse, type ParseError, parseTree, printParseErrorCode } from 'jsonc-parser';
 import { frameworks } from './frameworks';
-import { setAt } from './jsonc';
+import { IMAGE_RULES } from './imageRules';
+import { readJsonc, setAt } from './jsonc';
 import { renderSnippet } from './snippets';
 import type { ContentType, Field, Snippet } from './types';
 
@@ -12,18 +15,52 @@ export type Raw = Record<string, unknown>;
 export const TYPES = 'frontMatter.taxonomy.contentTypes';
 export const FOLDERS = 'frontMatter.content.pageFolders';
 export const SNIPPETS = 'frontMatter.content.snippets';
+export const SCRIPTS = 'frontMatter.custom.scripts';
+export const MEDIA_TYPES = 'frontMatter.media.contentTypes';
 export const SCHEMA = 'https://frontmatter.codes/frontmatter.schema.json';
 
 /** null when the text is not a JSON object. */
 export function readSettings(text: string): Raw | null {
+  const value = readJsonc(text);
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Raw) : null;
+}
+
+const WRONG: Record<string, string> = {
+  PropertyNameExpected: 'a name between double quotes should be here',
+  ValueExpected: 'a value should be here',
+  ColonExpected: 'a colon is missing',
+  CommaExpected: 'a comma is missing',
+  CloseBraceExpected: 'a } is missing',
+  CloseBracketExpected: 'a ] is missing',
+  EndOfFileExpected: 'there is something after the end',
+  UnexpectedEndOfString: 'a double quote is missing',
+  UnexpectedEndOfComment: 'the comment has no end',
+};
+/** The first thing that makes the text no settings file, in words. */
+export function whatIsBroken(text: string): { line: number; offset: number; text: string } | null {
+  if (readSettings(text)) {
+    return null;
+  }
   const errors: ParseError[] = [];
-  const value: unknown = parse(text, errors, { allowTrailingComma: true });
-  return errors.length === 0 && value && typeof value === 'object' && !Array.isArray(value) ? (value as Raw) : null;
+  parse(text, errors, { allowTrailingComma: true });
+  const first = errors.sort((a, b) => a.offset - b.offset)[0];
+  const offset = Math.min(first?.offset ?? 0, text.length);
+  return { line: text.slice(0, offset).split('\n').length, offset, text: first ? (WRONG[printParseErrorCode(first.error)] ?? 'this is not JSON') : 'the settings should be between { and }' };
+}
+/** Where a setting begins in the text. */
+export function placeOf(text: string, key: string): number | undefined {
+  const root = parseTree(text, [], { allowTrailingComma: true });
+  return root && findNodeAtLocation(root, [key])?.parent?.offset;
 }
 
 const list = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
 export const ownTypes = (raw: Raw) => list<ContentType>(raw[TYPES]);
 export const ownFolders = (raw: Raw) => list<Raw>(raw[FOLDERS]);
+export const ownScripts = (raw: Raw) => list<Raw>(raw[SCRIPTS]).filter((s) => s && typeof s === 'object');
+/** The file a setting is in: the main one first, then the last one it extends that has it. */
+export function originOf<T extends { raw: Raw }>([main, ...extended]: T[], key: string): T | undefined {
+  return main && main.raw[key] !== undefined ? main : [...extended].reverse().find((s) => s.raw[key] !== undefined);
+}
 export const ownSnippets = (raw: Raw) => (raw[SNIPPETS] && typeof raw[SNIPPETS] === 'object' ? (raw[SNIPPETS] as Record<string, Partial<Snippet>>) : {});
 
 export function snippetFrom(raw: Raw, name: string): Snippet {
@@ -32,18 +69,21 @@ export function snippetFrom(raw: Raw, name: string): Snippet {
   return { ...s, title: s.title || name, body: Array.isArray(body) ? body.join('\n') : typeof body === 'string' ? body : '', fields: list<Field>(s.fields) };
 }
 
-/** Rename a content type, also in the folders that use it. */
-export function renameType(text: string, index: number, to: string): string {
-  const raw = readSettings(text) ?? {};
-  const from = ownTypes(raw)[index]?.name;
+/** The places in the folders that name a content type. None when another one has that name. */
+export function usesOfType(raw: Raw, index: number): Array<[folder: number, at: number]> {
+  const types = ownTypes(raw);
+  const name = types[index]?.name;
+  if (!name || types.some((t, i) => i !== index && t.name === name)) {
+    return [];
+  }
+  return ownFolders(raw).flatMap((f, i) => list<string>(f.contentTypes).flatMap((n, j): Array<[number, number]> => (n === name ? [[i, j]] : [])));
+}
+
+/** Rename a content type, also in the folders that use it. `uses` are those from before the
+ *  first letter was typed: on its way, a name can be that of another content type. */
+export function renameType(text: string, index: number, to: string, uses = usesOfType(readSettings(text) ?? {}, index)): string {
   let next = setAt(text, [TYPES, index, 'name'], to);
-  ownFolders(raw).forEach((f, i) =>
-    list<string>(f.contentTypes).forEach((name, j) => {
-      if (name === from) {
-        next = setAt(next, [FOLDERS, i, 'contentTypes', j], to);
-      }
-    }),
-  );
+  uses.forEach(([i, j]) => (next = setAt(next, [FOLDERS, i, 'contentTypes', j], to)));
   return next;
 }
 
@@ -66,6 +106,9 @@ export interface Problem {
   text: string;
   /** Front Matter can't work with this, so it must be fixed before saving. */
   serious: boolean;
+  /** Something is not filled in yet, as in everything that was just added. Only worth
+   *  saying to who wants to save it like that. */
+  unfinished?: true;
 }
 
 /** What is wrong in the settings, in words. `known` are the content types from other files,
@@ -73,18 +116,19 @@ export interface Problem {
 export function findProblems(raw: Raw, known: string[], exists: (folder: string) => boolean): Problem[] {
   const out: Problem[] = [];
   const add = (serious: boolean, text: string) => out.push({ serious, text });
+  const missing = (text: string, serious = true) => out.push({ serious, text, unfinished: true });
   const types = ownTypes(raw);
   const names = types.map((t) => t.name);
   const twice = (all: string[]) => [...new Set(all.filter((n, i) => n && all.indexOf(n) !== i))];
   const checkFields = (fields: Field[], where: string) => {
     const real = fields.filter((f) => f.type !== 'divider' && f.type !== 'heading');
     if (real.some((f) => !f.name?.trim())) {
-      add(true, `${where} has a field without a name.`);
+      missing(`${where} has a field without a name.`);
     }
     twice(real.map((f) => f.name)).forEach((n) => add(true, `${where} has two fields named “${n}”.`));
     for (const f of real) {
       if (f.type === 'choice' && list(f.choices).length === 0) {
-        add(false, `“${f.title || f.name}” in ${where} has no choices yet.`);
+        missing(`“${f.title || f.name}” in ${where} has no choices yet.`, false);
       }
       if (f.type === 'fields') {
         checkFields(list(f.fields), `${where} → ${f.title || f.name}`);
@@ -100,9 +144,9 @@ export function findProblems(raw: Raw, known: string[], exists: (folder: string)
     }
   };
   if (names.some((n) => !n?.trim())) {
-    add(true, 'A content type has no name.');
+    missing('A page type has no name.');
   }
-  twice(names).forEach((n) => add(true, `There are two content types named “${n}”.`));
+  twice(names).forEach((n) => add(true, `There are two page types named “${n}”.`));
   types.forEach((t) => checkFields(list(t.fields), `“${t.name}”`));
   for (const name of Object.keys(ownSnippets(raw))) {
     try {
@@ -111,17 +155,32 @@ export function findProblems(raw: Raw, known: string[], exists: (folder: string)
       add(true, `The text of the snippet “${name}” has a placeholder that is not closed.`);
     }
   }
+  for (const t of list<Raw>(raw[MEDIA_TYPES])) {
+    const fields = list<Field>(t?.fields);
+    if (fields.some((f) => !f?.name?.trim())) {
+      missing(`“${String(t.name || 'Media')}” has a detail without a name.`);
+    }
+    twice(fields.map((f) => f?.name)).forEach((n) => add(true, `“${String(t.name || 'Media')}” has two details named “${n}”.`));
+  }
+  ownScripts(raw).forEach((s) => {
+    const [title, script] = [String(s.title ?? '').trim(), String(s.script ?? '').trim()];
+    if (!title && !script) {
+      missing('A script has no name and no file yet.');
+    } else if (!title || !script) {
+      missing(title ? `The script “${title}” has no file.` : `The script “${script}” has no name.`);
+    }
+  });
   for (const f of ownFolders(raw)) {
     const title = String(f.title || f.path || 'without a name');
     const path = plainPath(f.path);
     if (typeof f.path !== 'string' || !f.path.trim()) {
-      add(true, `The folder “${title}” has no path.`);
+      missing(f.title ? `The folder “${title}” has no path.` : 'A folder has no path yet.');
     } else if (!path.includes('*') && !path.includes('{{') && !exists(path)) {
       add(false, `The folder “${title}” (${path || '/'}) has no content yet.`);
     }
     list<string>(f.contentTypes)
       .filter((n) => ![...names, ...known, 'default'].includes(n))
-      .forEach((n) => add(false, `The folder “${title}” uses the content type “${n}”, which doesn’t exist.`));
+      .forEach((n) => add(false, `The folder “${title}” uses the page type “${n}”, which doesn’t exist.`));
   }
   return out;
 }
@@ -132,9 +191,10 @@ export const workspacePath = (path: string) => `[[workspace]]/${plainPath(path)}
 
 /** The settings that can be changed here. */
 const CHANGEABLE = new Set([
-  '$schema', TYPES, FOLDERS, SNIPPETS,
-  ...['content.publicFolder', 'content.autoUpdateDate', 'content.defaultFileType', 'content.draftField', 'framework.id', 'framework.startCommand', 'preview.host', 'preview.pathName',
-    'preview.trailingSlash', 'website.host', 'global.timezone', 'taxonomy.dateFormat', 'taxonomy.seoTitleLength', 'taxonomy.seoDescriptionLength', 'templates.prefix'].map((k) => `frontMatter.${k}`),
+  '$schema', TYPES, FOLDERS, SNIPPETS, MEDIA_TYPES,
+  ...['content.i18n', 'content.publicFolder', 'content.autoUpdateDate', 'content.defaultFileType', 'content.draftField', 'framework.id', 'framework.startCommand', 'preview.host', 'preview.pathName',
+    'preview.trailingSlash', 'website.host', 'global.timezone', 'taxonomy.dateFormat', 'taxonomy.seoTitleLength', 'taxonomy.seoDescriptionLength', 'templates.prefix', IMAGE_RULES,
+    CARD.title, CARD.description, CARD.date, CARD.state, CARD.tags].map((k) => `frontMatter.${k}`),
 ]);
 /** Parts of a content type that run something. */
 const RUNS = new Set(['postScript', 'actions', 'script', 'command', 'nodeBin']);
@@ -175,38 +235,7 @@ function commands(value: unknown): string[] {
 /** Lines that were removed and added, with where they are. */
 export function changedLines(before: string, after: string): Array<{ sign: '-' | '+' | ' '; text: string }> {
   const [a, b] = [before ? before.split('\n') : [], after.split('\n')];
-  let start = 0;
-  while (start < a.length && start < b.length && a[start] === b[start]) {
-    start++;
-  }
-  let end = 0;
-  while (end < a.length - start && end < b.length - start && a[a.length - 1 - end] === b[b.length - 1 - end]) {
-    end++;
-  }
-  const [x, y] = [a.slice(start, a.length - end), b.slice(start, b.length - end)];
-  const out: Array<{ sign: '-' | '+' | ' '; text: string }> = [];
-  if (x.length * y.length > 2_000_000) {
-    x.forEach((text) => out.push({ sign: '-', text }));
-    y.forEach((text) => out.push({ sign: '+', text }));
-    return out;
-  }
-  // Longest common part, from the back, so that reading it forwards is simple.
-  const long = Array.from({ length: x.length + 1 }, () => new Uint32Array(y.length + 1));
-  for (let i = x.length - 1; i >= 0; i--) {
-    for (let j = y.length - 1; j >= 0; j--) {
-      long[i][j] = x[i] === y[j] ? long[i + 1][j + 1] + 1 : Math.max(long[i + 1][j], long[i][j + 1]);
-    }
-  }
-  let [i, j] = [0, 0];
-  while (i < x.length || j < y.length) {
-    if (i < x.length && j < y.length && x[i] === y[j]) {
-      out.push({ sign: ' ', text: x[i++] });
-      j++;
-    } else if (j >= y.length || (i < x.length && long[i + 1][j] >= long[i][j + 1])) {
-      out.push({ sign: '-', text: x[i++] });
-    } else {
-      out.push({ sign: '+', text: y[j++] });
-    }
-  }
-  return out;
+  const steps = align(a, b) ?? [...a.map((text) => ({ sign: '-' as const, text })), ...b.map((text) => ({ sign: '+' as const, text }))];
+  const [first, last] = [steps.findIndex((s) => s.sign !== ' '), steps.findLastIndex((s) => s.sign !== ' ')];
+  return first < 0 ? [] : steps.slice(first, last + 1);
 }

@@ -1,10 +1,11 @@
-import { Play, RotateCw, Settings, Square } from 'lucide-react';
+import { Play, RotateCw, Settings, SlidersHorizontal, Square } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { PageFile, Site } from '../core/types';
 import { workspacePost } from './api';
 import type { PendingRun } from './App';
 import { summarise } from './ContentList';
 import { SiteFrame } from './SiteFrame';
+import { store, stored } from './site';
 import type { RunSettings, Workspace } from './workspace';
 
 interface Props {
@@ -17,6 +18,8 @@ interface Props {
 export function SiteView({ site, pages, workspace, onRun }: Props) {
   const { state, lines, status } = workspace;
   const [editing, setEditing] = useState(false);
+  /** What most people never need: scripts, the log and how it is started. */
+  const [details, setDetails] = useState(() => stored('site-details', false));
   const log = useRef<HTMLPreElement>(null);
   const count = lines.length;
   useEffect(() => {
@@ -25,39 +28,47 @@ export function SiteView({ site, pages, workspace, onRun }: Props) {
     if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 200) {
       el.scrollTop = el.scrollHeight;
     }
-  }, [count]);
+  }, [count, details]);
   const bulk = site.config.scripts.filter((s) => s.type === 'content' && s.bulk);
   const others = site.config.scripts.filter((s) => !bulk.includes(s));
 
   return (
-    <main className="list wide">
+    <main className="list wide site-view">
       <div className="list-head">
-        <h1>Site</h1>
-        <span className="grow" />
-        <button className="button" onClick={() => setEditing(true)}><Settings size={15} /> Start settings</button>
-        {state === 'running' && <button className="button" onClick={() => void workspace.restart()}><RotateCw size={15} /> Restart</button>}
-        {(state === 'running' || status?.server.state === 'starting') && <button className="button" onClick={() => void workspace.stop()}><Square size={15} /> Stop</button>}
-        {(state === 'running' || state === 'failed' || workspace.ready) && <button className="button" title="Download the site from GitHub again and start it" onClick={() => void workspace.open()}><Play size={15} /> Get the latest</button>}
+        <h1>Preview</h1>
+        <p className="hint grow">{state === 'running' ? 'Only you can see this. It runs on ' + (site.local ? 'this computer.' : 'a machine of your own.') : ''}</p>
+        {(state === 'running' || status?.server.state === 'starting') && <button className="button" onClick={() => void workspace.stop()}><Square size={15} aria-hidden /> Stop</button>}
+        <button className="button" aria-expanded={details} onClick={() => (setDetails(!details), store('site-details', !details))}><SlidersHorizontal size={15} aria-hidden /> Details</button>
       </div>
-      <div className="site">
-        <SiteFrame workspace={workspace} path="/" />
-        <aside className="fields">
-          {site.config.scripts.length > 0 && (
+      <div className={details || state === 'failed' ? 'site with-details' : 'site'}>
+        <SiteFrame local={!!site.local} workspace={workspace} path="/" />
+        {(details || state === 'failed') && (
+          <aside className="fields" aria-label="Details">
             <section>
-              <h2>Scripts</h2>
-              {bulk.map((s) => (
-                <button key={s.title} className="button" onClick={() => onRun({ script: s, targets: pages.map((p) => ({ path: p.path, data: summarise(p, site).data })) })}><Play size={14} /> {s.title}</button>
-              ))}
-              {others.length > 0 && <p className="hint">Also: {others.map((s) => s.title).join(', ')}. You find these at a page or an image.</p>}
+              <h2>Running the site</h2>
+              <div className="row wrap">
+                {state === 'running' && <button className="button" onClick={() => void workspace.restart()}><RotateCw size={15} aria-hidden /> Restart</button>}
+                {!site.local && (state === 'running' || state === 'failed' || workspace.ready) && <button className="button" title="Download the site from GitHub again and start it" onClick={() => void workspace.open()}><Play size={15} aria-hidden /> Get the latest</button>}
+                <button className="button" onClick={() => setEditing(true)}><Settings size={15} aria-hidden /> Start settings</button>
+              </div>
             </section>
-          )}
-          <section>
-            <h2>Log</h2>
-            {count === 0 ? <p className="hint">Nothing yet.</p> : (
-              <pre ref={log} className="log" tabIndex={0} aria-label="Log">{lines.map((l) => <span key={l.n}>{l.text}{'\n'}</span>)}</pre>
+            {site.config.scripts.length > 0 && (
+              <section>
+                <h2>Scripts</h2>
+                {bulk.map((s) => (
+                  <button key={s.title} className="button" onClick={() => onRun({ script: s, targets: pages.map((p) => ({ path: p.path, data: summarise(p, site).data })) })}><Play size={14} aria-hidden /> {s.title}</button>
+                ))}
+                {others.length > 0 && <p className="hint">Also: {others.map((s) => s.title).join(', ')}. You find these at a page or an image.</p>}
+              </section>
             )}
-          </section>
-        </aside>
+            <section>
+              <h2>What the site says while it runs</h2>
+              {count === 0 ? <p className="hint">Nothing yet.</p> : (
+                <pre ref={log} className="log" tabIndex={0} aria-label="Log">{lines.map((l) => <span key={l.n}>{l.text}{'\n'}</span>)}</pre>
+              )}
+            </section>
+          </aside>
+        )}
       </div>
       {editing && <SettingsDialog site={site} workspace={workspace} onClose={() => setEditing(false)} />}
     </main>

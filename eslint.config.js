@@ -6,7 +6,7 @@ import reactHooks from 'eslint-plugin-react-hooks';
 
 export default tseslint.config(
   {
-    ignores: ['dist/**', '.astro/**', '.workspaces/**', 'test/e2e/output/**', '.wrangler/**', 'node_modules/**', 'public/**'],
+    ignores: ['dist/**', 'dist-desktop/**', 'dist-mac/**', '.astro/**', '.workspaces/**', 'test/e2e/output/**', '.wrangler/**', 'node_modules/**', 'public/**'],
   },
   js.configs.recommended,
   tseslint.configs.recommended,

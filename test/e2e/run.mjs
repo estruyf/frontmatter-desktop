@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { createGitHub, serve } from './fake-github.mjs';
 import { startApp } from '../../scripts/app.mjs';
+import { onlySeen } from './seen.mjs';
 import { bigSite, files, newSite } from './site.mjs';
 
 const OUT = new URL('./output/', import.meta.url).pathname;
@@ -45,7 +46,7 @@ const paste = ({ page }, names) =>
   page.evaluate(([b64, all]) => {
     const data = new DataTransfer();
     all.forEach((n) => data.items.add(new File([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], n, { type: 'image/png' })));
-    document.querySelector('.cm-content').dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    document.querySelector('.tab-page:not([hidden]) .cm-content').dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
   }, [PNG.toString('base64'), names]);
 const append = async ({ page }, text) => {
   await page.locator('.cm-content').click();
@@ -53,37 +54,67 @@ const append = async ({ page }, text) => {
   await page.keyboard.type(text);
 };
 
-const tab = ({ page }, name) => page.getByRole('navigation', { name: 'Dashboards' }).getByRole('button', { name }).click();
+const tab = async ({ page }, name) => {
+  // In a narrow window it is behind a button.
+  const menu = page.getByRole('button', { name: 'Menu', exact: true });
+  if (await menu.isVisible()) {
+    await menu.click();
+  }
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name }).click();
+};
+/** What is not in the header of a page itself. */
+const more = async ({ page }, name) => {
+  await page.locator('.tab-page:not([hidden]) .page-more > summary').click();
+  await page.locator('.tab-page:not([hidden]) .page-more').getByRole('button', { name }).click();
+};
+const view = ({ page }, name) => page.locator('.tab-page:not([hidden])').getByRole('group', { name: 'View' }).getByRole('button', { name, exact: true }).click();
+/** Next to the text: how it reads, or the site itself. */
+const preview = async (t, name) => {
+  await view(t, 'With preview');
+  const which = t.page.getByRole('group', { name: 'Preview' }).getByRole('button', { name });
+  if (await which.count()) {
+    await which.click();
+  }
+};
+/** The list without anything left from before, with its filters in sight. */
+const filters = ({ page }) => page.getByRole('button', { name: 'Filter and sort' }).click();
+const details = async ({ page }) => {
+  const button = page.getByRole('button', { name: 'Details', exact: true });
+  if ((await button.getAttribute('aria-expanded')) !== 'true') {
+    await button.click();
+  }
+};
+const part = ({ page }, name) => page.getByRole('navigation', { name: 'Part of the settings' }).getByRole('button', { name }).click();
 /** The site as it is on GitHub now, and not as this browser remembers it. */
-const checked = ({ page }) => page.waitForFunction(() => document.querySelector('.views') && !document.querySelector('.checking'));
+const checked = ({ page }) => page.waitForFunction(() => document.querySelector('.sidebar') && !document.querySelector('.checking'));
 const openFolder = ({ page }, name) => page.getByRole('list', { name: 'Folders' }).getByRole('button', { name }).click();
 const status = ({ page }, name) => page.getByRole('group', { name: 'Status' }).getByRole('button', { name }).click();
 /** The titles in the list, in order. */
 const titles = ({ page }) => page.locator('.pages .page-title').allInnerTexts();
 const posts = (from, to) => Array.from({ length: from - to + 1 }, (_, i) => `Post number ${from - i}`);
 const openBig = async ({ page }) => {
-  await page.goto(new URL('/app?repo=demo/big-site', page.url()).href);
+  await page.goto(new URL('/app?repo=demo/big-site&view=content', page.url()).href);
+  await page.getByRole('button', { name: 'Cards', exact: true }).click();
   await page.locator('.pages li').first().waitFor();
 };
 const site = (page) => page.frameLocator('iframe[title="Your site"]');
 /** Start the site through the same requests the button makes, and wait until it runs. */
 const start = async (t) => {
-  await tab(t, 'Site').catch(() => t.page.getByRole('button', { name: 'All content' }).click().then(() => tab(t, 'Site')));
+  await tab(t, 'Preview');
   await t.page.getByRole('button', { name: 'Start the site' }).click();
   await t.page.locator('iframe').waitFor({ timeout: 20000 });
-  await tab(t, 'Content');
+  await tab(t, 'Pages');
 };
 const script = async ({ page }, name) => {
-  await page.locator('.menu summary').click();
-  await page.locator('.menu').getByRole('button', { name }).click();
+  await more({ page }, name);
 };
 
 const scenarios = {
   async 'local recovery: restore a new page with an upload, then discard it'(t) {
     const { page, github } = t;
     await page.getByRole('button', { name: 'New page' }).click();
-    await page.getByLabel('Title', { exact: true }).fill('Fresh soup');
-    await page.getByRole('dialog').getByRole('button', { name: 'Create' }).click();
+    await page.getByLabel('What is it called?').fill('Fresh soup');
+    await page.getByRole('dialog').getByRole('button', { name: 'Start writing' }).click();
     await append(t, 'Lunch.');
     await paste(t, ['soup.png']);
     await page.getByRole('button', { name: 'Plain image' }).click();
@@ -92,10 +123,10 @@ const scenarios = {
     page.once('dialog', (d) => d.accept());
     await page.reload();
     await page.getByRole('button', { name: 'Restore local edits' }).click();
-    await page.getByRole('button', { name: 'Preview', exact: true }).click();
+    await preview(t, 'How it reads');
     assert.equal(await page.locator('.preview img').evaluate((img) => img.decode().then(() => img.naturalWidth)), 1);
     page.once('dialog', (d) => d.accept());
-    await page.getByRole('button', { name: 'Discard', exact: true }).click();
+    await more(t, /^Throw away/);
     await page.getByRole('button', { name: 'New page' }).waitFor();
     await page.reload();
     await checked(t);
@@ -152,9 +183,9 @@ const scenarios = {
     await page.keyboard.press('ControlOrMeta+a');
     await page.keyboard.insertText(`# Start\n\n${'One two\n\n'.repeat(100)}## End\n\n\`\`\`\n# Not a heading\n\`\`\``);
     await page.getByText('202 words · 2 min read').waitFor();
-    const outline = page.getByLabel('Outline', { exact: true });
+    const outline = page.getByLabel('Jump to a heading');
     assert.equal(await outline.locator('option').count(), 3);
-    await page.getByLabel('Focus mode').click();
+    await view(t, 'Focus');
     assert.equal(await page.locator('.fields').isVisible(), false);
     assert.equal(await page.locator('.header').isVisible(), false);
     await outline.selectOption('0');
@@ -175,12 +206,8 @@ const scenarios = {
       await page.locator('.markdown').evaluate((el) => window.scrollTo(0, el.getBoundingClientRect().bottom + scrollY - innerHeight));
       await page.getByRole('button', { name: 'Bold', exact: true }).click({ trial: true });
       const top = await page.locator('.markdown-head').evaluate((el) => el.getBoundingClientRect().top);
-      const bottom = await page.locator(width > 900 ? '.editor-head' : '.header').evaluate((el) => el.getBoundingClientRect().bottom);
+      const bottom = await page.locator(width > 1100 ? '.editor-head' : '.header').evaluate((el) => el.getBoundingClientRect().bottom);
       assert.ok(Math.abs(top - bottom) < 1, `${top} vs ${bottom}`);
-      await page.getByRole('button', { name: 'Preview', exact: true }).click();
-      assert.equal(await page.getByRole('toolbar', { name: 'Formatting' }).count(), 0);
-      await page.waitForFunction((y) => document.querySelector('.markdown-head').getBoundingClientRect().top >= y - 1, bottom);
-      await page.getByRole('button', { name: 'Write', exact: true }).click();
     }
   },
 
@@ -191,12 +218,14 @@ const scenarios = {
     await text.click();
     await page.keyboard.press('ControlOrMeta+a');
     await page.keyboard.type('Loaf');
+    await page.getByLabel('Headings').click();
     await page.getByRole('button', { name: 'Heading 1', exact: true }).click();
     assert.equal(await text.innerText(), '# Loaf');
     for (const level of [2, 3, 4]) {
       await page.keyboard.press(`ControlOrMeta+Alt+${level}`);
       assert.equal(await text.innerText(), `${'#'.repeat(level)} Loaf`);
     }
+    await page.getByLabel('Headings').click();
     await page.getByRole('button', { name: 'Heading 4', exact: true }).click();
     for (const [key, prefix] of [['8', '- '], ['.', '> ']]) {
       await page.keyboard.press(`ControlOrMeta+Shift+${key}`);
@@ -234,7 +263,7 @@ const scenarios = {
       added: ['title: "Our loaf: step by step"', `lastmod: ${today()}`, 'draft: true', 'minutes: 50', 'Enjoy.'],
     });
     // The list shows the saved version, and saving again builds on it.
-    await t.page.getByRole('button', { name: 'All content' }).click();
+    await t.page.getByRole('button', { name: 'Pages', exact: true }).click();
     await t.page.getByRole('button', { name: /Our loaf: step by step/ }).click();
     await t.page.getByLabel('Title *').fill('Second');
     await save(t);
@@ -302,6 +331,7 @@ const scenarios = {
     await openLoaf(t);
     const title = page.getByLabel('Title *');
     const slug = page.getByLabel('Slug', { exact: true });
+    await page.getByText('Web address and other details').click();
     const generate = page.getByRole('button', { name: 'Generate slug' });
     await title.fill('');
     assert.ok(await generate.isDisabled());
@@ -327,7 +357,9 @@ const scenarios = {
     await page.keyboard.press('Enter');
     await page.getByLabel('Published on').fill('2026-12-24');
     await page.getByRole('switch', { name: 'Hide from search' }).check();
-    await page.getByText('This field can only be edited in VS Code').waitFor();
+    // A list of blocks has its own editor; looking at it changes nothing in the file.
+    await page.getByRole('group', { name: 'Ingredients', exact: true }).waitFor();
+    assert.equal(await page.getByText('This field can only be edited in VS Code').count(), 0);
     await page.getByLabel('Kind').selectOption('Story');
     assert.equal(await page.getByRole('spinbutton', { name: 'Baking time' }).count(), 0);
     await save(t);
@@ -393,12 +425,12 @@ const scenarios = {
   },
 
   async 'two tabs with an expired token share one renewal'(t) {
-    const other = await t.context.newPage();
+    const other = onlySeen(await t.context.newPage());
     await other.goto(t.page.url());
     t.github.expireTokens();
     await Promise.all([t.page, other].map(async (p) => {
       await p.reload();
-      await p.getByRole('heading', { name: 'Content' }).waitFor();
+      await p.getByRole('heading', { name: 'Pages', level: 1 }).waitFor();
     }));
   },
 
@@ -407,6 +439,7 @@ const scenarios = {
     await page.screenshot({ path: `${OUT}list.png` });
     assert.equal(await page.locator('.pages li').count(), 5);
     assert.match(await page.locator('.pages li').first().innerText(), /Our country loaf/);
+    await filters(t);
     await page.getByLabel('Folder').selectOption('Pages');
     assert.equal(await page.locator('.pages li').count(), 2);
     await page.getByRole('button', { name: /Terms/ }).click();
@@ -414,16 +447,17 @@ const scenarios = {
     await page.goBack();
     // The list is as it was.
     assert.equal(await page.locator('.pages li').count(), 2);
+    await filters(t);
     await page.getByLabel('Folder').selectOption('All folders');
-    await page.getByLabel('Search content').fill('starter');
+    await page.getByLabel('Search pages').fill('starter');
     assert.equal(await page.locator('.pages li').count(), 1);
-    await page.locator('.pages button').click();
+    await page.locator('.pages li > button').click();
     await append(t, ' More.');
     await page.goBack();
     await page.locator('.pages li', { hasText: 'Unsaved' }).waitFor();
     await page.goForward();
     await page.locator('.cm-content').getByText('More.').waitFor();
-    await page.getByRole('button', { name: 'Preview' }).click();
+    await preview(t, 'How it reads');
     await page.locator('.preview').getByText('More.').waitFor();
   },
 
@@ -452,22 +486,26 @@ const scenarios = {
   async 'settings: a new Astro site is set up from its collections'(t) {
     const { page, github } = t;
     const repo = github.others['new-site'];
-    await page.locator('.crumb').click();
+    await page.getByTitle('Choose another repository').click();
     await page.getByRole('button', { name: /new-site/ }).click();
     await page.getByRole('heading', { name: 'Set up new-site' }).waitFor();
-    await page.getByText('Astro was found in this repository').waitFor();
+    // What was found is filled in, on one page.
+    await page.getByRole('heading', { name: 'We looked at your site. Is this right?' }).waitFor();
+    await page.getByText('Astro was found in this repository.').waitFor();
     const folder = page.getByRole('checkbox', { name: /Guides/ });
     assert.equal(await folder.isChecked(), true);
     await page.getByText('Not possible in a form: ratings').waitFor();
     assert.equal(await page.getByRole('checkbox', { name: /Notes/ }).isChecked(), false);
-    assert.equal(await page.getByLabel('Folder with images').inputValue(), 'src/assets');
     await page.screenshot({ path: `${OUT}setup.png`, fullPage: true });
     // A folder that does not exist yet can be added, and typed with a slash at the end.
     await page.getByLabel('Another folder').pressSequentially('src/content/recipes/');
     await page.getByRole('button', { name: 'Add', exact: true }).click();
     await page.getByRole('checkbox', { name: /Recipes/ }).uncheck();
+    assert.equal(await page.getByLabel('Folder with images').inputValue(), 'src/assets');
     await page.getByRole('button', { name: 'Save frontmatter.json to main' }).click();
-    await page.getByRole('heading', { name: 'Content' }).waitFor();
+    await page.getByRole('heading', { name: 'What do you want to work on?' }).waitFor();
+    await tab(t, 'Pages');
+    await page.getByRole('heading', { name: 'Pages', level: 1 }).waitFor();
     assert.equal(await page.locator('.pages li').count(), 2);
     const [commit] = repo.history();
     assert.deepEqual([commit.message, commit.files], ['Set up Front Matter', ['frontmatter.json']]);
@@ -486,23 +524,30 @@ const scenarios = {
 
   async 'settings: change a content type, and the rest of the file stays'(t) {
     const { page, github } = t;
-    await tab(t, 'Settings');
+    await tab(t, 'Site settings');
+    await part(t, 'Page types');
     await page.getByRole('region', { name: 'post' }).waitFor();
     const saveButton = page.getByRole('button', { name: 'Save…' });
-    assert.equal(await saveButton.isDisabled(), true);
+    // There only when there is something to save.
+    assert.equal(await saveButton.count(), 0);
     // The preview shows the form as it is now.
     const preview = page.getByRole('complementary', { name: 'Example of the form' });
     await preview.getByLabel('Description *').waitFor();
     await page.getByRole('button', { name: 'Add a field' }).last().click();
+    // Only said to who wants to save it like that, and gone when it is right.
+    assert.equal(await page.getByRole('group', { name: 'Problems' }).count(), 0);
+    await saveButton.click();
     await page.getByText('has a field without a name').waitFor();
-    assert.equal(await saveButton.isDisabled(), true);
+    assert.equal(await page.getByRole('dialog').count(), 0);
     await page.locator('.field-form').getByLabel('Title', { exact: true }).pressSequentially('Oven temperature');
     assert.equal(await page.getByLabel('Name in the page').inputValue(), 'ovenTemperature');
+    await page.getByText('has a field without a name').waitFor({ state: 'detached' });
     await page.getByLabel('Type', { exact: true }).selectOption('number');
     await page.getByLabel('Highest').fill('300');
     await page.getByLabel('Show only when').selectOption('kind');
     assert.equal(await page.getByLabel('Value', { exact: true }).inputValue(), 'Recipe');
     // Only there when the kind is Recipe.
+    await page.getByRole('button', { name: 'Done', exact: true }).click();
     assert.equal(await preview.getByLabel('Oven temperature').count(), 0);
     await preview.getByLabel('Kind').selectOption('Recipe');
     await preview.getByLabel('Oven temperature').waitFor();
@@ -514,7 +559,7 @@ const scenarios = {
     await page.getByRole('button', { name: 'Move Description up' }).click();
     // Looking elsewhere does not lose anything.
     await tab(t, 'Media');
-    await tab(t, 'Settings');
+    await tab(t, 'Site settings');
     await saveButton.click();
     await page.getByRole('dialog').getByText('"News"').waitFor();
     await page.waitForTimeout(200);
@@ -529,7 +574,7 @@ const scenarios = {
     assert.ok(added.length < 20, `${added.length} lines`);
     assert.deepEqual(github.history()[0].files, ['frontmatter.json']);
     // The site uses it right away.
-    await tab(t, 'Content');
+    await tab(t, 'Pages');
     await openLoaf(t);
     await page.getByRole('spinbutton', { name: 'Oven temperature' }).fill('240');
     await save(t);
@@ -542,23 +587,24 @@ const scenarios = {
     github.push('content/pages/about.md', '---\ntitle: About\nrating: 5\nphoto: /images/loaf.svg\n---\n\nHello.');
     github.push('content/journal/typed.md', '---\ntitle: Typed\nfmContentType: post\n---\n\nHello.');
     await page.reload();
-    await tab(t, 'Settings');
-    await page.getByRole('list', { name: 'Content types' }).getByRole('button', { name: 'post' }).waitFor();
+    await tab(t, 'Site settings');
+    await part(t, 'Page types');
+    await page.getByRole('list', { name: 'Page types' }).getByRole('button', { name: 'post' }).waitFor();
     await page.getByRole('button', { name: 'Add', exact: true }).click();
     await page.getByRole('button', { name: /Start empty/ }).click();
-    await page.getByText('A content type has no name').waitFor();
+    assert.equal(await page.getByRole('group', { name: 'Problems' }).count(), 0);
     await page.getByLabel('Name', { exact: true }).fill('page');
-    await page.getByRole('button', { name: 'Folders' }).click();
+    await part(t, 'Folders');
     await page.getByRole('list', { name: 'Folders' }).getByRole('button', { name: 'Pages' }).click();
     await page.getByRole('checkbox', { name: 'page' }).check();
     // Fields its pages have, that the form has not.
-    await page.getByRole('button', { name: 'Content types' }).click();
-    await page.getByRole('list', { name: 'Content types' }).getByRole('button', { name: 'page' }).click();
+    await page.getByRole('button', { name: 'Page types' }).click();
+    await page.getByRole('list', { name: 'Page types' }).getByRole('button', { name: 'page' }).click();
     const missing = page.getByRole('group', { name: 'Also used in these pages' });
     await missing.getByRole('button', { name: 'Rating' }).click();
     await missing.getByRole('button', { name: 'Photo' }).click();
     // Renaming follows in the folder; a page that has the name in it is pointed out.
-    await page.getByRole('list', { name: 'Content types' }).getByRole('button', { name: 'post' }).click();
+    await page.getByRole('list', { name: 'Page types' }).getByRole('button', { name: 'post' }).click();
     await page.getByLabel('Name', { exact: true }).fill('story');
     await page.getByText('One page has “post” written in it').waitFor();
     await page.getByRole('button', { name: 'Save…' }).click();
@@ -571,7 +617,7 @@ const scenarios = {
     await page.getByRole('dialog').getByText('3 pages use it').waitFor();
     await page.getByRole('dialog').getByText('It is also taken off Journal').waitFor();
     await page.getByRole('button', { name: 'Delete', exact: true }).click();
-    assert.equal(await page.getByRole('list', { name: 'Content types' }).getByRole('button').count(), 1);
+    assert.equal(await page.getByRole('list', { name: 'Page types' }).getByRole('button').count(), 1);
     await page.getByRole('button', { name: 'Save…' }).click();
     await page.getByRole('button', { name: 'Save to main' }).click();
     await page.getByRole('dialog').waitFor({ state: 'detached' });
@@ -580,12 +626,12 @@ const scenarios = {
     assert.match(text, /\/\/ Shared with the VS Code extension/);
   },
 
-  async 'settings: folders, snippets and general'(t) {
+  async 'settings: folders and general'(t) {
     const { page, github } = t;
     github.push('content/recipes/rye.md', '---\ntitle: Rye bread\nhours: 12\n---\n\nSlow.');
     await page.reload();
-    await tab(t, 'Settings');
-    await page.getByRole('button', { name: 'Folders' }).click();
+    await tab(t, 'Site settings');
+    await part(t, 'Folders');
     // Found, with a content type from its pages.
     await page.getByRole('group', { name: 'Folders with pages' }).getByRole('button', { name: /content\/recipes/ }).click();
     const folder = page.getByRole('region', { name: 'Recipes' });
@@ -593,17 +639,8 @@ const scenarios = {
     await folder.getByLabel('Title').fill('Our recipes');
     await page.getByLabel('File names start with').selectOption('none');
     await page.screenshot({ path: `${OUT}settings-folders.png`, fullPage: true });
-    await page.getByRole('button', { name: 'Snippets' }).last().click();
-    await page.getByRole('button', { name: 'Add', exact: true }).click();
-    await page.getByLabel('Name', { exact: true }).fill('Tip');
-    await page.getByText('There already is a snippet with this name').waitFor();
-    await page.getByLabel('Name', { exact: true }).fill('Quote');
-    await page.getByLabel('Text', { exact: true }).fill('> [[&selection]]\n>\n> [[who');
-    await page.getByText('has a placeholder that is not closed').waitFor();
-    await page.getByLabel('Text', { exact: true }).fill('> [[&selection]]\n>\n> [[who]]');
-    await page.getByText('who: asked for as a line of text').waitFor();
-    await page.screenshot({ path: `${OUT}settings-snippets.png`, fullPage: true });
-    await page.getByRole('button', { name: 'General' }).click();
+    await tab(t, 'Site settings');
+    await part(t, 'Basics');
     await page.getByLabel('Address of the site').fill('https://bakery.example');
     await page.getByRole('switch', { name: 'Fill in the date of the last change' }).uncheck();
     await page.getByLabel('Length of a title').fill('50');
@@ -614,15 +651,35 @@ const scenarios = {
     await page.getByRole('status').filter({ hasText: 'Saved to main' }).waitFor();
     assert.equal(github.history()[0].message, 'Add recipes');
     const text = String(github.read('frontmatter.json'));
-    for (const part of [/"title": "Our recipes"/, /"filePrefix": ""/, /"Quote"/, /"frontMatter\.website\.host": "https:\/\/bakery\.example"/, /"frontMatter\.taxonomy\.seoTitleLength": 50/, /"name": "hours"/]) {
+    for (const part of [/"title": "Our recipes"/, /"filePrefix": ""/, /"frontMatter\.website\.host": "https:\/\/bakery\.example"/, /"frontMatter\.taxonomy\.seoTitleLength": 50/, /"name": "hours"/]) {
       assert.match(text, part);
     }
     assert.match(text, /"frontMatter\.content\.autoUpdateDate": false,\n/);
-    await tab(t, /^Snippets/);
-    await page.getByRole('button', { name: /Quote/ }).waitFor();
-    await tab(t, /^Content/);
+    await tab(t, /^Pages/);
     await page.getByRole('button', { name: /Rye bread/ }).click();
     await page.getByRole('spinbutton', { name: 'Hours' }).waitFor();
+  },
+
+  async 'languages: turned on, and a page to translate by hand'(t) {
+    const { page, github } = t;
+    await tab(t, 'Site settings');
+    await part(t, 'Languages');
+    const start = page.getByRole('region', { name: 'Write in more languages' });
+    await start.getByLabel('You write in').selectOption('English');
+    await start.getByLabel('Translate to').selectOption('Dutch');
+    await start.getByRole('button', { name: 'Turn on' }).click();
+    await page.getByRole('button', { name: 'Save…' }).click();
+    await page.getByRole('dialog', { name: 'Save the settings' }).getByRole('button', { name: /^Save to/ }).click();
+    await page.getByRole('region', { name: 'Unsaved settings' }).waitFor({ state: 'detached' });
+    assert.match(String(github.read('frontmatter.json')), /"locale": "nl"/);
+    await tab(t, 'Pages');
+    await page.locator('.pages > li').filter({ hasText: 'Our country loaf' }).getByRole('button', { name: 'Translate to Dutch' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Translate to Dutch' });
+    assert.equal(await dialog.getByRole('radio', { name: /AI/ }).count(), 0);
+    await dialog.getByRole('radio', { name: /empty text/ }).check();
+    await dialog.getByRole('button', { name: 'Start writing' }).click();
+    await page.getByLabel('Language: Dutch').waitFor();
+    assert.equal(await page.getByLabel('Title *').inputValue(), 'Our country loaf, step by step');
   },
 
   async 'settings: from other files are shown, and Front Matter’s own form can be taken over'(t) {
@@ -630,17 +687,19 @@ const scenarios = {
     github.push('config/shared.json', '{ "frontMatter.taxonomy.contentTypes": [{ "name": "shared", "fields": [{ "name": "title", "type": "string" }] }], "frontMatter.content.pageFolders": [{ "title": "Shared folder", "path": "[[workspace]]/content/journal" }] }');
     github.push('frontmatter.json', '{\n  "frontMatter.extends": ["./config/shared.json"]\n}\n');
     await page.reload();
-    await tab(t, 'Settings');
-    await page.getByText('This content type is in another settings file').waitFor();
+    await tab(t, 'Site settings');
+    await part(t, 'Page types');
+    await page.getByText('This page type is in another settings file').waitFor();
     assert.equal(await page.getByRole('button', { name: 'Delete…' }).count(), 0);
-    await page.getByRole('button', { name: 'Folders' }).click();
+    await part(t, 'Folders');
     await page.getByRole('main').getByText('Shared folder').waitFor();
     // Nothing anywhere: the built-in form.
     github.push('frontmatter.json', '{\n  // Nothing yet\n}\n');
     await page.reload();
+    await part(t, 'Page types');
     await page.getByRole('button', { name: 'Make it your own' }).click();
     await page.getByRole('button', { name: 'Delete Categories' }).click();
-    await page.getByRole('button', { name: 'Folders' }).click();
+    await part(t, 'Folders');
     await page.getByRole('group', { name: 'Folders with pages' }).getByRole('button', { name: /content\/journal/ }).click();
     await page.getByRole('button', { name: 'Save…' }).click();
     await page.getByRole('button', { name: 'Save to main' }).click();
@@ -649,20 +708,21 @@ const scenarios = {
     assert.match(text, /\/\/ Nothing yet/);
     assert.doesNotMatch(text, /categories/);
     assert.match(text, /"path": "\[\[workspace\]\]\/content\/journal"/);
-    await tab(t, /^Content/);
+    await tab(t, /^Pages/);
     assert.equal(await page.locator('.pages li').count(), 3);
   },
 
   async 'settings: on a phone and in the dark'(t) {
     const { page } = t;
-    await tab(t, 'Settings');
+    await tab(t, 'Site settings');
+    await part(t, 'Page types');
     await page.getByRole('button', { name: /Kind kind/ }).click();
     await page.setViewportSize({ width: 390, height: 844 });
     await page.emulateMedia({ colorScheme: 'dark' });
     const wide = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-    for (const name of ['Content types', 'Folders', 'Snippets', 'General']) {
-      await page.getByRole('group', { name: 'Part of the settings' }).getByRole('button', { name }).click();
-      if (name === 'Content types') {
+    for (const name of ['Page types', 'Folders', 'Basics', 'All settings']) {
+      await page.getByRole('navigation', { name: 'Part of the settings' }).getByRole('button', { name }).click();
+      if (name === 'Page types') {
         await page.screenshot({ path: `${OUT}settings-phone.png`, fullPage: true });
       }
       assert.equal(await wide(), 0, `${name} is wider than the screen`);
@@ -671,7 +731,8 @@ const scenarios = {
 
   async 'settings: someone else was first'(t) {
     const { page, github } = t;
-    await tab(t, 'Settings');
+    await tab(t, 'Site settings');
+    await part(t, 'Page types');
     await page.getByLabel('Name', { exact: true }).fill('story');
     github.push('frontmatter.json', files['frontmatter.json'].replace('"Journal"', '"Diary"'));
     await page.getByRole('button', { name: 'Save…' }).click();
@@ -729,6 +790,7 @@ const scenarios = {
     github.push('frontmatter.json', '{ "frontMatter.content.pageFolders": [{ "title": "Journal", "path": "[[workspace]]/content/journal" }, { "title": "News", "path": "[[workspace]]/shared/posts" }] }');
     await page.reload();
     await checked(t);
+    await filters(t);
     await page.getByLabel('Folder').selectOption('News');
     await page.getByRole('button', { name: /A second oven/ }).click();
     await append(t, ' At last.');
@@ -752,14 +814,14 @@ const scenarios = {
 
   async 'run the site: edits show before they are saved'(t) {
     const { page, github } = t;
-    await tab(t, 'Site');
+    await tab(t, 'Preview');
     await page.getByRole('button', { name: 'Start the site' }).click();
     await site(page).getByRole('heading', { name: 'The corner bakery' }).waitFor({ timeout: 20000 });
     await page.waitForTimeout(300);
     await page.screenshot({ path: `${OUT}site.png` });
-    await tab(t, 'Content');
+    await tab(t, 'Pages');
     await openLoaf(t);
-    await page.getByRole('group', { name: 'Side' }).getByRole('button', { name: 'Site' }).click();
+    await preview(t, 'Your site');
     await site(page).getByRole('heading', { name: 'Our country loaf, step by step' }).waitFor();
     await append(t, ' Straight from the oven.');
     await site(page).getByText('Straight from the oven.').waitFor();
@@ -771,10 +833,10 @@ const scenarios = {
     assert.notEqual(src.hostname, new URL(t.url).hostname);
     assert.equal(github.history().length, 1);
     page.once('dialog', (d) => d.accept());
-    await page.getByRole('button', { name: 'Discard' }).click();
+    await more(t, /^(Discard|Throw away)/);
     await site(page).getByText('in a closed pot').waitFor();
     await site(page).getByText('Straight from the oven.').waitFor({ state: 'detached' });
-    await page.getByRole('button', { name: /Site running/ }).click();
+    await tab(t, 'Preview');
     await page.getByRole('button', { name: 'Stop' }).click();
     await page.getByRole('button', { name: 'Start the site' }).waitFor();
   },
@@ -783,19 +845,20 @@ const scenarios = {
     const { page, github } = t;
     await openLoaf(t);
     await page.screenshot({ path: `${OUT}start-from-post.png` });
-    await page.getByRole('button', { name: 'Start site' }).click();
+    await preview(t, 'Your site');
+    await page.getByRole('button', { name: 'Start the site' }).click();
     await site(page).getByRole('heading', { name: 'Our country loaf, step by step' }).waitFor({ timeout: 20000 });
-    await page.getByRole('group', { name: 'Side' }).getByRole('button', { name: 'Fields' }).click();
-    assert.equal(await page.getByRole('button', { name: 'Start site' }).count(), 0, 'it already runs');
-    await page.getByRole('button', { name: /Site running/ }).click();
+    await view(t, 'Write');
+    await tab(t, 'Preview');
     await page.getByRole('button', { name: 'Stop' }).click();
     await page.getByRole('button', { name: 'Start the site' }).waitFor();
-    await tab(t, 'Content');
+    await tab(t, 'Pages');
     await page.getByRole('button', { name: 'New page' }).click();
-    await page.getByLabel('Title', { exact: true }).fill('Fresh today');
-    await page.getByRole('dialog').getByRole('button', { name: 'Create' }).click();
+    await page.getByLabel('What is it called?').fill('Fresh today');
+    await page.getByRole('dialog').getByRole('button', { name: 'Start writing' }).click();
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.getByRole('button', { name: 'Start site' }).click();
+    await preview(t, 'Your site');
+    await page.getByRole('button', { name: 'Start the site' }).click();
     await site(page).getByRole('heading', { name: 'Fresh today' }).waitFor({ timeout: 20000 });
     await page.waitForTimeout(300);
     await page.screenshot({ path: `${OUT}start-phone.png` });
@@ -838,7 +901,8 @@ const scenarios = {
     github.push('public/images/photo.png', PNG);
     await page.reload();
     await start(t);
-    await tab(t, 'Site');
+    await tab(t, 'Preview');
+    await details(t);
     await page.getByRole('button', { name: 'Count all words' }).click();
     const text = await page.getByRole('dialog').locator('.result').innerText();
     assert.match(text, /country-loaf\.md: \d+ words/);
@@ -867,15 +931,16 @@ const scenarios = {
     await start(t);
     await openLoaf(t);
     await append(t, ' Mine.');
-    await page.getByRole('button', { name: 'All content' }).click();
-    await tab(t, 'Site');
+    await page.getByRole('button', { name: 'Pages', exact: true }).click();
+    await tab(t, 'Preview');
+    await details(t);
     await page.getByRole('button', { name: 'Count all words' }).click();
     await page.getByText(`still unsaved: ${LOAF}.`).waitFor();
     await page.getByRole('dialog').getByRole('button', { name: 'Commit to main' }).click();
     await page.getByRole('dialog').waitFor({ state: 'detached' });
     assert.match(String(github.read('content/pages/about.md')), /Signed/);
     assert.equal(String(github.read(LOAF)), files[LOAF]);
-    await tab(t, 'Content');
+    await tab(t, 'Pages');
     await openLoaf(t);
     await page.locator('.cm-content').getByText('Mine.').waitFor();
     await page.locator('.cm-content').getByText('Signed.').waitFor();
@@ -890,8 +955,9 @@ const scenarios = {
     await page.getByText('exit code 1').waitFor();
     await page.getByRole('dialog').getByText('no oven').waitFor();
     await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click();
-    await page.getByRole('button', { name: 'All content' }).click();
-    await tab(t, 'Site');
+    await page.getByRole('button', { name: 'Pages', exact: true }).click();
+    await tab(t, 'Preview');
+    await details(t);
     await page.getByRole('button', { name: 'Start settings' }).click();
     await page.getByLabel('Start command').fill('node nothing-here.mjs');
     await page.getByRole('button', { name: 'Save', exact: true }).click();
@@ -903,7 +969,8 @@ const scenarios = {
   async 'variables reach the site, and the browser only keeps them encrypted'(t) {
     const { page, github } = t;
     github.push('scripts/count.mjs', "console.log('key=' + process.env.OVEN_KEY + ' github=' + Object.entries(process.env).some(([k, v]) => /ghu_|not-a-secret/.test(k + v)));\n");
-    await tab(t, 'Site');
+    await tab(t, 'Preview');
+    await details(t);
     await page.getByRole('button', { name: 'Start settings' }).click();
     await page.getByLabel('Variables').fill('# comment\nOVEN_KEY="very hot"');
     await page.getByRole('button', { name: 'Save', exact: true }).click();
@@ -912,7 +979,8 @@ const scenarios = {
     assert.match(kept, /OVEN_KEY/);
     assert.ok(!kept.includes('very hot'));
     await start(t);
-    await tab(t, 'Site');
+    await tab(t, 'Preview');
+    await details(t);
     await page.getByRole('button', { name: 'Count all words' }).click();
     await page.getByRole('dialog').getByText('key=very hot github=false').waitFor();
   },
@@ -921,20 +989,20 @@ const scenarios = {
     const { page, github } = t;
     const create = async (title) => {
       await page.getByRole('button', { name: 'New page' }).click();
-      await page.getByLabel('Title', { exact: true }).fill(title);
+      await page.getByLabel('What is it called?').fill(title);
       return page.getByRole('dialog');
     };
     let dialog = await create('Our country-loaf');
     await dialog.getByText('content/journal/our-country-loaf.md').waitFor();
-    await dialog.getByLabel('Title').fill('Country loaf');
+    await dialog.getByLabel('What is it called?').fill('Country loaf');
     await dialog.getByText('There already is a page with this name.').waitFor();
-    assert.equal(await dialog.getByRole('button', { name: 'Create' }).isDisabled(), true);
-    await dialog.getByLabel('Title').fill('Rye: a love story');
+    assert.equal(await dialog.getByRole('button', { name: 'Start writing' }).isDisabled(), true);
+    await dialog.getByLabel('What is it called?').fill('Rye: a love story');
     await page.screenshot({ path: `${OUT}new-page.png` });
-    await dialog.getByRole('button', { name: 'Create' }).click();
+    await dialog.getByRole('button', { name: 'Start writing' }).click();
     await page.getByLabel('Description *').fill('It took years.');
     await append(t, 'It began with a **mistake**.');
-    await page.getByRole('button', { name: 'All content' }).click();
+    await page.getByRole('button', { name: 'Pages', exact: true }).click();
     await page.locator('.pages li', { hasText: 'Rye: a love story' }).getByText('Unsaved').waitFor();
     assert.equal(github.history().length, 1);
     await page.getByRole('button', { name: /Rye: a love story/ }).click();
@@ -944,21 +1012,21 @@ const scenarios = {
     assert.equal(github.history()[0].message, 'Add “Rye: a love story”');
     assert.deepEqual(github.history()[0].files, [path]);
     assert.match(String(github.read(path)), /^---\ntitle: "?Rye: a love story"?\ndescription: "?It took years\."?\n[^]*draft: true\n[^]*---\n\nIt began with a \*\*mistake\*\*\.\n?$/);
-    await page.getByRole('button', { name: 'All content' }).click();
+    await page.getByRole('button', { name: 'Pages', exact: true }).click();
     dialog = await create('Never mind');
-    await dialog.getByRole('button', { name: 'Create' }).click();
+    await dialog.getByRole('button', { name: 'Start writing' }).click();
     page.once('dialog', (d) => d.accept());
-    await page.getByRole('button', { name: 'Discard' }).click();
-    await page.getByRole('heading', { name: 'Content' }).waitFor();
+    await more(t, /^(Discard|Throw away)/);
+    await page.getByRole('heading', { name: 'Pages', level: 1 }).waitFor();
     assert.equal(await page.getByRole('button', { name: /Never mind/ }).count(), 0);
     assert.equal(github.history().length, 2);
   },
 
   async 'delete a page'(t) {
     await openLoaf(t);
-    await t.page.getByRole('button', { name: 'Delete page' }).click();
+    await more(t, /^Delete page/);
     await t.page.getByRole('button', { name: 'Delete from main' }).click();
-    await t.page.getByRole('heading', { name: 'Content' }).waitFor();
+    await t.page.getByRole('heading', { name: 'Pages', level: 1 }).waitFor();
     assert.equal(await t.page.locator('.pages li').count(), 4);
     assert.equal(t.github.read(LOAF), undefined);
     assert.deepEqual(t.github.history()[0].files, [LOAF]);
@@ -1048,12 +1116,12 @@ const scenarios = {
     await page.getByText('This folder is empty.').waitFor();
     await page.getByRole('navigation', { name: 'Folder' }).getByRole('button', { name: 'images' }).click();
     await openFolder(t, /^Ete-2026 Empty$/);
-    await tab(t, 'Content');
+    await tab(t, 'Pages');
     await openLoaf(t);
     await page.getByRole('button', { name: 'Replace' }).click();
     assert.ok((await page.getByRole('dialog').locator('select option').allInnerTexts()).includes('public/images/Ete-2026'));
     await page.keyboard.press('Escape');
-    await page.getByRole('button', { name: 'All content' }).click();
+    await page.getByRole('button', { name: 'Pages', exact: true }).click();
 
     await tab(t, 'Media');
     await openFolder(t, /^images/);
@@ -1073,7 +1141,7 @@ const scenarios = {
 
   async 'data: JSON and YAML, with only the changed lines'(t) {
     const { page, github } = t;
-    await tab(t, 'Data');
+    await tab(t, 'Site data');
     await page.getByRole('button', { name: 'Saturday' }).click();
     await page.getByLabel('Closes at').fill('17:00');
     await page.screenshot({ path: `${OUT}data.png` });
@@ -1087,7 +1155,7 @@ const scenarios = {
     await page.getByLabel('Role').selectOption('Shop');
     await page.getByRole('button', { name: 'Add' }).first().click();
     await page.getByLabel('Name').fill('Sam');
-    await page.getByRole('button', { name: 'Move up' }).click();
+    await page.getByRole('button', { name: 'Move entry up' }).click();
     await page.getByRole('button', { name: 'Commit to main' }).click();
     await saved(t);
     assert.equal(String(github.read('data/team/bakers.yml')), '# Newest first\n- name: Ada\n  role: Baker # nights\n- name: Sam\n- name: Noor\n  role: Shop\n');
@@ -1098,12 +1166,28 @@ const scenarios = {
     assert.equal(await page.getByLabel('Name').inputValue(), 'Samuel');
   },
 
+  async 'snippets: made with a button, saved to GitHub'(t) {
+    const { page, github } = t;
+    await tab(t, 'Snippets');
+    await page.getByRole('button', { name: 'New snippet' }).click();
+    await page.getByRole('button', { name: /^Quote/ }).click();
+    await page.getByRole('complementary', { name: 'Try it' }).getByLabel('Who said it').fill('Ada');
+    await page.getByRole('complementary', { name: 'Try it' }).locator('blockquote').getByText('Ada').waitFor();
+    await page.screenshot({ path: `${OUT}snippet-build-web.png`, fullPage: true });
+    await page.getByRole('button', { name: 'Save to main' }).click();
+    await page.getByRole('status').filter({ hasText: '“Quote” is saved' }).waitFor();
+    assert.equal(github.history()[0].message, 'Add the snippet Quote');
+    assert.deepEqual(github.history()[0].files, ['frontmatter.json']);
+    assert.match(String(github.read('frontmatter.json')), /"Quote": \{\n[\s\S]*"> \[\[&selection\]\]"/);
+    await page.getByRole('button', { name: 'Change Quote' }).waitFor();
+  },
+
   async 'snippets: fill in and insert'(t) {
     const { page } = t;
     await tab(t, 'Snippets');
     await page.getByRole('button', { name: /^Tip/ }).waitFor();
     await page.screenshot({ path: `${OUT}snippets.png` });
-    await tab(t, 'Content');
+    await tab(t, 'Pages');
     await openLoaf(t);
     await append(t, '\nUse *cold* water');
     await page.keyboard.press('Shift+Home');
@@ -1167,7 +1251,7 @@ const scenarios = {
     assert.equal(await dialog.getByRole('button', { name: /oven\.mp4/ }).count(), 0);
     await page.keyboard.press('Escape');
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
-    await page.getByRole('button', { name: 'All content' }).click();
+    await page.getByRole('button', { name: 'Pages', exact: true }).click();
     await tab(t, 'Media');
     await openFolder(t, /^videos/);
     await page.getByRole('button', { name: 'oven.mp4' }).click();
@@ -1178,21 +1262,19 @@ const scenarios = {
 
   async 'publish several: two pages in one commit, from the header'(t) {
     const { page, github } = t;
-    const button = page.getByRole('banner').getByRole('button', { name: /^Publish \d/ });
+    const button = page.getByRole('region', { name: 'Your site online' }).getByRole('button', { name: 'Review and publish' });
     assert.equal(await button.count(), 0);
     await openLoaf(t);
     await page.getByLabel('Title *').fill('Loaf two');
-    // The open page has its own button, so one is enough.
-    assert.equal(await button.isVisible(), false);
-    await page.getByRole('button', { name: 'All content' }).click();
-    assert.equal(await button.textContent(), ' Publish 1 change');
+    await page.getByRole('button', { name: 'Pages', exact: true }).click();
+    await page.getByRole('region', { name: 'Your site online' }).getByText('1 change not online yet').waitFor();
     await page.getByRole('button', { name: /Keeping a starter/ }).click();
     await append(t, ' Really.');
     await paste(t, ['jar.png']);
     await page.getByRole('button', { name: 'Plain image' }).click();
     await page.getByRole('button', { name: 'Insert', exact: true }).click();
-    assert.equal(await button.textContent(), ' Publish 2 changes');
-    await page.getByRole('button', { name: 'All content' }).click();
+    await page.getByRole('region', { name: 'Your site online' }).getByText('2 changes not online yet').waitFor();
+    await page.getByRole('button', { name: 'Pages', exact: true }).click();
     await tab(t, 'Media');
     await button.click();
     const dialog = page.getByRole('dialog', { name: 'Publish changes' });
@@ -1207,7 +1289,7 @@ const scenarios = {
     // Like publishing one: the date of the last change is filled in.
     assert.deepEqual(lines(files[LOAF], github.read(LOAF)), { gone: ['title: "Our country loaf, step by step"', 'lastmod: 2026-11-18'], added: ['title: "Loaf two"', `lastmod: ${today()}`] });
     assert.equal(await button.count(), 0);
-    await tab(t, /^Content/);
+    await tab(t, /^Pages/);
     assert.equal(await page.getByText('Unsaved', { exact: true }).count(), 0);
     await page.getByRole('button', { name: /Loaf two/ }).click();
     assert.equal(await page.getByRole('button', { name: 'Publish…' }).isDisabled(), true);
@@ -1216,10 +1298,10 @@ const scenarios = {
   async 'publish several: someone else was first, all or nothing'(t) {
     const { page, github } = t;
     const STARTER = 'content/journal/keeping-a-starter.md';
-    const button = page.getByRole('banner').getByRole('button', { name: /^Publish \d/ });
+    const button = page.getByRole('region', { name: 'Your site online' }).getByRole('button', { name: 'Review and publish' });
     await openLoaf(t);
     await page.getByLabel('Title *').fill('Mine');
-    await page.getByRole('button', { name: 'All content' }).click();
+    await page.getByRole('button', { name: 'Pages', exact: true }).click();
     await page.getByRole('button', { name: /Keeping a starter/ }).click();
     await page.getByLabel('Title *').fill('Starter care');
     github.push(LOAF, files[LOAF].replace('Our country loaf, step by step', 'Theirs'));
@@ -1250,15 +1332,15 @@ const scenarios = {
     await openLoaf(t);
     await page.getByLabel('Title *').fill('From a draft');
     await saveDraft(t);
-    await page.getByRole('button', { name: 'All content' }).click();
+    await page.getByRole('button', { name: 'Pages', exact: true }).click();
     await page.getByRole('button', { name: 'New page' }).click();
-    await page.getByLabel('Title', { exact: true }).fill('Winter menu');
-    await page.getByRole('dialog').getByRole('button', { name: 'Create' }).click();
+    await page.getByLabel('What is it called?').fill('Winter menu');
+    await page.getByRole('dialog').getByRole('button', { name: 'Start writing' }).click();
     await append(t, 'Soup.');
     await saveDraft(t);
-    await page.getByRole('button', { name: 'All content' }).click();
+    await page.getByRole('button', { name: 'Pages', exact: true }).click();
     await page.reload();
-    await page.getByRole('banner').getByRole('button', { name: 'Publish 2 changes' }).click();
+    await page.getByRole('region', { name: 'Your site online' }).getByRole('button', { name: 'Review and publish' }).click();
     const dialog = page.getByRole('dialog', { name: 'Publish changes' });
     assert.equal(await dialog.getByRole('button', { name: 'Publish 0 pages' }).isDisabled(), true);
     await dialog.getByRole('checkbox', { name: /Winter menu/ }).check();
@@ -1282,12 +1364,12 @@ const scenarios = {
     await page.reload();
     await page.getByRole('button', { name: /A second oven/ }).click();
     await append(t, ' At last.');
-    await page.getByRole('button', { name: 'All content' }).click();
+    await page.getByRole('button', { name: 'Pages', exact: true }).click();
     await page.getByRole('button', { name: /Keeping a starter/ }).click();
     await append(t, ' Yes.');
     const before = [github.history().length, content.history().length];
     github.push('content/journal/keeping-a-starter.md', files['content/journal/keeping-a-starter.md'].replace('five weeks', 'six weeks'));
-    const button = page.getByRole('banner').getByRole('button', { name: 'Publish 2 changes' });
+    const button = page.getByRole('region', { name: 'Your site online' }).getByRole('button', { name: 'Review and publish' });
     const dialog = page.getByRole('dialog', { name: 'Publish changes' });
     await button.click();
     await dialog.getByRole('button', { name: 'Publish 2 pages' }).click();
@@ -1330,26 +1412,48 @@ const scenarios = {
       await page.waitForFunction(() => scrollY > 100);
     };
     await page.setViewportSize({ width: 1360, height: 500 });
-    await scroll();
-    assert.equal((await box('.header'))[0], 0);
-    await page.evaluate(() => scrollTo(0, 0));
     await openLoaf(t);
     await scroll();
     const [top, bottom] = await box('.header');
     assert.equal(top, 0);
     // The title and buttons of the page come right below it.
     assert.equal((await box('.editor-head'))[0], bottom);
-    await page.setViewportSize({ width: 1360, height: 860 });
+    // The toolbar of the text stays right below that.
+    const frame = async () => {
+      const [head, bar] = [await box('.editor-head'), await box('.markdown-head')];
+      return { under: head[1] - bar[0] };
+    };
+    await page.evaluate(() => scrollTo(0, 0));
+    const atRest = await frame();
     await page.evaluate(() => scrollTo(0, 150));
+    assert.equal(await page.evaluate(() => scrollY), 150);
+    const pinned = await frame();
+    assert.ok(Math.abs(pinned.under) <= 1 && Math.abs(atRest.under) <= 1, JSON.stringify({ atRest, pinned }));
     await page.screenshot({ path: `${OUT}header.png` });
+    // The fields next to the text scroll on their own: neither one moves the other.
+    const fields = page.locator('.side-body:visible');
+    const side = await box('.panes > .fields');
+    assert.ok(side[1] <= 500, 'the panel fits in the window');
+    await fields.hover();
+    await page.mouse.wheel(0, 300);
+    await page.waitForFunction(() => document.querySelector('.side-body:not([hidden])').scrollTop > 100);
+    assert.equal(await page.evaluate(() => scrollY), 150);
+    assert.deepEqual(await box('.panes > .fields'), side);
+    // Also at the very end of the page.
+    await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+    await page.waitForFunction(() => scrollY > 150 && innerHeight + scrollY >= document.documentElement.scrollHeight - 1);
+    assert.deepEqual(await box('.panes > .fields'), side);
+    const inner = await fields.evaluate((e) => e.scrollTop);
+    await page.evaluate(() => scrollTo(0, 0));
+    assert.equal(await fields.evaluate((e) => e.scrollTop), inner);
     // On a phone only the header stays, with the button to publish in it.
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByLabel('Title *').fill('Small');
     await scroll();
-    assert.equal((await box('.header'))[0], 0);
+    assert.equal((await box('.topbar'))[0], 0);
     await page.screenshot({ path: `${OUT}header-phone.png` });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth) <= 0, true);
-    await page.getByRole('banner').getByRole('button', { name: 'Publish 1 change' }).click();
+    await page.getByRole('button', { name: 'Publish 1 change' }).click();
     await page.getByRole('dialog', { name: 'Publish changes' }).getByRole('button', { name: 'Publish 1 page' }).click();
     await page.getByRole('dialog').waitFor({ state: 'detached' });
     assert.match(String(t.github.read(LOAF)), /title: "?Small/);
@@ -1391,15 +1495,15 @@ const scenarios = {
     await reopen(t);
     assert.equal(await page.getByLabel('Title *').inputValue(), 'Not yet');
     await page.getByRole('status').filter({ hasText: 'Draft, not published yet' }).waitFor();
-    await page.getByRole('button', { name: 'All content' }).click();
-    await status(t, /^Unpublished changes 1$/);
+    await page.getByRole('button', { name: 'Pages', exact: true }).click();
+    await status(t, /^Not online yet 1$/);
     await page.locator('.pages li', { hasText: 'Unpublished changes' }).waitFor();
     assert.equal(await page.locator('.pages li').count(), 1);
     await page.screenshot({ path: `${OUT}draft-list.png` });
     await openLoaf(t);
     await page.getByLabel('Title *').fill('Almost');
     page.once('dialog', (d) => d.accept());
-    await page.getByRole('button', { name: 'Discard' }).click();
+    await more(t, /^(Discard|Throw away)/);
     await page.waitForFunction(() => document.querySelector('h1')?.textContent === 'Not yet');
     await page.getByLabel('Title *').fill('Now');
     await saveDraft(t);
@@ -1420,11 +1524,11 @@ const scenarios = {
   async 'draft: a new page, only listed as a draft until it is published'(t) {
     const { page, github } = t;
     await page.getByRole('button', { name: 'New page' }).click();
-    await page.getByLabel('Title', { exact: true }).fill('Winter menu');
-    await page.getByRole('dialog').getByRole('button', { name: 'Create' }).click();
+    await page.getByLabel('What is it called?').fill('Winter menu');
+    await page.getByRole('dialog').getByRole('button', { name: 'Start writing' }).click();
     await append(t, 'Soup.');
     await saveDraft(t);
-    await page.getByRole('button', { name: 'All content' }).click();
+    await page.getByRole('button', { name: 'Pages', exact: true }).click();
     await page.reload();
     await page.locator('.pages li', { hasText: 'Winter menu' }).getByText('Unpublished changes').waitFor();
     await page.getByRole('button', { name: /Winter menu/ }).click();
@@ -1436,14 +1540,14 @@ const scenarios = {
     assert.match(String(github.read('content/journal/winter-menu.md')), /Soup\. And bread\./);
     assert.deepEqual(github.drafts(), []);
     // And one that never gets there.
-    await page.getByRole('button', { name: 'All content' }).click();
+    await page.getByRole('button', { name: 'Pages', exact: true }).click();
     await page.getByRole('button', { name: 'New page' }).click();
-    await page.getByLabel('Title', { exact: true }).fill('Never mind');
-    await page.getByRole('dialog').getByRole('button', { name: 'Create' }).click();
+    await page.getByLabel('What is it called?').fill('Never mind');
+    await page.getByRole('dialog').getByRole('button', { name: 'Start writing' }).click();
     await saveDraft(t);
-    await page.getByRole('button', { name: 'Delete draft' }).click();
+    await more(t, /^Delete draft/);
     await page.getByRole('dialog').getByRole('button', { name: 'Delete draft' }).click();
-    await page.getByRole('heading', { name: 'Content' }).waitFor();
+    await page.getByRole('heading', { name: 'Pages', level: 1 }).waitFor();
     assert.equal(await page.getByRole('button', { name: /Never mind/ }).count(), 0);
     assert.deepEqual(github.drafts(), []);
   },
@@ -1474,7 +1578,7 @@ const scenarios = {
   async 'draft: someone saved a newer one, you choose'(t) {
     const { page, github, context } = t;
     await openLoaf(t);
-    const other = await context.newPage();
+    const other = onlySeen(await context.newPage());
     await other.goto(page.url());
     await other.getByLabel('Title *').fill('From the other tab');
     await saveDraft({ page: other });
@@ -1538,9 +1642,9 @@ const scenarios = {
     await openLoaf(t);
     await page.getByLabel('Title *').fill('Mine');
     await saveDraft(t);
-    await page.getByRole('button', { name: 'Delete page' }).click();
+    await more(t, /^Delete page/);
     await page.getByRole('button', { name: 'Delete from main' }).click();
-    await page.getByRole('heading', { name: 'Content' }).waitFor();
+    await page.getByRole('heading', { name: 'Pages', level: 1 }).waitFor();
     assert.deepEqual(github.drafts(), []);
     assert.equal(await page.locator('.pages li').count(), 4);
   },
@@ -1550,6 +1654,13 @@ const scenarios = {
     await openBig(t);
     assert.deepEqual(await titles(t), posts(130, 107));
     await page.screenshot({ path: `${OUT}dashboard.png` });
+    // Files are only renamed, moved and deleted from the list in the desktop app.
+    await page.getByRole('button', { name: 'Actions', exact: true }).first().click();
+    const actions = page.locator('.page-menu');
+    await actions.getByRole('button', { name: 'Open', exact: true }).waitFor();
+    assert.equal(await actions.getByRole('button', { name: /Rename|Move|Delete|Pin/ }).count(), 0);
+    await page.keyboard.press('Escape');
+    await actions.waitFor({ state: 'detached' });
     const pager = page.getByRole('navigation', { name: 'Pages of the list' });
     await pager.getByText('1–24 of 130').waitFor();
     assert.equal(await pager.getByRole('button', { name: 'Previous page' }).isDisabled(), true);
@@ -1564,31 +1675,34 @@ const scenarios = {
     await pager.getByText('25–48 of 130').waitFor();
 
     // A search starts at the first page, and survives opening a post and reloading.
-    await page.getByLabel('Search content').pressSequentially('number even');
+    await page.getByLabel('Search pages').pressSequentially('number even');
     await pager.getByText('1–24 of 65').waitFor();
+    await filters(t);
     await page.getByLabel('Folder').selectOption('Blog');
     await pager.getByRole('button', { name: 'Page 2' }).click();
     const [there, address] = [await titles(t), page.url()];
-    assert.deepEqual([...new URL(address).searchParams].sort(), [['folder', 'Blog'], ['page', '2'], ['q', 'number even'], ['repo', 'demo/big-site']]);
-    await page.locator('.pages button').nth(3).click();
+    assert.deepEqual([...new URL(address).searchParams].sort(), [['folder', 'Blog'], ['page', '2'], ['q', 'number even'], ['repo', 'demo/big-site'], ['view', 'content']]);
+    await page.locator('.pages li > button').nth(3).click();
     await page.getByLabel('Title', { exact: true }).waitFor();
-    await page.getByRole('button', { name: 'All content' }).click();
+    await page.getByRole('button', { name: 'Pages', exact: true }).click();
     assert.deepEqual(await titles(t), there);
     assert.equal(page.url(), address);
     await page.reload();
     await page.locator('.pages li').first().waitFor();
     assert.deepEqual(await titles(t), there);
-    assert.equal(await page.getByLabel('Search content').inputValue(), 'number even');
+    assert.equal(await page.getByLabel('Search pages').inputValue(), 'number even');
 
-    // The tab starts over, with the post that was open in reach.
-    await tab(t, 'Content');
+    // The screen starts over, and the post that was open is on the home screen.
+    await tab(t, 'Pages');
     assert.deepEqual(await titles(t), posts(130, 107));
-    assert.deepEqual(await page.locator('.go-on .page-title').allInnerTexts(), [there[3]]);
+    await tab(t, 'Home');
+    assert.match(await page.getByRole('list', { name: 'Pages to go on with' }).getByRole('button').first().innerText(), new RegExp(there[3]));
 
     // A page number that no longer exists is the last one.
     await page.goto(`${t.url}/app?repo=demo/big-site&page=99`);
     await pager.getByText('121–130 of 130').waitFor();
-    await page.getByLabel('Sort').selectOption('oldest');
+    await filters(t);
+    await page.getByLabel('Sort', { exact: true }).selectOption('oldest');
     await pager.getByText('1–24 of 130').waitFor();
     assert.equal((await titles(t))[0], 'Post number 1');
   },
@@ -1603,12 +1717,13 @@ const scenarios = {
     await status(t, 'Drafts');
     assert.deepEqual(await titles(t), ['Post number 100', 'Post number 50', 'Post number 5']);
     // The counts follow the other filters.
-    await page.getByLabel('Tag').selectOption('odd');
+    await filters(t);
+    await page.getByLabel('Tag', { exact: true }).selectOption('odd');
     assert.deepEqual(await group.getByRole('button').allInnerTexts(), ['All 65', 'Published 63', 'Drafts 1', 'Scheduled 1']);
     await page.getByRole('button', { name: /Post number 5\b/ }).click();
     await page.getByLabel('Title', { exact: true }).fill('Changed');
-    await page.getByRole('button', { name: 'All content' }).click();
-    await status(t, 'Unpublished changes 1');
+    await page.getByRole('button', { name: 'Pages', exact: true }).click();
+    await status(t, 'Not online yet 1');
     assert.deepEqual(await titles(t), ['Post number 5']);
   },
 
@@ -1650,7 +1765,7 @@ const scenarios = {
     // GitHub is away: the site stays, and says how old it is.
     t.expected = /status of 5/;
     await page.route('**/api/site', (r) => r.fulfill({ status: 502, json: { error: 'GitHub is having problems.' } }));
-    await page.goto(`${t.url}/app?repo=demo/big-site`);
+    await page.goto(`${t.url}/app?repo=demo/big-site&view=content`);
     await page.getByRole('alert').filter({ hasText: 'as this browser last saw it. GitHub is having problems.' }).waitFor();
     assert.equal((await titles(t)).length, 24);
     await page.unroute('**/api/site');
@@ -1712,17 +1827,52 @@ const scenarios = {
 
   async 'taxonomy: counts, and the pages behind a tag'(t) {
     const { page } = t;
-    await tab(t, 'Taxonomy');
+    await tab(t, 'Tags');
     await page.screenshot({ path: `${OUT}taxonomy.png` });
     assert.match(await page.locator('.terms li').first().innerText(), /sourdough\s+2 pages/);
+    // Changing the lists is for the app on a computer.
+    assert.equal(await page.getByRole('button', { name: /^Add |Your own kind/ }).count(), 0);
     await page.getByRole('button', { name: /^starter/ }).click();
-    await page.getByRole('heading', { name: 'Content' }).waitFor();
+    await page.getByRole('heading', { name: 'Pages', level: 1 }).waitFor();
     assert.equal(await page.locator('.pages li').count(), 1);
-    await page.getByLabel('Tag').selectOption('');
+    await filters(t);
+    await page.getByLabel('Tag', { exact: true }).selectOption('');
     await status(t, /^Drafts 1$/);
     assert.equal(await page.locator('.pages li').count(), 1);
-    await page.getByRole('button', { name: 'List', exact: true }).click();
-    await page.getByText('content/journal/summer-hours.md').waitFor();
+    await page.locator('.pages li').getByText('We open earlier this summer').waitFor();
+  },
+
+  async 'insights: posts per year, and what was published in one'(t) {
+    const { page, github } = t;
+    github.push('content/journal/first.md', '---\ntitle: The first\ndate: 2023-12-31\ntags: [shop]\n---\n\nHi.');
+    github.push('content/journal/later.md', '---\ntitle: Later\ndate: 2999-01-01\n---\n\nNot yet.');
+    await page.reload();
+    await checked(t);
+    await tab(t, 'Insights');
+    // It opens with the last year, in a sentence.
+    await page.getByText(/^You published 2 posts in 2026, 2 more than in 2025\./).waitFor();
+    await page.getByRole('navigation', { name: 'Years' }).getByRole('button', { name: /^All years/ }).click();
+    const years = page.getByRole('region', { name: 'Posts per year' });
+    await years.getByRole('button', { name: '2023: 1 post' }).waitFor();
+    // A quiet year is there too.
+    await years.getByRole('button', { name: '2024: 0 posts' }).waitFor();
+    assert.match(await page.locator('.figures').innerText(), /Drafts\s+1\s+1 scheduled/);
+    await page.screenshot({ path: `${OUT}insights.png` });
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.ok(await page.evaluate(() => [...document.querySelectorAll('.bars li')].every((li) => li.getBoundingClientRect().right <= li.closest('.panel').getBoundingClientRect().right)), 'the chart fits on a phone');
+    await page.setViewportSize({ width: 1360, height: 860 });
+    await years.getByRole('button', { name: '2026: 2 posts' }).click();
+    await page.getByRole('heading', { name: '2026', exact: true }).waitFor();
+    assert.match(await page.locator('.figures').innerText(), /2 more than in 2025/);
+    await page.screenshot({ path: `${OUT}insights-year.png`, fullPage: true });
+    await page.getByRole('button', { name: 'Previous year' }).click();
+    await page.getByText('Nothing was published in 2025.').waitFor();
+    await page.keyboard.press('ArrowRight');
+    await page.getByRole('region', { name: 'Published in 2026' }).getByRole('button', { name: /Our country loaf/ }).click();
+    await page.getByLabel('Title *').waitFor();
+    // Back is the year again.
+    await page.goBack();
+    await page.getByRole('heading', { name: '2026', exact: true }).waitFor();
   },
 
   async 'the server keeps workspaces and other files out of reach'(t) {
@@ -1833,7 +1983,7 @@ const scenarios = {
   async 'dark'(t) {
     await t.page.emulateMedia({ colorScheme: 'dark' });
     await openLoaf(t);
-    await t.page.getByRole('button', { name: 'Preview' }).click();
+    await view(t, 'With preview');
     await t.page.waitForTimeout(300);
     await t.page.screenshot({ path: `${OUT}dark.png` });
   },
@@ -1854,7 +2004,15 @@ let failed = 0;
 async function runOne([name, run], index) {
   const own = accounts[index];
   const context = await browser.newContext({ viewport: { width: 1360, height: 860 }, extraHTTPHeaders: { 'x-account': own.id } });
-  const page = await context.newPage();
+  // The scenarios type Markdown, and look at it.
+  await context.addInitScript(() => {
+    try {
+      if (!localStorage.getItem('editor-layout')) localStorage.setItem('editor-layout', '{"markdown":true}');
+    } catch {
+      // A page without storage, such as an empty one.
+    }
+  });
+  const page = onlySeen(await context.newPage());
   page.setDefaultTimeout(8000);
   const problems = [];
   page.on('pageerror', (e) => problems.push(e.message));
@@ -1863,7 +2021,9 @@ async function runOne([name, run], index) {
     await page.goto(app.url);
     await page.getByRole('link', { name: 'Sign in with GitHub' }).click();
     await page.getByRole('button', { name: /my-site/ }).click();
-    await page.getByRole('heading', { name: 'Content' }).waitFor();
+    await page.getByRole('heading', { name: 'What do you want to work on?' }).waitFor();
+    await tab({ page }, 'Pages');
+    await page.getByRole('heading', { name: 'Pages', level: 1 }).waitFor();
     const t = { page, context, github: own, url: app.url, runner: app.runner };
     await run(t);
     assert.deepEqual(problems.filter((p) => !t.expected?.test(p)), [], 'errors in the browser console');

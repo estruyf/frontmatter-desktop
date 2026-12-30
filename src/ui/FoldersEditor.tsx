@@ -7,7 +7,7 @@ import { folderSetting, type Suggestion, suggestFolders, typeFor } from '../core
 import { Extras, ItemButtons, PathText, Switch, Text } from './Form';
 import { type PanelProps, Prefix } from './TypesEditor';
 
-const KNOWN = ['title', 'path', 'contentTypes', 'excludeSubdir', 'filePrefix', 'previewPath', 'disableCreation'];
+const KNOWN = ['title', 'path', 'contentTypes', 'excludeSubdir', 'filePrefix', 'previewPath', 'disableCreation', 'defaultLocale', 'locales'];
 
 export function FoldersEditor({ info, raw, collections, elsewhere, disabled, onEdit }: PanelProps) {
   const folders = ownFolders(raw);
@@ -68,9 +68,9 @@ export function FoldersEditor({ info, raw, collections, elsewhere, disabled, onE
               <Text label="Title" value={folder.title} disabled={disabled} onChange={(v) => set('title', v)} />
               <PathText label="Folder" options={directories} value={folder.path} disabled={disabled} placeholder="content/posts" onChange={(v) => set('path', v ? workspacePath(v) : '')} />
             </div>
-            <div className="field" role="group" aria-label="Content types">
-              <span className="label">Content types</span>
-              {names.length === 0 ? <p className="hint">There are none yet. Add one under “Content types”.</p> : (
+            <div className="field" role="group" aria-label="Page types">
+              <span className="label">Page types</span>
+              {names.length === 0 ? <p className="hint">There are none yet. Add one under “Page types”.</p> : (
                 <div className="checks">
                   {names.map((n) => (
                     <label key={n}>
@@ -93,9 +93,10 @@ export function FoldersEditor({ info, raw, collections, elsewhere, disabled, onE
             <Switch label="Also pages in subfolders" checked={!folder.excludeSubdir} disabled={disabled} onChange={(on) => set('excludeSubdir', on ? undefined : true)} />
             <Switch label="New pages can be made here" checked={!folder.disableCreation} disabled={disabled} onChange={(on) => set('disableCreation', on ? undefined : true)} />
             <div className="pair">
-              <Text label="Address on the site" code placeholder="As under “General”" value={folder.previewPath} disabled={disabled} hint="Used when the content type has none." onChange={(v) => set('previewPath', v || undefined)} />
-              <Prefix value={folder.filePrefix} inherit="As under “General”" disabled={disabled} onChange={(v) => set('filePrefix', v)} />
+              <Text label="Address on the site" code placeholder="As under “Basics”" value={folder.previewPath} disabled={disabled} hint="Used when the page type has none." onChange={(v) => set('previewPath', v || undefined)} />
+              <Prefix value={folder.filePrefix} inherit="As under “Basics”" disabled={disabled} onChange={(v) => set('filePrefix', v)} />
             </div>
+            {!!folder.defaultLocale && <p className="hint">These pages have translations. Which languages there are, is under “Languages”.</p>}
             <Extras value={folder} known={KNOWN} />
           </section>
         ) : <p className="hint">Add the folders that have the pages of your site.</p>}

@@ -1,10 +1,10 @@
 import type { Choice, ContentType, Field, FrontMatterData, SiteConfig, WhenClause } from './types';
 import { DEFAULT_CONTENT_TYPE, expandFields, folderFor } from './config';
 
-/** Field types with an editor here. Everything else is shown read-only and left untouched. */
+/** Field types with an editor here. Anything else is shown read-only and left untouched. */
 const EDITABLE = new Set([
   'string', 'number', 'datetime', 'boolean', 'image', 'choice', 'tags', 'categories',
-  'draft', 'taxonomy', 'fields', 'list', 'slug',
+  'draft', 'taxonomy', 'fields', 'list', 'slug', 'json', 'block', 'file', 'dataFile', 'contentRelationship', 'customField',
 ]);
 export const isEditableType = (f: Field) => EDITABLE.has(f.type) && f.editable !== false;
 
@@ -74,11 +74,17 @@ export function optionsOf(field: Field, config: SiteConfig): string[] {
   return field.type === 'categories' ? config.categories : (config.customTaxonomy.find((t) => t.id === field.taxonomyId)?.options ?? []);
 }
 
+/** The field that says when a page is published. */
+export const dateFieldOf = (type: ContentType): Field | undefined => type.fields.find((f) => f.isPublishDate) ?? type.fields.find((f) => f.type === 'datetime');
+
 export const isEmpty = (v: unknown) => v === undefined || v === null || v === '' || (Array.isArray(v) && v.length === 0);
 
 export function asList(value: unknown): string[] {
   if (Array.isArray(value)) {
     return value.filter((v) => v !== null && v !== undefined).map(String);
+  }
+  if (typeof value === 'number') {
+    return [String(value)];
   }
   return typeof value === 'string' && value ? value.split(',').map((v) => v.trim()).filter(Boolean) : [];
 }

@@ -1,6 +1,6 @@
 // Data files: JSON or YAML lists (or one object) edited with the form their schema describes.
 
-import { isScalar, isSeq, parse as parseYaml, parseDocument, stringify } from 'yaml';
+import { isMap, isScalar, isSeq, parse as parseYaml, parseDocument, stringify } from 'yaml';
 import type { DataFile, Schema } from './types';
 
 export type Entry = Record<string, unknown>;
@@ -54,6 +54,10 @@ function merge(doc: ReturnType<typeof parseDocument>, path: Array<string | numbe
   }
   const plain = (v: unknown): v is Entry => !!v && typeof v === 'object' && !Array.isArray(v);
   const node = path.length > 0 ? doc.getIn(path, true) : doc.contents;
+  if ((isSeq(node) || isMap(node)) && node.items.length === 0) {
+    // `[]` is how an empty one starts; what is added to it is written on lines of its own.
+    node.flow = false;
+  }
   if (Array.isArray(before) && Array.isArray(after) && isSeq(node)) {
     // Entries keep their own node, and with it their comments, when others are added,
     // removed or moved around them.

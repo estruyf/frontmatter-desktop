@@ -69,7 +69,7 @@ describe('config', () => {
     expect(title('site/docs/v1/guide/x/a.md')).toBe('Wild');
     expect(title('site/docs/v1/a.md')).toBeUndefined();
     expect(folderFor('site/i18n/nl/a.md', c)?.locale).toBe('Dutch');
-    expect(folderFor('site/i18n/a.md', c)?.locale).toBe('en');
+    expect(folderFor('site/i18n/a.md', c)?.locale).toBe('English');
   });
 });
 

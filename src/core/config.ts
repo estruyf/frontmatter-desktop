@@ -3,8 +3,12 @@
 // the extension. Nothing here evaluates repo content: dynamic (JavaScript) configuration
 // is reported as unsupported instead.
 
+import { readCards } from './cards';
+import { isTimeZone } from './dates';
 import { parse as parseJsonc, type ParseError } from 'jsonc-parser';
-import type { ContentType, DataFile, DataFolder, Field, PageFolder, Schema, Script, SiteConfig, Snippet } from './types';
+import { IMAGE_RULES, imageRules } from './imageRules';
+import { languageName } from './languages';
+import type { ContentType, DataFile, DataFolder, Field, MediaType, PageFolder, Platform, Schema, Script, SiteConfig, Snippet } from './types';
 import { basename, dirname, globToRegExp, isInside, join } from './paths';
 
 const KEY = 'frontMatter.';
@@ -71,19 +75,29 @@ export function localExtends(configPath: string, text: string): string[] {
     : [];
 }
 
-export function buildConfig(configPath: string, files: Record<string, string>): SiteConfig {
+/** Addresses on the internet the site takes settings from, as the extension does. */
+export function remoteExtends(configPath: string, text: string): string[] {
+  const list = readJson(text, configPath)[`${KEY}extends`];
+  return Array.isArray(list) ? list.filter((e): e is string => typeof e === 'string' && /^https?:\/\/.+\.json$/i.test(e)) : [];
+}
+
+/** The settings as the extension has them in memory: the file itself, what it extends, and
+ *  the files under `.frontmatter/config`. `sources` says which file a setting's items are in. */
+export function rawConfig(configPath: string, files: Record<string, string>): { raw: Raw; notices: string[] } {
   const root = dirname(configPath);
   const notices: string[] = [];
   const raw: Raw = { ...readJson(files[configPath] ?? '', configPath) };
   const own = { ...raw };
 
   const extended = own[`${KEY}extends`];
-  if (Array.isArray(extended) && extended.some((e) => /^https?:/i.test(String(e)))) {
-    notices.push('Settings extended from a URL are not loaded here.');
-  }
-  for (const path of localExtends(configPath, files[configPath] ?? '')) {
+  for (const entry of Array.isArray(extended) ? extended : []) {
+    if (typeof entry !== 'string' || !entry.endsWith('.json')) {
+      continue;
+    }
+    const remote = /^https?:/i.test(entry);
+    const path = remote ? entry : (join(dirname(configPath), stripWorkspace(entry)) as string);
     if (files[path] === undefined) {
-      notices.push(`The extended settings file "${path}" was not found.`);
+      notices.push(remote ? `The settings from “${entry}” could not be loaded.` : `The extended settings file "${path}" was not found.`);
       continue;
     }
     extend(raw, own, readJson(files[path], path));
@@ -99,11 +113,38 @@ export function buildConfig(configPath: string, files: Record<string, string>): 
       addSnippets(raw, { [basename(path).replace(/\.json$/, '')]: readJson(files[path], path) });
     }
   }
+  return { raw, notices };
+}
+
+/** Scripts the site adds to the app's own screens: `extensibility.scripts`. */
+export function extensibilityScripts(raw: Raw): string[] {
+  const list = raw[`${KEY}extensibility.scripts`];
+  return Array.isArray(list) ? list.filter((s): s is string => typeof s === 'string' && s.trim() !== '') : [];
+}
+
+/** Whether a new page can start with something a script of the site makes. */
+export const placeholderScripts = (raw: Raw): boolean => array(raw[`${KEY}content.placeholders`]).some((p) => typeof p?.script === 'string' && p.script !== '');
+
+/** Whether a page type runs a script for each new page. */
+export const runsAfterCreating = (raw: Raw): boolean => array(raw[`${KEY}taxonomy.contentTypes`]).some((t) => typeof t?.postScript === 'string' && t.postScript !== '');
+
+/** The file with the site's own function over its settings, when it has one. */
+export function dynamicConfigPath(configPath: string, raw: Raw): string | undefined {
+  const path = raw[`${KEY}config.dynamicFilePath`];
+  return typeof path === 'string' && path ? (join(dirname(configPath), stripWorkspace(path).replace(/^\.\//, '')) as string) : undefined;
+}
+
+/** `dynamic`: the settings after the site's own function went over them, where that can run. */
+export function buildConfig(configPath: string, files: Record<string, string>, dynamic?: { raw?: Raw; notice?: string }): SiteConfig {
+  const root = dirname(configPath);
+  const merged = rawConfig(configPath, files);
+  const notices = merged.notices;
+  const raw = dynamic?.raw ?? merged.raw;
 
   const get = <T>(name: string): T | undefined => raw[`${KEY}${name}`] as T | undefined;
 
-  if (get('config.dynamicFilePath')) {
-    notices.push('This site builds part of its settings with JavaScript. Those changes only apply in VS Code.');
+  if (get('config.dynamicFilePath') && !dynamic?.raw) {
+    notices.push(dynamic?.notice ?? 'This site builds part of its settings with JavaScript. Those changes only apply in VS Code.');
   }
 
   // Tags and categories moved from the settings to a small database file.
@@ -124,6 +165,11 @@ export function buildConfig(configPath: string, files: Record<string, string>): 
   const seoTitle = Number(get('taxonomy.seoTitleLength') ?? 60);
   const seoDescription = Number(get('taxonomy.seoDescriptionLength') ?? 160);
 
+  const zone = get<string>('global.timezone') || 'UTC';
+  const timezone = typeof zone === 'string' && isTimeZone(zone) ? zone : 'UTC';
+  if (timezone !== zone) {
+    notices.push(`“${zone}” is not a time zone, so UTC is used. It is a name such as Europe/Brussels, under Settings → General.`);
+  }
   return {
     root,
     folders: pageFolders(array(get('content.pageFolders')), array(get('content.i18n')), root, notices),
@@ -135,7 +181,7 @@ export function buildConfig(configPath: string, files: Record<string, string>): 
       .map((t) => t.replace(/^\./, '').toLowerCase())
       .filter((t) => ['md', 'mdx', 'markdown'].includes(t)),
     dateFormat: get<string>('taxonomy.dateFormat') || undefined,
-    timezone: get<string>('global.timezone') || 'UTC',
+    timezone,
     draftField: { name: 'draft', type: 'boolean', ...(get<object>('content.draftField') ?? {}) },
     tags: unique([...array<string>(db.tags), ...array<string>(get('taxonomy.tags'))]),
     categories: unique([...array<string>(db.categories), ...array<string>(get('taxonomy.categories'))]),
@@ -146,6 +192,12 @@ export function buildConfig(configPath: string, files: Record<string, string>): 
       title: seoTitle,
       descriptionField: get<string>('taxonomy.seoDescriptionField') || 'description',
       description: seoDescription,
+    },
+    health: {
+      enabled: get<boolean>('contentHealth.enabled') ?? true,
+      external: get<boolean>('contentHealth.checkExternalLinks') ?? false,
+      freshDays: Number(get('contentHealth.freshnessThreshold') ?? 180) || 0,
+      minReadability: Number(get('contentHealth.minReadability') ?? 0) || 0,
     },
     commaSeparatedFields: array(get('taxonomy.commaSeparatedFields')),
     indentArrays: get<boolean>('taxonomy.indentArrays') ?? true,
@@ -164,17 +216,77 @@ export function buildConfig(configPath: string, files: Record<string, string>): 
     preview: { path: get<string>('preview.pathName') || undefined, trailingSlash: get<boolean>('preview.trailingSlash') },
     websiteHost: get<string>('website.host') || undefined,
     startCommand: get<string>('framework.startCommand') || undefined,
+    sorting: array<Raw>(get('content.sorting'))
+      .filter((o) => typeof o?.name === 'string' && o.name)
+      .map((o, i) => ({
+        id: `own-${typeof o.id === 'string' && o.id ? o.id : i}`,
+        title: String(o.title || o.name),
+        name: o.name as string,
+        order: o.order === 'desc' ? ('desc' as const) : ('asc' as const),
+        type: o.type === 'date' || o.type === 'number' ? o.type : ('string' as const),
+      })),
+    filters: filters(get('content.filters')),
+    placeholders: array<Raw>(get('content.placeholders'))
+      .filter((p) => typeof p?.id === 'string' && p.id)
+      .map((p) => ({
+        id: p.id as string,
+        value: typeof p.value === 'string' ? p.value : '',
+        ...(typeof p.script === 'string' && p.script && { script: { script: p.script, command: typeof p.command === 'string' ? p.command : undefined } }),
+      })),
+    git: {
+      enabled: get<boolean>('git.enabled') ?? true,
+      commitMessage: get<string>('git.commitMessage') || 'Synced by Front Matter',
+      requiresCommitMessage: array<string>(get('git.requiresCommitMessage')),
+      disabledBranches: array<string>(get('git.disableOnBranches')),
+      submodule: {
+        pull: get<boolean>('git.submodule.pull') ?? true,
+        push: get<boolean>('git.submodule.push') ?? true,
+        branch: get<string>('git.submodule.branch') || undefined,
+        folder: get<string>('git.submodule.folder') ? stripWorkspace(get<string>('git.submodule.folder') as string) : undefined,
+      },
+    },
     snippets: snippets(get('content.snippets')),
+    wrapSnippets: get<boolean>('snippets.wrapper.enabled'),
     ...dataFiles(array(get('data.files')), array(get('data.folders')), array(get('data.types')), root),
+    cards: readCards(get),
     scripts: scripts(array(get('custom.scripts'))),
+    postScripts: scripts(array(get('custom.scripts')), true).filter((s) => s.id && s.type === 'content'),
+    templatesFolder: get<boolean>('templates.enabled') === false ? '' : join(root, stripWorkspace(get<string>('templates.folder') || '.frontmatter/templates')) ?? '',
+    mediaTypes: mediaTypes(array(get('media.contentTypes'))),
+    imageRules: imageRules(get(IMAGE_RULES)),
     notices,
   };
 }
+
+/** Without the setting: folders, tags and categories, as in the extension. */
+function filters(value: unknown): SiteConfig['filters'] {
+  const list = Array.isArray(value) ? (value as unknown[]) : ['contentFolders', 'tags', 'categories'];
+  const own = list.flatMap((f) => {
+    if (typeof f === 'string') {
+      return ['contentFolders', 'tags', 'categories', ''].includes(f) ? [] : [{ title: f[0].toUpperCase() + f.slice(1), name: f }];
+    }
+    const { name, title } = (f ?? {}) as Raw;
+    return typeof name === 'string' && name ? [{ title: String(title || name), name }] : [];
+  });
+  return { folders: list.includes('contentFolders'), tags: list.includes('tags'), categories: list.includes('categories'), own };
+}
+
+function mediaTypes(list: Raw[]): MediaType[] {
+  return list.filter((t) => Array.isArray(t?.fields)).map((t) => ({
+    name: String(t.name ?? ''),
+    fileTypes: Array.isArray(t.fileTypes) && t.fileTypes.length > 0 ? t.fileTypes.map((f) => String(f).replace(/^\./, '').toLowerCase()) : null,
+    fields: array<Raw>(t.fields).filter((f) => typeof f?.name === 'string' && f.name && f.name !== '__proto__').map((f) => ({ name: f.name as string, title: String(f.title || f.name), single: !!f.single })),
+  }));
+}
+
+/** The scripts that have a button at a field. */
+export const fieldActions = (field: Field): Script[] => scripts(array(field.actions)).map((s) => ({ ...s, type: 'content', bulk: false }));
 
 function snippets(value: unknown): Snippet[] {
   return Object.entries((value as Record<string, Raw>) ?? {})
     .filter(([, s]) => typeof s?.body === 'string' || Array.isArray(s?.body))
     .map(([name, s]) => ({
+      id: name,
       title: (s.title as string) || name,
       description: (s.description as string) || undefined,
       body: Array.isArray(s.body) ? s.body.join('\n') : (s.body as string),
@@ -206,21 +318,28 @@ function dataFiles(files: Raw[], folders: Raw[], types: Raw[], root: string): { 
   };
 }
 
-function scripts(list: Raw[]): Script[] {
+function scripts(list: Raw[], hidden = false): Script[] {
   return list
-    .filter((s) => typeof s?.script === 'string' && !s.hidden)
+    .filter((s) => typeof s?.script === 'string' && s.script && (hidden || !s.hidden))
     .map((s) => {
-      // The app runs scripts on Linux; a site can have a separate command for that.
-      const linux = array<{ type?: string; script?: string; command?: string }>(s.environments).find((e) => e.type === 'linux' && e.script && e.command);
+      const environments = array<{ type?: string; script?: string; command?: string }>(s.environments).filter((e): e is NonNullable<Script['environments']>[number] => ['windows', 'macos', 'linux'].includes(e.type ?? '') && !!e.script && !!e.command);
       return {
+        ...(typeof s.id === 'string' && s.id ? { id: s.id } : {}),
         title: String(s.title || s.script),
-        script: linux?.script ?? (s.script as string),
-        command: linux?.command ?? ((s.command || s.nodeBin) as string | undefined),
+        script: s.script as string,
+        command: (s.command || s.nodeBin) as string | undefined,
+        ...(environments.length > 0 ? { environments } : {}),
         type: s.type === 'mediaFile' || s.type === 'mediaFolder' ? s.type : 'content',
         bulk: !!s.bulk,
         contentTypes: Array.isArray(s.contentTypes) ? s.contentTypes : undefined,
       };
     });
+}
+
+/** The script and command for a kind of computer. The hosted app runs scripts on Linux. */
+export function scriptFor(script: Script, platform: Platform = 'linux'): Pick<Script, 'script' | 'command'> {
+  const own = script.environments?.find((e) => e.type === platform);
+  return { script: own?.script ?? script.script, command: own?.command ?? script.command };
 }
 
 /** Data files from the settings, plus the ones that exist in a data folder. */
@@ -299,7 +418,7 @@ function pageFolders(list: Raw[], i18n: Raw[], root: string, notices: string[]):
     }
     for (const l of locales) {
       if (l.locale === f.defaultLocale || l.path) {
-        out.push({ ...folder, locale: l.title || l.locale, path: join(path, l.path ?? '') ?? path });
+        out.push({ ...folder, locale: l.title || languageName(l.locale) || l.locale, language: l.locale, source: path, path: join(path, l.path ?? '') ?? path, ...(l.locale !== f.defaultLocale && { translation: true }) });
       }
     }
   }

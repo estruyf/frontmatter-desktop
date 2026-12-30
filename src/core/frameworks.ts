@@ -1,7 +1,7 @@
 // Site generators, and what a new configuration needs to know about them. From the
 // extension's FrameworkDetectors.
 
-import { basename, dirname, join } from './paths';
+import { basename, dirname, isInside, join, relative } from './paths';
 
 export interface Framework {
   id: string;
@@ -43,7 +43,8 @@ export function detectFramework(paths: string[], packageJson: string | undefined
   for (const framework of frameworks) {
     const file = near.find((p) => framework.files.includes(basename(p)));
     if (file) {
-      return { framework, folder: dirname(file) };
+      // Hugo's settings can be in a folder of their own.
+      return { framework, folder: framework.id === 'hugo' ? dirname(file).replace(/(^|\/)config\/_default$/, '') : dirname(file) };
     }
   }
   return null;
@@ -53,15 +54,16 @@ const PARENTS = /^((?:.*\/)?(?:src\/content|content|source|src\/pages))\/(.+)$/;
 const OTHER = /^(readme|changelog|license|contributing|code_of_conduct|security|support|agents|claude|todo|backlog)\b/i;
 
 /** Folders that look like they hold content, with their pages. The deepest folder that still
- *  belongs together: `content/posts`, not `content` or `content/posts/2026`. */
-export function contentFolders(paths: string[]): Array<{ path: string; pages: string[]; likely: boolean }> {
+ *  belongs together: `content/posts`, not `content` or `content/posts/2026`.
+ *  `own`: the folder for all pages, when the site says which. */
+export function contentFolders(paths: string[], own?: string): Array<{ path: string; pages: string[]; likely: boolean }> {
   const found = new Map<string, { pages: string[]; likely: boolean }>();
   for (const p of paths) {
     const dir = dirname(p);
     if (!/\.(md|mdx|markdown)$/i.test(p) || !dir || OTHER.test(basename(p)) || dir.split('/').some((s) => s.startsWith('.') || s === 'node_modules')) {
       continue;
     }
-    const m = PARENTS.exec(p);
+    const m: string[] | null = own && isInside(own, p) ? [p, own, relative(own, p)] : PARENTS.exec(p);
     const first = dir.split('/')[0];
     const path = m ? (m[2].includes('/') ? `${m[1]}/${m[2].split('/')[0]}` : m[1]) : first;
     const likely = !!m || /^(_?posts|_drafts|blog|articles|docs|pages|news)$/i.test(first);

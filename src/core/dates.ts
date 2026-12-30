@@ -13,7 +13,17 @@ export interface DateOptions {
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 const HAS_ZONE = /(Z|[+-]\d{2}:?\d{2})$/;
 
-const tokens = (f: string) => f.replace(/YYYY/g, 'yyyy').replace(/DD/g, 'dd');
+/** `YYYY` and `DD` as people write them, for a library that means something else by it. */
+export const tokens = (f: string) => f.replace(/YYYY/g, 'yyyy').replace(/DD/g, 'dd');
+
+/** Whether it is the name of a time zone, such as Europe/Brussels. */
+export function isTimeZone(name: string): boolean {
+  try {
+    return !!new Intl.DateTimeFormat('en', { timeZone: name });
+  } catch {
+    return false;
+  }
+}
 
 export function parseDate(value: unknown, { format, timezone }: DateOptions): Date | null {
   if (value instanceof Date) {
@@ -56,7 +66,11 @@ export function fromInput(input: string, previous: unknown, options: DateOptions
 
 export function formatDate(date: Date, previous: unknown, { format, timezone }: DateOptions): string {
   if (format) {
-    return formatInTimeZone(date, timezone, tokens(format));
+    try {
+      return formatInTimeZone(date, timezone, tokens(format));
+    } catch {
+      // A format that can't be used: written as without one.
+    }
   }
   return isDateOnly(previous) ? formatInTimeZone(date, timezone, 'yyyy-MM-dd') : date.toISOString();
 }

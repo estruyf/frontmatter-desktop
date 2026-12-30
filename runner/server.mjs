@@ -13,7 +13,7 @@ import { existsSync } from 'node:fs';
 import { lstat, mkdir, readdir, readFile, readlink, realpath, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import { createServer, request as httpRequest } from 'node:http';
 import { connect } from 'node:net';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
@@ -21,6 +21,8 @@ const MAX_LOG = 2000;
 const MAX_OUTPUT = 5_000_000;
 /** What one script may hand back, as a save has a limit too. */
 const MAX_CHANGED = 25_000_000;
+/** What is kept in memory while a script runs in a folder without Git, to undo it. */
+const MAX_KEPT = 100_000_000;
 const MAX_BODY = 60_000_000;
 const SCRIPT_TIMEOUT = 5 * 60_000;
 /** The app's own cookies. On one computer the preview shares a host name with the app. */
@@ -30,11 +32,29 @@ const inside = (root, path) => path === root || path.startsWith(root + sep);
 // eslint-disable-next-line no-control-regex
 const plain = (text) => text.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\r(?!\n)/g, '\n');
 
+/** Why a command could not start, when its program is not on this computer; else ''. A shell says
+ *  127 for that, but also when something that program starts is missing. */
+export const notHere = (command, code, path = process.env.PATH ?? '') => {
+  const program = command.trim().split(/\s+/)[0];
+  if (code !== 127 || !/^[\w.-]+$/.test(program) || program === 'cd' || path.split(delimiter).some((dir) => dir && existsSync(join(dir, program)))) {
+    return '';
+  }
+  return ['npm', 'npx', 'node', 'pnpm', 'yarn'].includes(program)
+    ? `Your site needs Node.js to run here, and “${program}” was not found. Get Node.js from nodejs.org, then open the app again. Writing and publishing work without it.`
+    : `“${program}” is not on this computer, and your site needs it to run here.`;
+};
+
 export class Workspace {
-  constructor(dir, { onUse = () => {} } = {}) {
+  /**
+   * `inPlace`: the folder is the person's own copy of the site, on their own computer.
+   * Nothing is downloaded into it or cleared from it, programs get the person's own
+   * environment, and a script can run without the site being started.
+   */
+  constructor(dir, { onUse = () => {}, inPlace = false } = {}) {
     this.dir = dir;
     this.onUse = onUse;
-    this.phase = 'new';
+    this.inPlace = inPlace;
+    this.phase = inPlace ? 'ready' : 'new';
     this.error = null;
     this.server = { state: 'off', port: null, base: '/', error: null };
     this.lines = [];
@@ -44,6 +64,9 @@ export class Workspace {
     this.busy = Promise.resolve();
     this.jobs = new Map();
     this.previewPort = null;
+    // Programs that run now: getting the site ready, and scripts.
+    this.setup = new Set();
+    this.scripts = new Set();
   }
 
   log(source, text) {
@@ -84,6 +107,10 @@ export class Workspace {
     const { PATH, HOME, USER, LANG, TMPDIR, PUPPETEER_SKIP_DOWNLOAD, PUPPETEER_EXECUTABLE_PATH } = process.env;
     // Only what a program needs to run. Everything else, such as keys in the runner's own
     // environment, stays out of reach of the site's code.
+    if (this.inPlace) {
+      const own = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(ELECTRON_|FM_)/.test(k)));
+      return { ...own, NO_COLOR: '1', BROWSER: 'none', ASTRO_TELEMETRY_DISABLED: '1', NEXT_TELEMETRY_DISABLED: '1', ...this.spec?.env };
+    }
     const base = { PATH, HOME, USER, LANG: LANG ?? 'C.UTF-8', TMPDIR, PUPPETEER_SKIP_DOWNLOAD, PUPPETEER_EXECUTABLE_PATH, NO_COLOR: '1', BROWSER: 'none', ASTRO_TELEMETRY_DISABLED: '1', NEXT_TELEMETRY_DISABLED: '1' };
     return { ...Object.fromEntries(Object.entries(base).filter(([, v]) => v !== undefined)), ...this.spec?.env };
   }
@@ -97,9 +124,10 @@ export class Workspace {
     this.error = null;
     void this.queue(async () => {
       try {
-        const fresh = this.spec?.version !== spec.version || !existsSync(join(this.dir, '.git'));
+        const fresh = !this.inPlace && (this.spec?.version !== spec.version || !existsSync(join(this.dir, '.git')));
         await this.stopServer();
         this.spec = spec;
+        this.halted = false;
         if (fresh) {
           await this.download(spec.sources);
         }
@@ -111,6 +139,11 @@ export class Workspace {
         this.phase = 'ready';
         await this.startServer();
       } catch (e) {
+        if (this.halted) {
+          // Stopped by the person, which is not a problem to report.
+          this.phase = this.inPlace ? 'ready' : 'new';
+          return this.log('runner', 'Stopped.');
+        }
         this.phase = 'failed';
         this.error = e.message;
         this.log('runner', e.message);
@@ -227,6 +260,13 @@ export class Workspace {
     if (!command) {
       return;
     }
+    if (this.inPlace) {
+      // Their own packages: only installed when there are none yet.
+      if (!existsSync(join(this.root, 'node_modules'))) {
+        await this.command('install', command);
+      }
+      return;
+    }
     const hash = createHash('sha256').update(command);
     for (const f of ['package.json', 'package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb']) {
       hash.update(await readFile(join(this.root, f)).catch(() => ''));
@@ -245,9 +285,9 @@ export class Workspace {
 
   async command(source, command) {
     this.log(source, `$ ${command}`);
-    const { code } = await run('sh', ['-c', command], { cwd: this.root, env: this.env(), timeout: 15 * 60_000, onText: (t) => this.log(source, t) });
+    const { code } = await run('sh', ['-c', command], { cwd: this.root, env: this.env(), timeout: 15 * 60_000, running: this.setup, onText: (t) => this.log(source, t) });
     if (code !== 0) {
-      throw new Error(`"${command}" failed. See the log for the reason.`);
+      throw new Error((this.inPlace && notHere(command, code)) || `"${command}" failed. See the log for the reason.`);
     }
   }
 
@@ -301,7 +341,7 @@ export class Workspace {
     child.once('exit', (code) => {
       if (this.child === child) {
         this.child = null;
-        Object.assign(server, { state: 'failed', port: null, error: `The site stopped (exit code ${code ?? 'none'}). See the log for the reason.` });
+        Object.assign(server, { state: 'failed', port: null, error: (this.inPlace && notHere(command, code)) || `The site stopped (exit code ${code ?? 'none'}). See the log for the reason.` });
       }
     });
   }
@@ -310,13 +350,24 @@ export class Workspace {
     const child = this.child;
     this.child = null;
     this.server = { state: 'off', port: null, base: '/', error: null };
-    if (child) {
-      await killGroup(child);
+    this.halted = this.setup.size > 0;
+    await Promise.all([child, ...this.setup].filter(Boolean).map(killGroup));
+  }
+
+  /** Before the app or the runner itself stops: nothing it started may stay behind. */
+  async close() {
+    for (const job of this.jobs.values()) {
+      job.stop = true;
     }
+    await Promise.all([this.stopServer(), ...[...this.scripts].map(killGroup)]);
   }
 
   /** Put the editor's version of files in the working copy; `null` removes one. */
   async write(files) {
+    if (this.inPlace) {
+      // Unsaved edits stay in the app: this folder only gets what the person saves.
+      return;
+    }
     for (const f of files) {
       const path = join(this.dir, String(f.path));
       const name = relative(this.dir, path);
@@ -343,6 +394,9 @@ export class Workspace {
 
   /** Files that differ from the start, with a hash of what they hold now. */
   async dirty() {
+    if (this.inPlace) {
+      return this.dirtyInPlace();
+    }
     const out = await this.git(['status', '--porcelain', '-z', '-uall', '--no-renames']);
     const map = new Map();
     for (const entry of out.split('\0').filter(Boolean)) {
@@ -353,13 +407,83 @@ export class Workspace {
     return map;
   }
 
+  /** The site's own repository and its submodules, as folders inside the site. */
+  async repos() {
+    if (!existsSync(join(this.dir, '.git'))) {
+      return [];
+    }
+    const modules = await readFile(join(this.dir, '.gitmodules'), 'utf8').catch(() => '');
+    const paths = [...modules.matchAll(/^\s*path\s*=\s*(.+?)\s*$/gm)].map((m) => m[1].replace(/\/+$/, ''));
+    return ['', ...paths.filter((p) => p && !p.split('/').includes('..') && existsSync(join(this.dir, p, '.git')))];
+  }
+
+  /** As `dirty`, in the person's own folder: asked of their own Git, submodules included.
+   *  Without Git, every file with its size and time, which is enough to see what changed. */
+  async dirtyInPlace() {
+    const map = new Map();
+    const repos = await this.repos();
+    for (const repo of repos) {
+      const { code, stdout } = await run('git', ['-c', 'core.fsmonitor=false', 'status', '--porcelain', '-z', '-uall', '--no-renames'], { cwd: join(this.dir, repo), env: this.env(), limit: 50_000_000 });
+      if (code !== 0) {
+        continue;
+      }
+      for (const entry of stdout.split('\0').filter(Boolean)) {
+        const path = repo ? `${repo}/${entry.slice(3)}` : entry.slice(3);
+        const info = await lstat(join(this.dir, path)).catch(() => null);
+        if (info?.isFile()) {
+          map.set(path, createHash('sha1').update(await readFile(join(this.dir, path))).digest('hex'));
+        } else if (!info) {
+          map.set(path, null);
+        }
+      }
+    }
+    if (repos.length === 0) {
+      const visit = async (dir, prefix) => {
+        for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
+          if (entry.isDirectory()) {
+            if (entry.name !== 'node_modules' && entry.name !== '.git') {
+              await visit(join(dir, entry.name), `${prefix}${entry.name}/`);
+            }
+          } else if (entry.isFile()) {
+            const info = await stat(join(dir, entry.name)).catch(() => null);
+            map.set(`${prefix}${entry.name}`, info ? `${info.size}:${info.mtimeMs}` : null);
+          }
+        }
+      };
+      await visit(this.dir, '');
+    }
+    return map;
+  }
+
+  /** The program a script names. On the person's own computer that is theirs: a path as it
+   *  is written, with `~` for their home folder, and else the one their shell would find. */
+  program(command) {
+    const given = String(command || 'node').trim();
+    if (!this.inPlace) {
+      const name = basename(given);
+      return { name, program: name === 'node' ? process.execPath : name, env: {} };
+    }
+    const path = given.startsWith('~/') ? join(process.env.HOME ?? '', given.slice(2)) : given;
+    if (isAbsolute(path) && existsSync(path)) {
+      return { name: basename(path), program: path, env: {} };
+    }
+    // A path that is not on this computer, such as Node in someone else's home folder.
+    const name = basename(path);
+    const found = (process.env.PATH ?? '').split(delimiter).map((dir) => join(dir, name)).find((p) => existsSync(p));
+    if (found) {
+      return { name, program: found, env: {} };
+    }
+    // Without Node of their own, the one this app runs on.
+    return name === 'node' ? { name, program: process.execPath, env: { ELECTRON_RUN_AS_NODE: '1' } } : { name, program: name, env: {} };
+  }
+
   /** Start a script and return its id. The arguments are the ones the extension passes. */
   script({ command, script, targets = [], answers = [] }) {
     const id = String(this.jobs.size + 1);
     const job = { id, done: false };
     this.jobs.set(id, job);
     void this.queue(async () => {
-      if (this.phase !== 'ready') {
+      if (this.phase !== 'ready' && !this.inPlace) {
         throw new Error('Start the site first.');
       }
       const file = resolve(this.root, String(script).replace(/^\[\[workspace\]\]\/?/, ''));
@@ -370,26 +494,32 @@ export class Workspace {
         this.root,
         ...(target?.path !== undefined ? [join(this.dir, target.path)] : []),
         // The extension escapes quotes like this, and its script library undoes it.
+        // A placeholder of the site gets the title of the page instead of its fields.
+        ...(target?.text !== undefined ? [String(target.text)] : []),
         ...(target?.data ? [JSON.stringify(target.data).replace(/'/g, '%27')] : []),
       ];
       // Settings often hold the path of Node on someone's computer.
-      const name = basename(String(command || 'node'));
-      const program = name === 'node' ? process.execPath : name;
+      const { name, program, env: extra } = this.program(command);
       const before = await this.dirty();
       const kept = new Map();
-      for (const path of before.keys()) {
+      const withGit = !this.inPlace || existsSync(join(this.dir, '.git'));
+      for (const path of withGit ? before.keys() : this.worthKeeping(before, targets)) {
         kept.set(path, await readFile(join(this.dir, path)).catch(() => null));
       }
       this.log('script', `$ ${name} ${relative(this.root, file)}`);
       const result = { code: 0, timedOut: false, stdout: '', stderr: '' };
+      const outputs = [];
       // A bulk script runs once for every page, as in the extension.
       for (const target of targets.length > 0 ? targets : [undefined]) {
-        const one = await run(program, [file, ...argsFor(target), ...answers.map(String)], { cwd: this.root, env: this.env(), timeout: SCRIPT_TIMEOUT });
+        const one = await run(program, [file, ...argsFor(target), ...answers.map(String)], { cwd: this.root, env: { ...this.env(), ...extra }, timeout: SCRIPT_TIMEOUT, running: this.scripts, onStart: (child) => (job.end = () => killGroup(child)) });
         result.code ||= one.code ?? 1;
         result.timedOut ||= one.timedOut;
         result.stdout += one.stdout;
         result.stderr += one.stderr;
-        if (one.timedOut) {
+        job.finished = outputs.length + 1;
+        outputs.push({ path: target?.path ?? '', code: one.code ?? 1, stdout: one.stdout.replace(/\n$/, '') });
+        // One that wants to know something first asks once, not for every page.
+        if (job.stop || one.timedOut || /^\s*\{\s*"questions"/.test(one.stdout)) {
           break;
         }
       }
@@ -411,8 +541,16 @@ export class Workspace {
           skipped.push(path);
         }
       }
-      Object.assign(job, { done: true, code: result.code, timedOut: result.timedOut, stdout: result.stdout.replace(/\n$/, ''), stderr: result.stderr.slice(-4000), folder: this.dir, changed, skipped });
-      Object.defineProperty(job, 'kept', { value: kept });
+      Object.assign(job, { done: true, code: result.code, timedOut: result.timedOut, stdout: result.stdout.replace(/\n$/, ''), stderr: result.stderr.slice(-4000), folder: this.dir, changed, skipped, outputs });
+      const touched = new Set([...changed.map((c) => c.path), ...skipped]);
+      for (const path of kept.keys()) {
+        if (!touched.has(path)) {
+          kept.delete(path);
+        }
+      }
+      // Without Git there is no other copy of a file that was not kept.
+      const lost = new Set(withGit ? [] : [...touched].filter((p) => before.has(p) && !kept.get(p)));
+      Object.defineProperties(job, { kept: { value: kept }, lost: { value: lost } });
     }).catch((e) => Object.assign(job, { done: true, error: e.message }));
     // Results can be large; the last few are enough.
     for (const old of [...this.jobs.keys()].slice(0, -5)) {
@@ -421,30 +559,77 @@ export class Workspace {
     return { id };
   }
 
+  /** Without Git, a script can only be undone with a copy of what was there. The files it is
+   *  for come first, then the small ones, which is where the text is, up to a limit. */
+  worthKeeping(before, targets) {
+    const asked = new Set(targets.map((t) => t?.path));
+    const size = (path) => Number(String(before.get(path)).split(':')[0]) || 0;
+    const paths = [...before.keys()].sort((a, b) => Number(asked.has(b)) - Number(asked.has(a)) || size(a) - size(b));
+    let left = MAX_KEPT;
+    return paths.filter((path) => (left -= size(path)) >= 0);
+  }
+
+  /** Don't go on to the next page or file. The one that runs now is finished, unless `now`. */
+  stopScript(id, now = false) {
+    const job = this.jobs.get(String(id));
+    if (job && !job.done) {
+      job.stop = true;
+      if (now) {
+        void job.end?.();
+      }
+    }
+  }
+
   /** Put back the files a script changed. */
   async undo(id, paths) {
     const job = this.jobs.get(String(id));
     const all = [...(job?.changed ?? []).map((c) => c.path), ...(job?.skipped ?? [])];
-    for (const path of all.filter((p) => !Array.isArray(paths) || paths.includes(p))) {
+    const wanted = all.filter((p) => !Array.isArray(paths) || paths.includes(p));
+    if (Array.isArray(paths) && paths.length > 0 && wanted.length === 0) {
+      throw new Error('This can no longer be undone.');
+    }
+    const lost = wanted.filter((p) => job.lost.has(p));
+    for (const path of wanted.filter((p) => !job.lost.has(p))) {
       const bytes = job.kept.get(path);
       if (bytes) {
+        await mkdir(dirname(join(this.dir, path)), { recursive: true });
         await writeFile(join(this.dir, path), bytes);
+      } else if (this.inPlace) {
+        // Their own repository, or the submodule the file is in.
+        const repo = (await this.repos()).filter((r) => r === '' || path.startsWith(`${r}/`)).sort((a, b) => b.length - a.length)[0];
+        const inner = repo ? path.slice(repo.length + 1) : path;
+        const cwd = join(this.dir, repo ?? '');
+        const tracked = repo !== undefined && !job.kept.has(path) && (await run('git', ['ls-files', '-z', '--', inner], { cwd, env: this.env() })).stdout;
+        if (tracked) {
+          await run('git', ['checkout', '-q', 'HEAD', '--', inner], { cwd, env: this.env() });
+        } else {
+          await rm(join(this.dir, path), { force: true });
+        }
       } else if (!job.kept.has(path) && (await this.git(['ls-files', '-z', '--', path]))) {
         await this.git(['checkout', '-q', 'HEAD', '--', path]);
       } else {
         await rm(join(this.dir, path), { force: true });
       }
     }
+    if (lost.length > 0) {
+      throw new Error(`There is no earlier copy of ${lost.slice(0, 5).join(', ')}${lost.length > 5 ? ` and ${lost.length - 5} more` : ''}, as this folder has no Git. ${wanted.length > lost.length ? 'The other files are back as they were.' : ''}`.trim());
+    }
   }
 
   /** Forward a request to the dev server. */
   proxy(req, res) {
     this.onUse();
+    if (req.url === EDIT_SCRIPT) {
+      res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-cache' });
+      return res.end(`(${editInPreview})();`);
+    }
+    // Only a page that is shown in a frame, and not one that is opened by itself.
+    const framed = req.method === 'GET' && req.headers['sec-fetch-dest'] === 'iframe';
     if (this.server.state !== 'running') {
       res.writeHead(503, { 'content-type': 'text/html; charset=utf-8', 'retry-after': '2' });
       return res.end('<!doctype html><title>Not running</title><meta http-equiv="refresh" content="2"><p style="font:16px system-ui;padding:2rem">The site is not running yet.</p>');
     }
-    const upstream = httpRequest({ host: 'localhost', port: this.server.port, method: req.method, path: req.url, headers: this.headers(req.headers) }, (answer) => {
+    const upstream = httpRequest({ host: 'localhost', port: this.server.port, method: req.method, path: req.url, headers: this.headers(req.headers, framed) }, (answer) => {
       const headers = { ...answer.headers };
       // The app shows the site in a frame.
       delete headers['x-frame-options'];
@@ -454,8 +639,16 @@ export class Workspace {
       if (headers['set-cookie']) {
         headers['set-cookie'] = headers['set-cookie'].filter((c) => !APP_COOKIE.test(c.split('=')[0].trim()));
       }
+      const marked = framed && /^text\/html\b/i.test(headers['content-type'] ?? '') && !headers['content-encoding'];
+      if (marked) {
+        delete headers['content-length'];
+        delete headers.etag;
+      }
       res.writeHead(answer.statusCode, headers);
-      answer.pipe(res);
+      if (marked) {
+        answer.once('end', () => res.end(`<script src="${EDIT_SCRIPT}"></script>`));
+      }
+      answer.pipe(res, { end: !marked });
     });
     upstream.on('error', (e) => {
       if (!res.headersSent) {
@@ -468,8 +661,14 @@ export class Workspace {
   }
 
   /** Dev servers refuse host names they don't know, so they see their own. */
-  headers(given) {
+  headers(given, whole = false) {
     const headers = { ...given, host: `localhost:${this.server.port}` };
+    if (whole) {
+      // Something is added to the page, so it has to come as it is, and not from before.
+      for (const name of ['accept-encoding', 'if-none-match', 'if-modified-since']) {
+        delete headers[name];
+      }
+    }
     if (headers.origin) {
       headers.origin = `http://localhost:${this.server.port}`;
     }
@@ -498,10 +697,91 @@ export class Workspace {
   }
 }
 
+const EDIT_SCRIPT = '/__frontmatter/edit.js';
+
+/** Runs in the site's own page, in the preview: tells the app what was clicked, so that it can
+ *  go to that place in the text. It does nothing until the app around it asks. This function is
+ *  sent as text, so it can't use anything from outside itself. */
+function editInPreview() {
+  document.currentScript?.remove();
+  if (window.parent === window || window.__frontmatterEdit) {
+    return;
+  }
+  window.__frontmatterEdit = true;
+  const BLOCKS = 'h1, h2, h3, h4, h5, h6, p, li, dt, dd, td, th, figcaption, blockquote, pre';
+  // These do something on the page itself.
+  const OWN = 'button, input, select, textarea, label, summary, video, audio, iframe, [contenteditable]';
+  const MARK = 'data-frontmatter-edit';
+  let app = null;
+  let marked = null;
+  const mark = (el) => {
+    if (el !== marked) {
+      marked?.removeAttribute(MARK);
+      el?.setAttribute(MARK, '');
+      marked = el;
+    }
+  };
+  /** What a click there is about: an image, or the text around it. */
+  const at = (target) => {
+    if (!(target instanceof Element) || target.closest(OWN)) {
+      return null;
+    }
+    if (target.localName === 'img') {
+      return target;
+    }
+    const own = [...target.childNodes].some((n) => n.nodeType === 3 && n.nodeValue.trim());
+    return target.closest(BLOCKS) ?? (own ? target : null);
+  };
+  addEventListener('message', (e) => {
+    if (e.source !== window.parent || e.data?.type !== 'frontmatter:edit') {
+      return;
+    }
+    app = e.data.on ? e.origin : null;
+    mark(null);
+    if (app && !document.adoptedStyleSheets.some((s) => s.frontmatter)) {
+      const sheet = new CSSStyleSheet();
+      sheet.frontmatter = true;
+      sheet.replaceSync(`[${MARK}] { outline: 2px solid #0f8b8d !important; outline-offset: 3px !important; cursor: text !important; }`);
+      document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    }
+  });
+  document.addEventListener('mouseover', (e) => app && mark(at(e.target)), true);
+  document.documentElement.addEventListener('mouseleave', () => mark(null));
+  document.addEventListener('click', (e) => {
+    const el = app && e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey ? at(e.target) : null;
+    // Someone who selects text wants to copy it.
+    if (!el || String(getSelection())) {
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    const said = { type: 'frontmatter:clicked', tag: el.localName, text: '', offset: 0 };
+    if (el.localName === 'img') {
+      Object.assign(said, { src: el.currentSrc || el.src, alt: el.alt });
+    } else {
+      const caret = document.caretPositionFromPoint?.(e.clientX, e.clientY);
+      const range = document.caretRangeFromPoint?.(e.clientX, e.clientY);
+      const [node, offset] = caret ? [caret.offsetNode, caret.offset] : range ? [range.startContainer, range.startOffset] : [null, 0];
+      const before = document.createRange();
+      before.selectNodeContents(el);
+      if (node && el.contains(node)) {
+        before.setEnd(node, offset);
+      } else {
+        before.collapse(true);
+      }
+      Object.assign(said, { text: el.textContent.slice(0, 5000), offset: before.toString().length });
+    }
+    window.parent.postMessage(said, app);
+  }, true);
+}
+
 /** Run a program to its end, with its whole process group stopped on a timeout. */
-function run(command, args, { cwd, env, timeout, onText, limit = MAX_OUTPUT }) {
+function run(command, args, { cwd, env, timeout, onText, onStart, running, limit = MAX_OUTPUT }) {
   return new Promise((ok, no) => {
     const child = spawn(command, args, { cwd, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    onStart?.(child);
+    running?.add(child);
+    child.once('error', () => running?.delete(child)).once('close', () => running?.delete(child));
     const out = { stdout: [], stderr: [] };
     const size = { stdout: 0, stderr: 0 };
     let timedOut = false;
@@ -554,6 +834,14 @@ async function waitForPort(port, wanted) {
   return false;
 }
 
+/** The address the running site is shown on: a server of its own that passes requests on. */
+export async function servePreview(ws, host = '127.0.0.1', port = 0) {
+  ws.preview = createServer((req, res) => ws.proxy(req, res)).on('upgrade', (req, socket, head) => ws.upgrade(req, socket, head));
+  await new Promise((ok, no) => (ws.preview.once('error', no), ws.preview.listen(port, host, ok)));
+  ws.previewPort = ws.preview.address().port;
+  return ws;
+}
+
 /**
  * Serve workspaces over HTTP.
  * @param {{ folder: string, key?: string, port?: number, previewPort?: number, host?: string, idle?: number }} options
@@ -573,9 +861,7 @@ export async function startRunner({ folder, key, port = 0, previewPort = 0, host
     const ws = new Workspace(join(base, id), { onUse: () => (ws.used = Date.now()) });
     ws.used = Date.now();
     workspaces.set(id, ws);
-    ws.preview = createServer((req, res) => ws.proxy(req, res)).on('upgrade', (req, socket, head) => ws.upgrade(req, socket, head));
-    await new Promise((ok, no) => (ws.preview.once('error', no), ws.preview.listen(previewPort, host, ok)));
-    ws.previewPort = ws.preview.address().port;
+    await servePreview(ws, host, previewPort);
     return ws;
   };
 
@@ -658,7 +944,7 @@ export async function startRunner({ folder, key, port = 0, previewPort = 0, host
   const close = async () => {
     clearInterval(timer);
     await Promise.all([...workspaces.values()].map(async (ws) => {
-      await ws.stopServer();
+      await ws.close();
       ws.preview.closeAllConnections();
       ws.preview.close();
     }));

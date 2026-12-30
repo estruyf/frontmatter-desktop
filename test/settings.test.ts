@@ -5,7 +5,7 @@ import { previewPath } from '../src/core/create';
 import { contentFolders, detectFramework, usesRelativeImages } from '../src/core/frameworks';
 import { fieldsFromPages, missingFields, titleFor } from '../src/core/infer';
 import { addTo, renameKey, setAt, swapWithNext } from '../src/core/jsonc';
-import { changedLines, findProblems, FOLDERS, readSettings, refuseSettings, removeType, renameType, SNIPPETS, TYPES } from '../src/core/settings';
+import { changedLines, findProblems, FOLDERS, placeOf, readSettings, refuseSettings, removeType, renameType, SNIPPETS, TYPES, whatIsBroken } from '../src/core/settings';
 import { newSettings, suggestFolders, suggestImages, typeFor } from '../src/core/setup';
 import type { SettingsInfo } from '../src/core/types';
 
@@ -22,6 +22,21 @@ const SETTINGS = `{
 \t],
 }
 `;
+
+describe('the settings as JSON', () => {
+  it('says where it goes wrong', () => {
+    expect(whatIsBroken(SETTINGS)).toBeNull();
+    expect(whatIsBroken('{\n  "a": 1\n  "b": 2\n}')).toMatchObject({ line: 3, text: 'a comma is missing' });
+    expect(whatIsBroken('{\n  "a": 1')).toMatchObject({ line: 2, text: 'a } is missing' });
+    expect(whatIsBroken('[]')).toMatchObject({ line: 1, text: 'the settings should be between { and }' });
+    expect(whatIsBroken('')).toMatchObject({ line: 1 });
+  });
+  it('knows where a setting begins', () => {
+    expect(SETTINGS.slice(placeOf(SETTINGS, TYPES))).toMatch(/^"frontMatter\.taxonomy\.contentTypes"/);
+    expect(placeOf(SETTINGS, SNIPPETS)).toBeUndefined();
+    expect(placeOf('{ "a"', 'b')).toBeUndefined();
+  });
+});
 
 describe('editing the settings', () => {
   it('changes only what was asked', () => {
@@ -61,9 +76,11 @@ describe('problems', () => {
     const f = (name: string, more = {}) => ({ name, type: 'string', ...more });
     const found = find({ [TYPES]: [{ name: 'a', fields: [f('x'), f('x'), f(''), f('y', { when: { fieldRef: 'gone', operator: 'eq', value: 1 } })] }, { name: 'a', fields: [] }], [FOLDERS]: [{ path: 'here', contentTypes: ['b'] }, {}] });
     expect(found.filter((p) => p.serious).map((p) => p.text)).toEqual([
-      'There are two content types named “a”.', '“a” has a field without a name.', '“a” has two fields named “x”.', 'The folder “without a name” has no path.',
+      'There are two page types named “a”.', '“a” has a field without a name.', '“a” has two fields named “x”.', 'A folder has no path yet.',
     ]);
-    expect(found.filter((p) => !p.serious).map((p) => p.text)).toEqual(['“y” in “a” depends on “gone”, which isn’t there.', 'The folder “here” uses the content type “b”, which doesn’t exist.']);
+    // What is only not filled in yet is told apart from what is wrong.
+    expect(found.filter((p) => p.unfinished).map((p) => p.text)).toEqual(['“a” has a field without a name.', 'A folder has no path yet.']);
+    expect(found.filter((p) => !p.serious).map((p) => p.text)).toEqual(['“y” in “a” depends on “gone”, which isn’t there.', 'The folder “here” uses the page type “b”, which doesn’t exist.']);
   });
   it('finds snippets that would not work', () => {
     expect(find({ [SNIPPETS]: { Tip: { body: ['[[#a]]'] }, Fine: { body: '[[a]]' } } })).toEqual([{ serious: true, text: 'The text of the snippet “Tip” has a placeholder that is not closed.' }]);
@@ -154,7 +171,7 @@ describe('a new site', () => {
   const info: SettingsInfo = {
     branch: 'main', canPush: true, path: 'frontmatter.json', sha: null, text: '',
     folders: contentFolders(paths).map(({ path, pages, likely }) => ({ path, likely, count: pages.length, heads: ['---\ntitle: A\nhot: true\n---'] })),
-    directories: ['src', 'src/assets', 'src/content'], framework: { id: 'astro', folder: '' }, astro: null,
+    scripts: [], data: [], directories: ['src', 'src/assets', 'src/content'], framework: { id: 'astro', folder: '' }, astro: null,
   };
   it('finds the framework, also in a folder', () => {
     expect(detectFramework(paths, '{ "devDependencies": { "astro": "7" } }')).toMatchObject({ framework: { id: 'astro' }, folder: '' });

@@ -1,0 +1,786 @@
+{
+ "version": "10.14.0",
+ "settings": [
+  {
+   "key": "frontMatter.projects",
+   "group": "Other",
+   "kind": "json",
+   "default": [],
+   "description": "Specify the list of projects to load in the Front Matter CMS. Local -"
+  },
+  {
+   "key": "frontMatter.extensibility.scripts",
+   "group": "Other",
+   "kind": "texts",
+   "default": [],
+   "description": "Specify the list of scripts to load in the Front Matter CMS."
+  },
+  {
+   "key": "frontMatter.experimental",
+   "group": "Other",
+   "kind": "boolean",
+   "default": false,
+   "description": "Specify if you want to enable the experimental features."
+  },
+  {
+   "key": "frontMatter.extends",
+   "group": "Other",
+   "kind": "texts",
+   "default": [],
+   "description": "Specify the list of paths/URLs to extend the Front Matter CMS config."
+  },
+  {
+   "key": "frontMatter.config.dynamicFilePath",
+   "group": "Other",
+   "kind": "string",
+   "default": "",
+   "description": "Specify the path to the dynamic config file (ex: [[workspace]]/config.js)."
+  },
+  {
+   "key": "frontMatter.content.autoUpdateDate",
+   "group": "Content",
+   "kind": "boolean",
+   "default": false,
+   "description": "Specify if you want to automatically update the modified date of your article/page (only content located in your content folder)."
+  },
+  {
+   "key": "frontMatter.content.defaultFileType",
+   "group": "Content",
+   "kind": "string",
+   "default": "md",
+   "description": "Specify the default file type for the content to create."
+  },
+  {
+   "key": "frontMatter.content.defaultSorting",
+   "group": "Content",
+   "kind": "string",
+   "default": "",
+   "description": "Specify the default sorting option for the content dashboard. You can use one of the values from the enum or define your own ID."
+  },
+  {
+   "key": "frontMatter.content.draftField",
+   "group": "Content",
+   "kind": "json",
+   "default": {
+    "name": "draft",
+    "type": "boolean"
+   },
+   "description": "Define the draft field you want to use to manage your content."
+  },
+  {
+   "key": "frontMatter.content.fmHighlight",
+   "group": "Content",
+   "kind": "boolean",
+   "default": true,
+   "description": "Specify if you want to highlight the Front Matter in the Markdown file."
+  },
+  {
+   "key": "frontMatter.content.hideFm",
+   "group": "Content",
+   "kind": "boolean",
+   "description": "Specify if you want to hide the Front Matter in the Markdown file."
+  },
+  {
+   "key": "frontMatter.content.hideFmMessage",
+   "group": "Content",
+   "kind": "string",
+   "default": "Use the editor panel to make front matter changes",
+   "description": "Specify the message to display when the Front Matter is hidden."
+  },
+  {
+   "key": "frontMatter.content.pageFolders",
+   "group": "Content",
+   "kind": "json",
+   "default": [],
+   "description": "This array of folders defines where the extension can retrieve or create new pages."
+  },
+  {
+   "key": "frontMatter.content.i18n",
+   "group": "Content",
+   "kind": "json",
+   "default": [],
+   "description": "Specify the locales you want to use for your website. This setting can be overwritten on page folder level."
+  },
+  {
+   "key": "frontMatter.content.placeholders",
+   "group": "Content",
+   "kind": "json",
+   "default": [],
+   "description": "This array of placeholders defines the placeholders that you can use in your content types and templates for automatically populating your content its front matter."
+  },
+  {
+   "key": "frontMatter.content.publicFolder",
+   "group": "Content",
+   "kind": "json",
+   "default": "",
+   "description": "Specify the folder name where all your assets are located. For instance in Hugo this is the static folder."
+  },
+  {
+   "key": "frontMatter.snippets.wrapper.enabled",
+   "group": "Content",
+   "kind": "boolean",
+   "default": true,
+   "description": "Specify if you want to wrap the snippets."
+  },
+  {
+   "key": "frontMatter.content.snippets",
+   "group": "Other",
+   "kind": "json",
+   "description": "Define the snippets you want to use in your content."
+  },
+  {
+   "key": "frontMatter.content.grouping",
+   "group": "Content",
+   "kind": "json",
+   "default": [],
+   "description": "Specify the grouping options for your dashboard content."
+  },
+  {
+   "key": "frontMatter.content.sorting",
+   "group": "Content",
+   "kind": "json",
+   "default": [],
+   "description": "Define the sorting options for your dashboard content."
+  },
+  {
+   "key": "frontMatter.content.supportedFileTypes",
+   "group": "Content",
+   "kind": "texts",
+   "default": [
+    "md",
+    "mdx",
+    "markdown"
+   ],
+   "description": "Specify the file types that you want to use in Front Matter."
+  },
+  {
+   "key": "frontMatter.content.wysiwyg",
+   "group": "Content",
+   "kind": "boolean",
+   "default": true,
+   "description": "Specifies if you want to enable/disable the What You See, Is What You Get (WYSIWYG) markdown controls."
+  },
+  {
+   "key": "frontMatter.content.filters",
+   "group": "Other",
+   "kind": "json",
+   "default": [
+    "contentFolders",
+    "tags",
+    "categories"
+   ],
+   "description": "Specify the filters you want to use for your content dashboard."
+  },
+  {
+   "key": "frontMatter.custom.scripts",
+   "group": "Custom scripts",
+   "kind": "json",
+   "default": [],
+   "description": "Specify the path to a Node.js script to execute. The current file path will be provided as an argument."
+  },
+  {
+   "key": "frontMatter.dashboard.content.pagination",
+   "group": "Dashboard",
+   "kind": "json",
+   "default": true,
+   "description": "Specify if you want to enable/disable pagination for your content. You can define your page number up to 52. Default items per page is 16. Disabling the pagination can be done by setting it to false."
+  },
+  {
+   "key": "frontMatter.dashboard.content.defaults",
+   "group": "Dashboard",
+   "kind": "json",
+   "description": "Configure the default opening state of the contents dashboard, including sorting, grouping, and filters."
+  },
+  {
+   "key": "frontMatter.dashboard.content.cardTags",
+   "group": "Dashboard",
+   "kind": "string",
+   "default": "tags",
+   "description": "Specify the name of the metadata field that will be used to show the tags on the content card. When empty or null, it will hide the tags from the card."
+  },
+  {
+   "key": "frontMatter.dashboard.content.card.fields.state",
+   "group": "Other",
+   "kind": "boolean",
+   "default": true,
+   "description": "Specify if you want to show the state/draft status on the content card view."
+  },
+  {
+   "key": "frontMatter.dashboard.content.card.fields.date",
+   "group": "Other",
+   "kind": "boolean",
+   "default": true,
+   "description": "Specify if you want to show the date on the content card view."
+  },
+  {
+   "key": "frontMatter.dashboard.content.card.fields.description",
+   "group": "Other",
+   "kind": "string",
+   "default": "",
+   "description": "Specify the name of the metadata field that will be used to show the description on the content card."
+  },
+  {
+   "key": "frontMatter.dashboard.content.card.fields.title",
+   "group": "Other",
+   "kind": "string",
+   "default": "",
+   "description": "Specify the name of the metadata field that will be used to show the title on the content card."
+  },
+  {
+   "key": "frontMatter.dashboard.openOnStart",
+   "group": "Dashboard",
+   "kind": "boolean",
+   "description": "Specify if you want to open the dashboard when you start VS Code."
+  },
+  {
+   "key": "frontMatter.data.files",
+   "group": "Data",
+   "kind": "json",
+   "default": [],
+   "description": "Specify the data files you want to use for your website."
+  },
+  {
+   "key": "frontMatter.data.folders",
+   "group": "Data",
+   "kind": "json",
+   "default": [],
+   "description": "Specify the data folders you want to use for your website."
+  },
+  {
+   "key": "frontMatter.data.types",
+   "group": "Data",
+   "kind": "json",
+   "default": [],
+   "description": "Specify the data types. These types can be used in for your data files."
+  },
+  {
+   "key": "frontMatter.file.preserveCasing",
+   "group": "File",
+   "kind": "boolean",
+   "default": false,
+   "description": "Specify if you want to preserve the casing of your file names from the title."
+  },
+  {
+   "key": "frontMatter.file.slugSeparator",
+   "group": "File",
+   "kind": "string",
+   "default": "-",
+   "description": "Specify the separator character used between words when generating slugs and file names from titles. Default is - (hyphen). Use _ for underscores."
+  },
+  {
+   "key": "frontMatter.framework.id",
+   "group": "Other",
+   "kind": "string",
+   "default": "",
+   "description": "Specify the ID of your static site generator or framework you are using for your website."
+  },
+  {
+   "key": "frontMatter.framework.startCommand",
+   "group": "Other",
+   "kind": "string",
+   "description": "Specify the command you want to use to start your static site generator or framework."
+  },
+  {
+   "key": "frontMatter.git.enabled",
+   "group": "Other",
+   "kind": "boolean",
+   "default": false,
+   "description": "Specify if you want to use the Git actions for your website."
+  },
+  {
+   "key": "frontMatter.git.commitMessage",
+   "group": "Other",
+   "kind": "string",
+   "default": "Synced by Front Matter",
+   "description": "Specify the commit message you want to use for the sync."
+  },
+  {
+   "key": "frontMatter.git.disableOnBranches",
+   "group": "Other",
+   "kind": "texts",
+   "default": [],
+   "description": "Specify the branches on which you want to disable the Git actions."
+  },
+  {
+   "key": "frontMatter.git.requiresCommitMessage",
+   "group": "Other",
+   "kind": "texts",
+   "default": [],
+   "description": "Specify if you want to require a commit message when publishing your changes for a specified branch."
+  },
+  {
+   "key": "frontMatter.git.submodule.pull",
+   "group": "Other",
+   "kind": "boolean",
+   "default": false,
+   "description": "Specify if you want to pull submodules when syncing."
+  },
+  {
+   "key": "frontMatter.git.submodule.push",
+   "group": "Other",
+   "kind": "boolean",
+   "default": false,
+   "description": "Specify if you want to push submodules when syncing."
+  },
+  {
+   "key": "frontMatter.git.submodule.branch",
+   "group": "Other",
+   "kind": "string",
+   "default": "",
+   "description": "Specify the submodule branch to checkout."
+  },
+  {
+   "key": "frontMatter.git.submodule.folder",
+   "group": "Other",
+   "kind": "string",
+   "default": "",
+   "description": "Specify the submodule folder of your content, this can be handy when you are using multiple submodules."
+  },
+  {
+   "key": "frontMatter.global.activeMode",
+   "group": "Global",
+   "kind": "string",
+   "default": "",
+   "description": "Specify the activated mode of Front Matter."
+  },
+  {
+   "key": "frontMatter.global.modes",
+   "group": "Global",
+   "kind": "json",
+   "default": [],
+   "description": "Specify the modes you want to use for Front Matter."
+  },
+  {
+   "key": "frontMatter.global.notifications",
+   "group": "Global",
+   "kind": "json",
+   "default": [
+    "info",
+    "warning",
+    "error"
+   ],
+   "description": "Specifies the notifications you want to see. By default, all notifications types will be shown."
+  },
+  {
+   "key": "frontMatter.global.disabledNotifications",
+   "group": "Other",
+   "kind": "choice",
+   "choices": [
+    "requiredFieldValidation"
+   ],
+   "default": [],
+   "description": "This is an array with the notifications types that can be disabled for Front Matter CMS."
+  },
+  {
+   "key": "frontMatter.global.timezone",
+   "group": "Global",
+   "kind": "string",
+   "default": "UTC",
+   "description": "Specify the timezone for your date formatting."
+  },
+  {
+   "key": "frontMatter.media.defaultSorting",
+   "group": "Content",
+   "kind": "choice",
+   "choices": [
+    "LastModifiedAsc",
+    "LastModifiedDesc",
+    "FileNameAsc",
+    "FileNameDesc"
+   ],
+   "default": "",
+   "description": "Specify the default sorting option for the media dashboard."
+  },
+  {
+   "key": "frontMatter.media.contentTypes",
+   "group": "Media",
+   "kind": "json",
+   "default": [
+    {
+     "name": "default",
+     "fileTypes": null,
+     "fields": [
+      {
+       "title": "Title",
+       "name": "title",
+       "type": "string"
+      },
+      {
+       "title": "Caption",
+       "name": "caption",
+       "type": "string"
+      },
+      {
+       "title": "Alt text",
+       "name": "alt",
+       "type": "string"
+      }
+     ]
+    }
+   ],
+   "description": "Specify the media content types you want to use in Front Matter."
+  },
+  {
+   "key": "frontMatter.media.supportedMimeTypes",
+   "group": "Media",
+   "kind": "texts",
+   "default": [
+    "image/*",
+    "video/*",
+    "audio/*"
+   ],
+   "description": "Specify the mime types to support for the media files."
+  },
+  {
+   "key": "frontMatter.media.pasteBehavior",
+   "group": "Media",
+   "kind": "choice",
+   "choices": [
+    "dashboard",
+    "auto",
+    "disabled"
+   ],
+   "default": "dashboard",
+   "description": "Specify what happens when you paste an image into a content file."
+  },
+  {
+   "key": "frontMatter.media.pasteFolder",
+   "group": "Media",
+   "kind": "string",
+   "description": "Specify the folder to store pasted images in. Relative to the workspace, and supports the [[workspace]] placeholder. When left empty, the page bundle folder or the public folder is used."
+  },
+  {
+   "key": "frontMatter.media.pasteFileName",
+   "group": "Media",
+   "kind": "string",
+   "default": "image-{date}-{time}",
+   "description": "Specify the file name to use for pasted images, without the extension. Supports the {filename}, {date}, and {time} placeholders."
+  },
+  {
+   "key": "frontMatter.panel.openOnSupportedFile",
+   "group": "Dashboard",
+   "kind": "boolean",
+   "default": false,
+   "description": "Specifies if you want to open the panel when opening a supported file."
+  },
+  {
+   "key": "frontMatter.panel.freeform",
+   "group": "Panel",
+   "kind": "boolean",
+   "default": true,
+   "description": "Specifies whether the tag picker should allow unknown tags and categories. When enabled, you can enter new values and save them afterward. Default: true."
+  },
+  {
+   "key": "frontMatter.panel.actions.disabled",
+   "group": "Other",
+   "kind": "json",
+   "default": [],
+   "description": "Specify the actions you want to disable in the panel."
+  },
+  {
+   "key": "frontMatter.preview.host",
+   "group": "Site preview",
+   "kind": "string",
+   "default": "",
+   "description": "Specify the host URL (example: http://localhost:1313) to be used when opening the preview."
+  },
+  {
+   "key": "frontMatter.preview.pathName",
+   "group": "Site preview",
+   "kind": "string",
+   "default": "",
+   "description": "Specify the path you want to add after the host and before your slug. This can be used for instance to include the year/month like: yyyy/MM. The date will be generated based on the article its date field value."
+  },
+  {
+   "key": "frontMatter.preview.trailingSlash",
+   "group": "Site preview",
+   "kind": "boolean",
+   "default": "",
+   "description": "Specify if you want to add a trailing slash to the preview URL."
+  },
+  {
+   "key": "frontMatter.site.baseURL",
+   "group": "Site",
+   "kind": "string",
+   "default": "",
+   "description": "Specify the base URL of your site, this will be used for SEO checks."
+  },
+  {
+   "key": "frontMatter.taxonomy.alignFilename",
+   "group": "Taxonomy",
+   "kind": "boolean",
+   "default": false,
+   "description": "Align the filename with the new slug when it gets generated."
+  },
+  {
+   "key": "frontMatter.taxonomy.categories",
+   "group": "Taxonomy",
+   "kind": "texts",
+   "description": "Specifies the categories which can be used in the Front Matter."
+  },
+  {
+   "key": "frontMatter.taxonomy.commaSeparatedFields",
+   "group": "Taxonomy",
+   "kind": "texts",
+   "description": "Specify the fields names that Front Matter should treat as a comma-separated array."
+  },
+  {
+   "key": "frontMatter.taxonomy.contentTypes",
+   "group": "Taxonomy",
+   "kind": "json",
+   "default": [
+    {
+     "name": "default",
+     "pageBundle": false,
+     "fields": [
+      {
+       "title": "Title",
+       "name": "title",
+       "type": "string"
+      },
+      {
+       "title": "Description",
+       "name": "description",
+       "type": "string"
+      },
+      {
+       "title": "Publishing date",
+       "name": "date",
+       "type": "datetime",
+       "default": "{{now}}",
+       "isPublishDate": true
+      },
+      {
+       "title": "Content preview",
+       "name": "preview",
+       "type": "image"
+      },
+      {
+       "title": "Is in draft",
+       "name": "draft",
+       "type": "boolean"
+      },
+      {
+       "title": "Tags",
+       "name": "tags",
+       "type": "tags"
+      },
+      {
+       "title": "Categories",
+       "name": "categories",
+       "type": "categories"
+      }
+     ]
+    }
+   ],
+   "description": "Specify the type of contents you want to use for your articles/pages/etc. Make sure the type is correctly set in your front matter."
+  },
+  {
+   "key": "frontMatter.taxonomy.customTaxonomy",
+   "group": "Taxonomy",
+   "kind": "json",
+   "description": "Specify the custom taxonomy field data."
+  },
+  {
+   "key": "frontMatter.taxonomy.dateFormat",
+   "group": "Taxonomy",
+   "kind": "string",
+   "description": "Specify the date format for your articles. Check date-fns formating for more information."
+  },
+  {
+   "key": "frontMatter.taxonomy.fieldGroups",
+   "group": "Other",
+   "kind": "json",
+   "default": [],
+   "description": "Define the field groups you want to use for your block fields or collection fields."
+  },
+  {
+   "key": "frontMatter.taxonomy.frontMatterType",
+   "group": "Taxonomy",
+   "kind": "choice",
+   "choices": [
+    "YAML",
+    "TOML",
+    "JSON"
+   ],
+   "default": "YAML",
+   "description": "Specify the type of Front Matter to use."
+  },
+  {
+   "key": "frontMatter.taxonomy.indentArrays",
+   "group": "Taxonomy",
+   "kind": "boolean",
+   "default": true,
+   "description": "Specify if arrays in front matter are indented. Default: true."
+  },
+  {
+   "key": "frontMatter.taxonomy.quoteStringValues",
+   "group": "Taxonomy",
+   "kind": "boolean",
+   "default": false,
+   "description": "Specify if you want to quote string values in the front matter."
+  },
+  {
+   "key": "frontMatter.taxonomy.noPropertyValueQuotes",
+   "group": "Taxonomy",
+   "kind": "texts",
+   "default": [],
+   "description": "Specify the properties from which quotes need to be removed."
+  },
+  {
+   "key": "frontMatter.taxonomy.seoContentLengh",
+   "group": "Taxonomy",
+   "kind": "number",
+   "default": 1760,
+   "description": "Specifies the optimal minimum length for your articles. Between 1,760 words – 2,400 is the absolute ideal article length for SEO in 2021. (set to -1 to turn it off)."
+  },
+  {
+   "key": "frontMatter.taxonomy.seoDescriptionField",
+   "group": "Taxonomy",
+   "kind": "string",
+   "default": "description",
+   "description": "Specifies the name of the SEO description field for your page. Default is 'description'."
+  },
+  {
+   "key": "frontMatter.taxonomy.seoDescriptionLength",
+   "group": "Taxonomy",
+   "kind": "number",
+   "default": 160,
+   "description": "Specifies the optimal description length for SEO (set to -1 to turn it off)."
+  },
+  {
+   "key": "frontMatter.taxonomy.seoSlugLength",
+   "group": "Taxonomy",
+   "kind": "number",
+   "default": 75,
+   "description": "Specifies the optimal slug length for SEO (set to -1 to turn it off)."
+  },
+  {
+   "key": "frontMatter.taxonomy.seoTitleField",
+   "group": "Taxonomy",
+   "kind": "string",
+   "default": "title",
+   "description": "Specifies the name of the SEO title field for your page. Default is 'title'."
+  },
+  {
+   "key": "frontMatter.taxonomy.seoTitleLength",
+   "group": "Taxonomy",
+   "kind": "number",
+   "default": 60,
+   "description": "Specifies the optimal title length for SEO (set to -1 to turn it off)."
+  },
+  {
+   "key": "frontMatter.taxonomy.slugPrefix",
+   "group": "Taxonomy",
+   "kind": "string",
+   "description": "Specify a prefix for the slug."
+  },
+  {
+   "key": "frontMatter.taxonomy.slugSuffix",
+   "group": "Taxonomy",
+   "kind": "string",
+   "description": "Specify a suffix for the slug."
+  },
+  {
+   "key": "frontMatter.taxonomy.slugTemplate",
+   "group": "Taxonomy",
+   "kind": "string",
+   "description": "Defines a custom slug template for the content you will create."
+  },
+  {
+   "key": "frontMatter.taxonomy.tags",
+   "group": "Taxonomy",
+   "kind": "texts",
+   "description": "Specifies the tags which can be used in the Front Matter."
+  },
+  {
+   "key": "frontMatter.templates.enabled",
+   "group": "Templates",
+   "kind": "boolean",
+   "default": false,
+   "description": "Specify if you want to use templates."
+  },
+  {
+   "key": "frontMatter.templates.folder",
+   "group": "Templates",
+   "kind": "string",
+   "default": ".frontmatter/templates",
+   "description": "Specify the folder to use for your article templates."
+  },
+  {
+   "key": "frontMatter.templates.prefix",
+   "group": "Templates",
+   "kind": "string",
+   "default": "{{date|yyyy-MM-dd}}",
+   "description": "Specify the prefix you want to add for your new article filenames."
+  },
+  {
+   "key": "frontMatter.validation.enabled",
+   "group": "Validation",
+   "kind": "boolean",
+   "default": true,
+   "description": "Specify if you want to enable front matter validation. When enabled, the extension will validate your front matter against the content type schema."
+  },
+  {
+   "key": "frontMatter.contentHealth.enabled",
+   "group": "ContentHealth",
+   "kind": "boolean",
+   "default": true,
+   "description": "Enable the Content Health panel that shows readability scores, broken links, and freshness warnings."
+  },
+  {
+   "key": "frontMatter.contentHealth.checkExternalLinks",
+   "group": "ContentHealth",
+   "kind": "boolean",
+   "default": false,
+   "description": "When enabled, Front Matter will also perform HTTP HEAD requests to validate external links (may slow down the panel on articles with many external links)."
+  },
+  {
+   "key": "frontMatter.contentHealth.freshnessThreshold",
+   "group": "ContentHealth",
+   "kind": "number",
+   "default": 180,
+   "description": "Number of days after which content is considered stale and a freshness warning is shown (0 disables the warning)."
+  },
+  {
+   "key": "frontMatter.contentHealth.minReadability",
+   "group": "ContentHealth",
+   "kind": "number",
+   "default": 0,
+   "description": "Minimum Flesch Reading Ease score (0–100) before a readability warning is shown (0 disables the threshold)."
+  },
+  {
+   "key": "frontMatter.website.host",
+   "group": "Other",
+   "kind": "string",
+   "description": "Specify the host URL of your website."
+  },
+  {
+   "key": "frontMatter.logging",
+   "group": "Other",
+   "kind": "choice",
+   "choices": [
+    "error",
+    "warn",
+    "info",
+    "verbose"
+   ],
+   "default": "info",
+   "description": ""
+  },
+  {
+   "key": "frontMatter.copilot.family",
+   "group": "Other",
+   "kind": "string",
+   "default": "gpt-5.6-luna",
+   "description": "Specify the LLM family of the Copilot you want to use."
+  },
+  {
+   "key": "frontMatter.copilot.enabled",
+   "group": "Other",
+   "kind": "boolean",
+   "default": true,
+   "description": "Specify if you want to enable GitHub Copilot AI suggestions (requires GitHub Copilot extension)."
+  }
+ ]
+}

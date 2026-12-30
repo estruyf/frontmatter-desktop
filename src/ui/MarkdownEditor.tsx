@@ -1,132 +1,165 @@
-import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
-import { markdown, markdownKeymap, markdownLanguage } from '@codemirror/lang-markdown';
-import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
-import { EditorSelection, EditorState } from '@codemirror/state';
+import { defaultKeymap } from '@codemirror/commands';
+import { insertNewlineContinueMarkupCommand, markdown, markdownKeymap, markdownLanguage } from '@codemirror/lang-markdown';
+import { HighlightStyle, syntaxHighlighting, syntaxTree } from '@codemirror/language';
+import { Compartment, EditorState } from '@codemirror/state';
 import { EditorView, keymap, placeholder } from '@codemirror/view';
 import { tags as t } from '@lezer/highlight';
-import { Bold, Code, Heading1, Heading2, Heading3, Heading4, Image, Italic, Link, List, Maximize2, Minimize2, Puzzle, Quote } from 'lucide-react';
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { Bold, Code, Heading1, Heading2, Heading3, Heading4, ChevronDown, FileCode2, Heading, Image, Italic, Link, List, ListChecks, ListOrdered, Minimize2, Redo2, Undo2, Minus, Plus, Quote, Sparkles, SquareCode, Strikethrough, Table, TextQuote, Type } from 'lucide-react';
+import { type ReactNode, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { forPage } from '../core/snippetFind';
+import { renderSnippet } from '../core/snippets';
 import type { Site } from '../core/types';
+import { snippetForVideo, videoEmbed, videoIn } from '../core/video';
+import { type ChangeSnippet, openSnippet, snippetBox } from './snippetBox';
+import { codeBlock, endTasks, insert, insertBlocks, insertRule, insertTable, prefixLines, toList, wrap } from './formatting';
 import { type Picked, useImages } from './images';
 import { LinkDialog } from './LinkDialog';
+import { linkTarget, markdownFrom } from './pasteHtml';
+import { type SlashItem, slashMenu } from './slash';
+import { centre, typewriter } from './typewriter';
+import { formatted as withoutMarks, isFormatted, linkAt, toggleMark } from './formatted';
+import { found, show } from './found';
+import { changeWithAi, InlineAi, inlineAi } from './InlineAi';
+import { offerInMenu } from './menu';
 import { writingStats } from './writing';
 
-const highlight = HighlightStyle.define([
+export const highlight = HighlightStyle.define([
+  { tag: t.heading1, fontWeight: '700', fontSize: '1.5em' },
+  { tag: t.heading2, fontWeight: '700', fontSize: '1.3em' },
+  { tag: t.heading3, fontWeight: '700', fontSize: '1.12em' },
   { tag: t.heading, fontWeight: '700', color: 'var(--ink)' },
   { tag: t.strong, fontWeight: '700' },
   { tag: t.emphasis, fontStyle: 'italic' },
+  { tag: t.strikethrough, textDecoration: 'line-through' },
   { tag: [t.link, t.url], color: 'var(--accent)' },
-  { tag: t.monospace, color: 'var(--code)' },
+  { tag: t.monospace, color: 'var(--code)', fontFamily: 'var(--mono)', fontSize: '.92em' },
   { tag: [t.processingInstruction, t.meta, t.quote, t.comment], color: 'var(--muted)' },
 ]);
 
-/** Put marks around the selection, or take them away when they are already there. */
-function wrap(view: EditorView, before: string, after = before) {
-  view.dispatch(
-    view.state.changeByRange((r) => {
-      const { doc } = view.state;
-      if (doc.sliceString(r.from - before.length, r.from) === before && doc.sliceString(r.to, r.to + after.length) === after) {
-        return {
-          changes: [{ from: r.from - before.length, to: r.from }, { from: r.to, to: r.to + after.length }],
-          range: EditorSelection.range(r.from - before.length, r.to - before.length),
-        };
-      }
-      return { changes: [{ from: r.from, insert: before }, { from: r.to, insert: after }], range: EditorSelection.range(r.from + before.length, r.to + before.length) };
-    }),
-  );
-  view.focus();
+interface Tool {
+  label: string;
+  Icon: typeof Bold;
+  key?: string;
+  run: (v: EditorView) => void;
 }
 
-function prefixLines(view: EditorView, prefix: string) {
-  const { from, to } = view.state.selection.main;
-  const { doc } = view.state;
-  const lines = [];
-  const last = doc.lineAt(to > from ? to - 1 : to);
-  for (let n = doc.lineAt(from).number; n <= last.number; n++) {
-    const { from, text } = doc.line(n);
-    const marker = prefix.startsWith('#') ? text.match(/^#{1,6}(?:[ \t]+|$)/)?.[0] : undefined;
-    lines.push({ from, marker, matches: marker ? marker.trimEnd() === prefix.trimEnd() : text.startsWith(prefix) });
-  }
-  const remove = lines.every((l) => l.matches);
-  const changes = view.state.changes(lines.map(({ from, marker }) => ({
-    from, to: from + (marker?.length ?? (remove ? prefix.length : 0)), insert: remove ? '' : prefix,
-  })));
-  view.dispatch({ changes, selection: view.state.selection.map(changes, 1) });
-  view.focus();
-}
+/** Around marks that can't be seen, it takes more to do what someone expects. */
+const mark = (v: EditorView, with_: string) => (isFormatted(v.state) ? toggleMark(v, with_) : wrap(v, with_));
 
-const formatting = (link: (v: EditorView) => void) => [
+const formatting = (link: (v: EditorView) => void): Tool[] => [
   ...[Heading1, Heading2, Heading3, Heading4].map((Icon, index) => ({
     label: `Heading ${index + 1}`, Icon, key: `Mod-Alt-${index + 1}`,
     run: (v: EditorView) => prefixLines(v, '#'.repeat(index + 1) + ' '),
   })),
-  { label: 'Bold', Icon: Bold, key: 'Mod-b', run: (v: EditorView) => wrap(v, '**') },
-  { label: 'Italic', Icon: Italic, key: 'Mod-i', run: (v: EditorView) => wrap(v, '_') },
+  { label: 'Bold', Icon: Bold, key: 'Mod-b', run: (v: EditorView) => mark(v, '**') },
+  { label: 'Italic', Icon: Italic, key: 'Mod-i', run: (v: EditorView) => mark(v, '_') },
+  { label: 'Strikethrough', Icon: Strikethrough, key: 'Mod-Shift-x', run: (v) => mark(v, '~~') },
   { label: 'Link', Icon: Link, key: 'Mod-k', run: link },
-  { label: 'List', Icon: List, key: 'Mod-Shift-8', run: (v: EditorView) => prefixLines(v, '- ') },
+  { label: 'List', Icon: List, key: 'Mod-Shift-8', run: (v) => toList(v, 'bullet') },
+  { label: 'Numbered list', Icon: ListOrdered, key: 'Mod-Shift-7', run: (v) => toList(v, 'number') },
+  { label: 'Task list', Icon: ListChecks, key: 'Mod-Shift-9', run: (v) => toList(v, 'task') },
   { label: 'Quote', Icon: Quote, key: 'Mod-Shift-.', run: (v: EditorView) => prefixLines(v, '> ') },
-  { label: 'Code', Icon: Code, key: 'Mod-e', run: (v: EditorView) => wrap(v, '`') },
+  { label: 'Code', Icon: Code, key: 'Mod-e', run: (v: EditorView) => mark(v, '`') },
+  { label: 'Code block', Icon: SquareCode, run: codeBlock },
+  { label: 'Table', Icon: Table, run: insertTable },
+  { label: 'Divider', Icon: Minus, run: insertRule },
 ];
 
-function insert(view: EditorView, text: string) {
-  view.dispatch(view.state.replaceSelection(text), { scrollIntoView: true });
-  view.focus();
-}
+const readWork = (view: EditorView) => view.state.field(inlineAi);
+/** What is selected, or else the line with the cursor. */
+const passage = ({ state }: EditorView) => (state.selection.main.empty ? state.doc.lineAt(state.selection.main.head) : state.selection.main);
+
+/** `wrapped`: with the comments that say what was filled in, which need lines of their own. */
+export type InsertText = (text: string, wrapped?: string) => void;
+const inserter = (v: EditorView): InsertText => (text, wrapped) => {
+  const { from, to } = v.state.selection.main;
+  const alone = !v.state.sliceDoc(v.state.doc.lineAt(from).from, from).trim() && !v.state.sliceDoc(to, v.state.doc.lineAt(to).to).trim();
+  insert(v, (alone && wrapped) || text);
+};
+
+export type PageSteps = Record<'Undo' | 'Redo', { what: string; run?: () => void }>;
+export const Steps = ({ steps }: { steps: PageSteps }) => ([['Undo', Undo2, 'Ctrl/Cmd+Z'], ['Redo', Redo2, 'Ctrl/Cmd+Shift+Z']] as const).map(([name, Icon, key]) => (
+  <button key={name} className="ghost" aria-label={name} title={`${name}${steps[name].what && `: ${steps[name].what}`} (${key})`} disabled={!steps[name].run} onMouseDown={(e) => e.preventDefault()} onClick={steps[name].run}><Icon size={17} /></button>
+));
+export const RawToggle = ({ on, onToggle }: { on: boolean; onToggle: () => void }) => (
+  <button className="ghost markdown-toggle" aria-pressed={on} title={on ? 'Go back to only the text' : 'Show the whole file, with the front matter, and change it by hand'} onMouseDown={(e) => e.preventDefault()} onClick={onToggle}><FileCode2 size={16} aria-hidden /> Raw</button>
+);
 
 interface Props {
   site: Site;
   path: string;
-  preview: boolean;
-  onPreview: (preview: boolean) => void;
+  /** What can be undone is about the whole page, so that is kept there. Without `run` there is nothing to do. */
+  steps: PageSteps;
+  /** Above the text, in the same column: the title of the page. */
+  above?: ReactNode;
+  focus: boolean;
+  onFocus: () => void;
+  /** Keep the line that is written in the middle. Only in the focus view. */
+  typing: boolean;
+  onTyping: (typing: boolean) => void;
+  /** Show the text without its Markdown. */
+  formatted: boolean;
+  onFormatted: (formatted: boolean) => void;
+  /** Show the whole file. */
+  onRaw: () => void;
   value: string;
   readOnly: boolean;
   nonce: string;
   onChange: (value: string) => void;
   onError: (message: string) => void;
-  /** Put an image or video in the text, in the way the site wants it. */
-  onMedia: (picked: Picked, insert: (text: string) => void) => void;
-  /** Absent when the site has no snippets. */
-  onSnippet?: (selection: string, insert: (text: string) => void) => void;
+  /** Put an image or another file in the text, in the way the site wants it. */
+  onMedia: (picked: Picked, insert: InsertText) => void;
+  /** Absent when there are none, and none can be made. */
+  onSnippet?: (selection: string, insert: InsertText) => void;
+  /** Fill in a snippet that is in the text again. */
+  onChangeSnippet?: ChangeSnippet;
+  /** Make a snippet of this text. */
+  onMakeSnippet?: (text: string) => void;
+  /** Ask the AI tool about a piece of the text. Absent when there is no tool. */
+  onAsk?: (text: string) => void;
+  /** The title of the page, for the AI tool. */
+  title: string;
 }
 
 /** Give the component a new key to replace the text from outside. */
-export function MarkdownEditor({ site, path, preview, onPreview, value, readOnly, nonce, onChange, onError, onMedia, onSnippet }: Props) {
+export function MarkdownEditor({ site, path, steps, above, focus, onFocus, typing, onTyping, formatted, onFormatted, onRaw, value, readOnly, nonce, onChange, onError, onMedia, onSnippet, onChangeSnippet, onMakeSnippet, onAsk, title }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const images = useImages();
-  const [focus, setFocus] = useState(false);
-  useEffect(() => {
-    if (!focus) return;
-    const exit = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !document.querySelector('dialog[open]')) setFocus(false);
-    };
-    document.addEventListener('keydown', exit);
-    return () => document.removeEventListener('keydown', exit);
-  }, [focus]);
-  const [link, setLink] = useState<string | null>(null);
+  const [link, setLink] = useState<{ text: string; url?: string } | null>(null);
+  /** The passage the AI tool works on, and the editor it is in. */
+  const [work, setWork] = useState<{ view: EditorView; at: NonNullable<ReturnType<typeof readWork>> } | null>(null);
   const tools = useMemo(() => formatting((v) => {
     const { from, to } = v.state.selection.main;
-    setLink(v.state.sliceDoc(from, to));
+    const there = isFormatted(v.state) ? linkAt(v.state) : null;
+    if (there) {
+      // The new one takes the place of all of it.
+      v.dispatch({ selection: { anchor: there.from, head: there.to } });
+    }
+    setLink(there ?? { text: v.state.sliceDoc(from, to) });
   }), []);
   const text = useDeferredValue(value);
   const { headings, words, minutes } = useMemo(() => writingStats(text), [text]);
   // The view outlives renders, so its handlers read the latest props from here.
-  const latest = useRef({ onChange, onError, onMedia, images });
+  const latest = useRef({ onChange, onError, onMedia, images, onSnippet, onChangeSnippet, onMakeSnippet, onAsk, snippets: site.config.snippets, site, path });
   useEffect(() => {
-    latest.current = { onChange, onError, onMedia, images };
+    latest.current = { onChange, onError, onMedia, images, onSnippet, onChangeSnippet, onMakeSnippet, onAsk, snippets: site.config.snippets, site, path };
   });
   const initial = useRef({ value, nonce, readOnly });
+  const typingMode = useRef(new Compartment());
+  const look = useRef(new Compartment());
+  const snippetHost = useRef({ snippets: () => latest.current.snippets, onChange: () => latest.current.onChangeSnippet });
 
   useEffect(() => {
     const addImages = (target: EditorView, list: FileList | undefined | null) => {
-      const files = [...(list ?? [])].filter((f) => /^(image|video)\//.test(f.type));
+      const files = [...(list ?? [])].filter((f) => /^(image|video|audio)\/|^application\/pdf$/.test(f.type));
       if (files.length === 0 || initial.current.readOnly) {
         return false;
       }
       void (async () => {
         for (const file of files) {
           try {
-            latest.current.onMedia(await latest.current.images.add(file), (text) => insert(target, text));
+            latest.current.onMedia(await latest.current.images.add(file), inserter(target));
           } catch (e) {
             latest.current.onError((e as Error).message);
           }
@@ -134,15 +167,80 @@ export function MarkdownEditor({ site, path, preview, onPreview, value, readOnly
       })();
       return true;
     };
+    /** With Shift, what is pasted is only its text. */
+    let asText = false;
+    const pasteText = (v: EditorView, data: DataTransfer | null): boolean => {
+      const only = asText;
+      asText = false;
+      if (!data || only || v.state.readOnly || v.state.selection.ranges.length > 1) {
+        return false;
+      }
+      const { from, to, empty } = v.state.selection.main;
+      for (let node: ReturnType<ReturnType<typeof syntaxTree>['resolveInner']> | null = syntaxTree(v.state).resolveInner(from, -1); node; node = node.parent) {
+        // In code and in an address, everything is meant as it is.
+        if (/Code|^URL$|^(Link|Image)$/.test(node.name) && (from > node.from || !empty) && to <= node.to && from < node.to) {
+          return false;
+        }
+      }
+      const { site: { config }, path: page } = latest.current;
+      const text = data.getData('text/plain').trim();
+      const chosen = v.state.sliceDoc(from, to);
+      if (/^https?:\/\/\S+$/i.test(text) && URL.canParse(text)) {
+        if (chosen.trim() && !chosen.includes('\n') && !/^https?:|[[\]]/i.test(chosen.trim())) {
+          const [, before, words, after] = /^(\s*)(.*?)(\s*)$/.exec(chosen)!;
+          insert(v, `${before}[${words}](${linkTarget(text)})${after}`);
+          return true;
+        }
+        const video = videoIn(text);
+        const line = v.state.doc.lineAt(from);
+        if (!video || !empty || line.text.trim()) {
+          // A plain address, also when the browser gives the title of the page with it.
+          return false;
+        }
+        const made = snippetForVideo(video, config.snippets);
+        const next: { text: string; wrapped?: string } = made ? forPage(made.snippet, made.values, renderSnippet(made.snippet, made.values), page, config) : { text: videoEmbed(video, config.frameworkId) };
+        insertBlocks(v, next.wrapped ?? next.text);
+        return true;
+      }
+      // An editor for code says what it is, and there the text is the text.
+      const html = data.types.includes('vscode-editor-data') ? '' : data.getData('text/html');
+      const markdown = html && markdownFrom(html, /\.mdx$/i.test(page));
+      if (!markdown) {
+        return false;
+      }
+      if (markdown.includes('\n\n') || /^(#{1,6} |[-*+] |\d+\. |> |\||```|---)/.test(markdown)) {
+        insertBlocks(v, markdown);
+      } else {
+        insert(v, markdown);
+      }
+      return true;
+    };
+    /** Blocks first: what is inside a line has a button and a shortcut. */
+    const blocks = (): SlashItem[] => {
+      const { images: pictures, onMedia: place, onSnippet: ask } = latest.current;
+      return [
+        ...tools.filter((t) => !/^(Heading 1|Bold|Italic|Strikethrough|Code)$/.test(t.label)),
+        { label: 'Image', hint: 'or a video, sound or PDF', run: (v) => pictures.choose((picked) => place(picked, inserter(v)), true) },
+        ...(ask ? [{ label: 'Snippet', hint: 'one of your own blocks', run: (v: EditorView) => ask('', inserter(v)) }] : []),
+      ];
+    };
+    /** On a Mac a right-click selects the word under it, so what was selected is read before. */
+    let before: { from: number; to: number } | null = null;
+    /** The word a right-click selected by itself (or 'next' until it does): nobody chose that one. */
+    let byClick: { from: number; to: number } | 'next' | null = null;
+    const isByClick = (r: { from: number; to: number }) => byClick !== null && byClick !== 'next' && byClick.from === r.from && byClick.to === r.to;
     const editor = new EditorView({
       parent: host.current!,
       state: EditorState.create({
         doc: initial.current.value,
         extensions: [
           EditorView.cspNonce.of(initial.current.nonce),
-          history(),
+          slashMenu(blocks),
+          found,
+          inlineAi,
+          snippetBox(snippetHost.current),
           keymap.of([
-            ...tools.map(({ key, run }) => ({
+            ...tools.filter((t) => t.key).map(({ key, run }) => ({
               key,
               run(v: EditorView) {
                 if (v.state.readOnly) return false;
@@ -150,19 +248,82 @@ export function MarkdownEditor({ site, path, preview, onPreview, value, readOnly
                 return true;
               },
             })),
+            { key: 'Mod-j', run: (v) => !!latest.current.onAsk && !v.state.readOnly && (changeWithAi(v, passage(v)), true) },
+            // Enter on an empty item ends the list, also when it is the second one.
+            { key: 'Enter', run: (v) => !v.state.readOnly && (endTasks(v) || insertNewlineContinueMarkupCommand({ nonTightLists: false })(v)) },
             ...markdownKeymap,
             ...defaultKeymap,
-            ...historyKeymap,
           ]),
-          markdown({ base: markdownLanguage }),
+          markdown({ base: markdownLanguage, addKeymap: false, pasteURLAsLink: false }),
           syntaxHighlighting(highlight),
           EditorView.lineWrapping,
+          typingMode.current.of([]),
           EditorState.readOnly.of(initial.current.readOnly),
           EditorView.contentAttributes.of({ 'aria-label': 'Text', spellcheck: 'true', autocapitalize: 'on' }),
-          placeholder('Write in Markdown. Paste or drop images straight into the text.'),
-          EditorView.updateListener.of((u) => u.docChanged && latest.current.onChange(u.state.doc.toString())),
+          look.current.of([]),
+          EditorView.updateListener.of((u) => {
+            if (u.docChanged) {
+              byClick = null;
+            } else if (byClick === 'next' && u.selectionSet && !u.state.selection.main.empty) {
+              byClick = u.state.selection.main;
+            }
+            if (u.docChanged) {
+              latest.current.onChange(u.state.doc.toString());
+            }
+            const at = readWork(u.view);
+            if (at !== u.startState.field(inlineAi)) {
+              setWork(at && { view: u.view, at });
+            }
+          }),
+          EditorView.domEventObservers({
+            mousedown: (e, v) => {
+              const { from, to } = v.state.selection.main;
+              const menu = e.button === 2 || e.ctrlKey;
+              before = !menu ? null : isByClick({ from, to }) ? { from, to: from } : { from, to };
+              if (!menu) {
+                byClick = null;
+              }
+            },
+            keydown: (e) => {
+              asText = e.shiftKey && e.key.toLowerCase() === 'v';
+              if (byClick === 'next') {
+                byClick = null;
+              }
+            },
+            contextmenu: (e, v) => {
+              const { onAsk: ask, onMakeSnippet: make } = latest.current;
+              if (!ask && !make) {
+                return;
+              }
+              const chosen = before ?? v.state.selection.main;
+              // Without a mouse, the menu is about where the cursor is.
+              const mouse = before;
+              const at = before ? (v.posAtCoords({ x: e.clientX, y: e.clientY }) ?? chosen.from) : chosen.from;
+              before = null;
+              const selected = chosen.from < chosen.to && at >= chosen.from && at <= chosen.to;
+              const main = v.state.selection.main;
+              if (mouse && !selected && !isByClick(main)) {
+                byClick = main.empty || (main.from === mouse.from && main.to === mouse.to) ? 'next' : main;
+              }
+              const { from, to } = selected ? chosen : v.state.doc.lineAt(at);
+              const text = v.state.sliceDoc(from, to).trim();
+              if (ask && !v.state.readOnly) {
+                offerInMenu(selected ? 'Change the selection with AI…' : text ? 'Change this line with AI…' : 'Write here with AI…', () => changeWithAi(v, { from, to }));
+              }
+              if (ask && text) {
+                offerInMenu(selected ? 'Ask AI about the selection' : 'Ask AI about this line', () => {
+                  v.dispatch({ effects: show.of({ from, to }) });
+                  latest.current.onAsk?.(text);
+                });
+              }
+              if (selected && text && make) {
+                offerInMenu('Make a snippet of this…', () => make(text));
+              }
+            },
+          }),
           EditorView.domEventHandlers({
-            paste: (e, v) => addImages(v, e.clipboardData?.files),
+            // Word and Excel also give a picture of the text, so the text goes first.
+            paste: (e, v) => pasteText(v, e.clipboardData) || addImages(v, e.clipboardData?.files),
             drop: (e, v) => {
               const at = v.posAtCoords({ x: e.clientX, y: e.clientY });
               if (at !== null && e.dataTransfer?.files.length) {
@@ -179,60 +340,109 @@ export function MarkdownEditor({ site, path, preview, onPreview, value, readOnly
       }),
     });
     view.current = editor;
-    return () => editor.destroy();
+    return () => {
+      setWork(null);
+      editor.destroy();
+    };
   }, [tools]);
+
+  useEffect(() => {
+    const editor = view.current;
+    const link = tools.find((t) => t.label === 'Link')!;
+    editor?.dispatch({ effects: look.current.reconfigure(formatted
+      ? [placeholder('Write here, or type / for a menu. Paste or drop images straight into the text.'), withoutMarks({ images: () => latest.current.images, onLink: link.run, snippets: snippetHost.current.snippets, onSnippet: (v, pos) => openSnippet(v, pos, snippetHost.current) })]
+      : placeholder('Write in Markdown, or type / for a menu. Paste or drop images straight into the text.')) });
+  }, [formatted, tools]);
+
+  const middle = focus && typing;
+  useEffect(() => {
+    const editor = view.current;
+    if (!editor || !middle) {
+      return;
+    }
+    const mode = typingMode.current;
+    editor.dispatch({ effects: mode.reconfigure(typewriter) });
+    editor.focus();
+    // Only now there is room above and below the text.
+    const frame = requestAnimationFrame(() => editor.dispatch({ effects: centre(editor) }));
+    return () => {
+      cancelAnimationFrame(frame);
+      if (view.current === editor) {
+        editor.dispatch({ effects: mode.reconfigure([]) });
+      }
+    };
+  }, [middle, tools]);
 
   const jump = (index: number) => {
     const editor = view.current;
     const heading = headings[index];
     if (!editor || !heading) return;
-    if (preview) {
-      host.current?.nextElementSibling?.querySelectorAll('h1,h2,h3,h4,h5,h6')[index]?.scrollIntoView({ block: 'center' });
-    } else {
-      editor.dispatch({ selection: { anchor: heading.from }, effects: EditorView.scrollIntoView(heading.from, { y: 'center' }) });
-      editor.focus();
-    }
+    editor.dispatch({ selection: { anchor: heading.from }, effects: EditorView.scrollIntoView(heading.from, { y: 'center' }) });
+    editor.focus();
   };
 
-  const switchView = (preview: boolean) => {
-    onPreview(preview);
-    // A shorter view can leave the viewport in the fields below the editor.
-    requestAnimationFrame(() => {
-      const sheet = host.current?.closest('.sheet');
-      if (!sheet) return;
-      const { top, bottom } = sheet.getBoundingClientRect();
-      if (top < 0 && bottom < window.innerHeight) sheet.scrollIntoView({ block: 'end' });
-    });
-  };
   const tool = (label: string, Icon: typeof Bold, run: (v: EditorView) => void, key?: string) => (
     <button key={label} className="ghost" aria-label={label} title={key ? `${label} (${key.replace('Mod', 'Ctrl/Cmd').replaceAll('-', '+')})` : label} disabled={readOnly} onClick={() => view.current && run(view.current)}><Icon size={17} /></button>
+  );
+  const named = (label: string) => tools.find((t) => t.label === label)!;
+  const common = (label: string) => {
+    const { Icon, run, key } = named(label);
+    return tool(label, Icon, run, key);
+  };
+  /** Several tools behind one button, by their names. */
+  const more = (name: string, labels: string[], face: ReactNode) => (
+    <details className="menu tool-menu" onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && (e.currentTarget.open = false)}>
+      {/* The text keeps its selection, which is what the tool is for. */}
+      <summary className="ghost" aria-label={name} title={name} onMouseDown={(e) => e.preventDefault()}>{face}</summary>
+      <div>
+        {labels.map((label) => {
+          const { Icon, run } = named(label);
+          return <button key={label} disabled={readOnly} onMouseDown={(e) => e.preventDefault()} onClick={(e) => {
+            e.currentTarget.closest('details')!.open = false;
+            if (view.current) {
+              run(view.current);
+            }
+          }}><Icon size={16} aria-hidden /> {label}</button>;
+        })}
+      </div>
+    </details>
   );
   return (
     <>
       <div className="markdown-head">
-        <div className="tabs" role="group" aria-label="View">
-          <button aria-pressed={!preview} onClick={() => switchView(false)}>Write</button>
-          <button aria-pressed={preview} onClick={() => switchView(true)}>Preview</button>
+        <div className="toolbar" role="toolbar" aria-label="Formatting">
+          <Steps steps={steps} />
+          <span className="tool-gap" aria-hidden />
+          {more('Headings', ['Heading 1', 'Heading 2', 'Heading 3', 'Heading 4'], <><Heading size={17} aria-hidden /> <ChevronDown size={13} aria-hidden /></>)}
+          {['Bold', 'Italic', 'Link', 'List', 'Quote'].map(common)}
+          <span className="tool-gap" aria-hidden />
+          {tool('Insert image', Image, (v) => images.choose((picked) => onMedia(picked, inserter(v)), true))}
+          {onSnippet && tool('Insert snippet', TextQuote, (v) => onSnippet(v.state.sliceDoc(v.state.selection.main.from, v.state.selection.main.to), inserter(v)))}
+          {onAsk && tool('Change with AI', Sparkles, (v) => changeWithAi(v, passage(v)), 'Mod-j')}
+          {more('More formatting', ['Numbered list', 'Task list', 'Strikethrough', 'Code', 'Code block', 'Table', 'Divider'], <><Plus size={17} aria-hidden /> <ChevronDown size={13} aria-hidden /></>)}
           <span className="grow" />
-          <span className="hint">{words} {words === 1 ? 'word' : 'words'} · {minutes} min read</span>
-          {headings.length > 0 && (
-            <select aria-label="Outline" value="" onChange={(e) => jump(Number(e.target.value))}>
-              <option value="" disabled>Outline</option>
-              {headings.map((h, i) => <option key={h.from} value={i}>{'— '.repeat(h.level - 1)}{h.title}</option>)}
-            </select>
-          )}
-          <button className="ghost focus-toggle" aria-label="Focus mode" title={focus ? 'Exit focus mode' : 'Focus mode'} aria-pressed={focus} onClick={() => setFocus(!focus)}>
-            {focus ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
-          </button>
-        </div>
-        <div hidden={preview} className="toolbar" role="toolbar" aria-label="Formatting">
-          {tools.map(({ label, Icon, run, key }) => tool(label, Icon, run, key))}
-          {tool('Insert image', Image, (v) => images.choose((picked) => onMedia(picked, (text) => insert(v, text)), true))}
-          {onSnippet && tool('Insert snippet', Puzzle, (v) => onSnippet(v.state.sliceDoc(v.state.selection.main.from, v.state.selection.main.to), (text) => insert(v, text)))}
+          <button className="ghost markdown-toggle" aria-pressed={!formatted} title={formatted ? 'Show the Markdown the text is written in' : 'Hide the Markdown, and see the text as it reads'} onMouseDown={(e) => e.preventDefault()} onClick={() => onFormatted(!formatted)}><Code size={16} aria-hidden /> Markdown</button>
+          <RawToggle on={false} onToggle={onRaw} />
+          {focus && <button className="ghost focus-toggle" aria-label="Typewriter mode" title="Typewriter mode: the line you write stays in the middle, and the rest fades" aria-pressed={typing} onClick={() => onTyping(!typing)}><Type size={16} /></button>}
+          {focus && <button className="ghost focus-toggle" aria-label="Leave focus" title="Leave focus (Esc)" onClick={onFocus}><Minimize2 size={16} /></button>}
         </div>
       </div>
-      <div hidden={preview} ref={host} className="markdown" />
-      {link !== null && <LinkDialog site={site} path={path} selection={link} headings={headings} onClose={(markdown) => {
+      <div className="writing">
+        {above}
+        <div ref={host} className="markdown" />
+      </div>
+      <div className="writing-foot">
+        <span className="hint">{words} {words === 1 ? 'word' : 'words'} · {minutes} min read</span>
+        <span className="grow" />
+        {headings.length > 0 && (
+          <select aria-label="Jump to a heading" value="" onChange={(e) => jump(Number(e.target.value))}>
+            <option value="" disabled>Jump to a heading</option>
+            {headings.map((h, i) => <option key={h.from} value={i}>{'— '.repeat(h.level - 1)}{h.title}</option>)}
+          </select>
+        )}
+      </div>
+      {work && <InlineAi key={work.at.id} view={work.view} work={work.at} site={site} title={title} />}
+      {link !== null && <LinkDialog site={site} path={path} selection={link.text} address={link.url} headings={headings} onClose={(markdown) => {
         setLink(null);
         requestAnimationFrame(() => {
           if (!view.current) return;
