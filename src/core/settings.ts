@@ -58,6 +58,18 @@ export const ownScripts = (raw: Raw) => list<Raw>(raw[SCRIPTS]).filter((s) => s 
 export function originOf<T extends { raw: Raw }>([main, ...extended]: T[], key: string): T | undefined {
   return main && main.raw[key] !== undefined ? main : [...extended].reverse().find((s) => s.raw[key] !== undefined);
 }
+/** What to write for a setting: nothing when it is what it would be anyway. What another file says
+ *  about it would show again when this one says nothing, so then it is written all the same. */
+export const unlessUsual = (sources: Array<{ raw: Raw }>, key: string, value: unknown, usual: unknown) =>
+  value === usual && sources.filter((s) => s.raw[key] !== undefined).length < 2 ? undefined : value;
+
+/** A setting that is on or off, and off when nobody says anything. `saved`: the files as they were
+ *  read, and `now`: what the site does with those. When none of them has it, it can still be on
+ *  because of something else, such as a script that makes the settings. */
+export function flagOf(sources: Array<{ raw: Raw }>, saved: string[], key: string, now: boolean | undefined) {
+  const elsewhere = !!now && !saved.some((text) => readSettings(text)?.[key] !== undefined);
+  return { on: !!(originOf(sources, key)?.raw[key] ?? elsewhere), write: (on: boolean) => (elsewhere ? on : unlessUsual(sources, key, on, false)) };
+}
 export const ownSnippets = (raw: Raw) => (raw[SNIPPETS] && typeof raw[SNIPPETS] === 'object' ? (raw[SNIPPETS] as Record<string, Partial<Snippet>>) : {});
 
 export function snippetFrom(raw: Raw, name: string): Snippet {

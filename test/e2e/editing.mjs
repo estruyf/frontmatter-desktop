@@ -524,7 +524,7 @@ export const editing = {
     for (const part of [/"title": "Our recipes"/, /"filePrefix": ""/, /"frontMatter\.website\.host": "https:\/\/bakery\.example"/, /"frontMatter\.taxonomy\.seoTitleLength": 50/, /"name": "hours"/]) {
       assert.match(text, part);
     }
-    assert.match(text, /"frontMatter\.content\.autoUpdateDate": false,\n/);
+    assert.doesNotMatch(text, /autoUpdateDate/);
     await tab(t, /^Pages/);
     await page.getByRole('button', { name: /Rye bread/ }).click();
     await page.getByRole('spinbutton', { name: 'Hours' }).waitFor();

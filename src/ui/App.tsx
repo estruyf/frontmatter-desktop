@@ -247,6 +247,11 @@ export function App({ nonce, user, extended }: { nonce: string; user: string; ex
   const reviews = useReviews(localSite, !!review.state?.on, view === 'reviews' && !file, (review.state?.parts ?? []).map((p) => `${p.path} ${p.pull?.number} ${p.pull?.state}`).join());
   /** Sites on this computer where someone said no to reviews. */
   const [direct, setDirect] = useState(() => stored<string[]>('publish-directly', []));
+  const sayNo = (from: Site) => {
+    const next = [...new Set([...direct, from.repo])];
+    setDirect(next);
+    store('publish-directly', next);
+  };
   const latestSite = useRef(localSite);
   latestSite.current = localSite;
   useEffect(() => {
@@ -441,6 +446,10 @@ export function App({ nonce, user, extended }: { nonce: string; user: string; ex
   const onSettings = async () => {
     changes.current++;
     const next = await getSite(site!, site);
+    if (site!.config.git.review && next.config.git.review === undefined) {
+      // Turned off: that is an answer too, so the publish screen does not ask.
+      sayNo(site!);
+    }
     setSite((s) => (s?.owner === next.owner && s.repo === next.repo && s.branch === next.branch ? next : s));
   };
 
@@ -977,7 +986,7 @@ export function App({ nonce, user, extended }: { nonce: string; user: string; ex
       ) : (view === 'changes') ? (
         <ChangesView
           {...sending(site)} said={published} onOpen={openFile} onLost={setPullError} review={review}
-          ask={site.config.git.review === undefined && !direct.includes(site.repo) ? { yes: () => wantReviews(site), no: () => (setDirect([...direct, site.repo]), store('publish-directly', [...direct, site.repo])) } : null}
+          ask={site.config.git.review === undefined && !direct.includes(site.repo) ? { yes: () => wantReviews(site), no: () => sayNo(site) } : null}
           onLeave={() => toBase(site)}
           onSee={(w) => go({ repo, branch, view: 'reviews', review: reviewId(w.part, w.number) })}
           onSetUp={() => go({ repo, branch, view: 'settings', panel: 'app' })}

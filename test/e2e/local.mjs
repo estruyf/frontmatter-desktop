@@ -3571,6 +3571,25 @@ const scenarios = {
     await page.getByRole('region', { name: 'Unsaved settings' }).getByRole('button', { name: 'Save…' }).click();
     await page.getByRole('dialog', { name: 'Save the settings' }).getByRole('button', { name: 'Save', exact: true }).click();
     await page.getByRole('button', { name: 'Review and send' }).waitFor();
+    // Off is what it is without the setting, so nothing of it stays in the file.
+    assert.equal(parseJsonc(read(t, 'frontmatter.json'))['frontMatter.git.review'], true);
+    // As someone who never answered the question on this computer.
+    await page.evaluate(() => Object.keys(localStorage).filter((k) => k.includes('publish-directly')).forEach((k) => localStorage.removeItem(k)));
+    await page.reload();
+    const box = page.getByLabel('Someone looks at changes before they are online');
+    await box.waitFor();
+    await box.uncheck();
+    assert.equal(await box.isChecked(), false);
+    await page.getByRole('region', { name: 'Unsaved settings' }).getByRole('button', { name: 'Save…' }).click();
+    await page.getByRole('dialog', { name: 'Save the settings' }).getByRole('button', { name: 'Save', exact: true }).click();
+    await page.getByRole('status').filter({ hasText: 'Saved.' }).waitFor();
+    await page.getByRole('button', { name: 'Review and publish' }).waitFor();
+    assert.equal(git(t.folder, 'status', '--porcelain').trim(), `M ${LOAF}`);
+    // It was turned off here, which is an answer.
+    await publishing(t);
+    await page.getByRole('form', { name: 'Publish' }).getByRole('button', { name: 'Publish 1 change' }).waitFor();
+    assert.equal(await question.count(), 0);
+    assert.equal(await box.count(), 0);
   },
 
   async 'reviews: read one of someone else, ask for changes, approve and merge'(t) {

@@ -5,7 +5,7 @@ import { previewPath } from '../src/core/create';
 import { contentFolders, detectFramework, usesRelativeImages } from '../src/core/frameworks';
 import { fieldsFromPages, missingFields, titleFor } from '../src/core/infer';
 import { addTo, renameKey, setAt, swapWithNext } from '../src/core/jsonc';
-import { changedLines, findProblems, FOLDERS, placeOf, readSettings, removeType, renameType, SNIPPETS, TYPES, whatIsBroken } from '../src/core/settings';
+import { changedLines, findProblems, FOLDERS, placeOf, readSettings, removeType, renameType, SNIPPETS, TYPES, whatIsBroken, flagOf, unlessUsual } from '../src/core/settings';
 import { newSettings, suggestFolders, suggestImages, typeFor } from '../src/core/setup';
 import type { SettingsInfo } from '../src/core/types';
 
@@ -177,5 +177,24 @@ describe('a new site', () => {
     const inFolder = { ...info, folders: [{ path: 'web/content/posts', count: 1, likely: true, heads: [] }, { path: 'other', count: 1, likely: false, heads: [] }] };
     expect(suggestFolders(inFolder, [], 'web').map((f) => f.path)).toEqual(['content/posts']);
     expect(typeFor(suggestFolders(inFolder, [], 'web')[0], ['posts']).name).toBe('posts-2');
+  });
+});
+
+describe('a setting that is on or off', () => {
+  const [KEY, on, off] = ['frontMatter.git.review', '{"frontMatter.git.review": true}', '{"frontMatter.git.review": false}'];
+  const flag = (now: string[], saved: string[], site?: boolean) => flagOf(now.map((t) => ({ raw: readSettings(t)! })), saved, KEY, site);
+  it('is left out when it is off, as it is without it', () => {
+    expect([flag([on], [on], true).write(false), flag(['{}'], ['{}']).write(true)]).toEqual([undefined, true]);
+    // Taken out here and not saved yet: what the site still does is from before.
+    expect(flag(['{}'], [on], true).on).toBe(false);
+    expect(flag([off], [off], false).on).toBe(false);
+  });
+  it('is written when it would be on otherwise', () => {
+    // The main file first, and then one that it extends.
+    expect(flag([on, on], [on, on], true).write(false)).toBe(false);
+    // On because of something that is in none of the files.
+    expect(flag(['{}'], ['{}'], true)).toMatchObject({ on: true });
+    expect([flag(['{}'], ['{}'], true).write(false), flag([off], ['{}'], true).on]).toEqual([false, false]);
+    expect(unlessUsual([], 'x', true, true)).toBeUndefined();
   });
 });

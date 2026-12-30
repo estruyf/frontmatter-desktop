@@ -17,6 +17,7 @@ What changed for people who use the app. The part of a version becomes the notes
 ## [0.1.0] - 2026-12-30
 
 The first version of Front Matter as an app of its own, for Macs with Apple silicon. You don't need VS Code for it.
+- A setting that you turn off is left out of the settings file when off is what it is anyway, instead of written as `false`.
 
 - **Your site is a folder.** Open one, get one from GitHub, or start a new site. It reads the same `frontmatter.json` as the VS Code extension.
 - **Write and manage pages.** Forms for the front matter, a Markdown editor with a preview, and a list and calendar of all pages.

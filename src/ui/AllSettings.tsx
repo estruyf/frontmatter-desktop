@@ -3,7 +3,7 @@ import { CARD } from '../core/cards';
 import { IMAGE_RULES } from '../core/imageRules';
 import { readJsonc, setTextAt, textAt, setAt } from '../core/jsonc';
 import { Select, Switch, Text } from './Form';
-import { originOf } from '../core/settings';
+import { originOf, unlessUsual } from '../core/settings';
 import { useTyped } from './typed';
 import type { PanelProps } from './TypesEditor';
 
@@ -84,7 +84,7 @@ export function AllSettings({ sources, file, disabled, onEdit, search, onPanel }
                 {OWN[s.key] ? (
                   <div className="field"><span className="label">{titleOf(s.key)}</span><p className="hint">{s.description} <button type="button" className="link" onClick={() => onPanel(OWN[s.key])}>Change this under “{OWN[s.key]}”</button></p></div>
                 ) : (
-                  <Control setting={s} value={value} source={from && textAt(from.text, [s.key])} disabled={disabled} onChange={set} onText={(next) => write(s.key, next, target)} />
+                  <Control setting={s} value={value} source={from && textAt(from.text, [s.key])} disabled={disabled} onChange={(next) => set(s.kind === 'boolean' ? unlessUsual(sources, s.key, next, s.default) : next)} onText={(next) => write(s.key, next, target)} />
                 )}
                 <p className="hint setting-from">
                   <code>{s.key}</code>
