@@ -40,7 +40,9 @@ try {
   const area = await page.evaluate(() => { const { x, width, height } = navigator.windowControlsOverlay.getTitlebarAreaRect(); return { x, right: x + width, height }; });
   const site = await page.getByTitle('Choose another site').boundingBox();
   const plus = await page.getByRole('button', { name: 'Open a page' }).boundingBox();
-  assert.ok(area.x === 0 || site.y >= area.height || site.x >= area.x, JSON.stringify({ area, site }));
+  // On a Mac the title bar is higher than its buttons, which start at 18 (`trafficLightPosition`) and are 16 high at most.
+  const under = process.platform === 'darwin' ? 18 + 16 : area.height;
+  assert.ok(area.x === 0 || site.y >= under || site.x >= area.x, JSON.stringify({ area, site }));
   assert.ok(plus.x >= area.x && plus.x + plus.width <= area.right, JSON.stringify({ area, plus }));
   await page.screenshot({ path: new URL('./output/electron-editor.png', import.meta.url).pathname });
   // With only the icons at the side, the tabs keep clear of those buttons too.

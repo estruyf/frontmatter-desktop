@@ -245,6 +245,18 @@ export const editing = {
     await text.getByText('[Loaf](/bread)').waitFor();
   },
 
+  async 'write: the line at the end stays above the bar at the bottom'(t) {
+    const { page } = t;
+    await openLoaf(t);
+    await page.locator('.writing .cm-content').click();
+    await page.keyboard.press('ControlOrMeta+End');
+    for (let i = 1; i <= 12; i++) {
+      await page.keyboard.type(`\n\nLine ${i}`);
+      const [line, bar] = [await page.locator('.writing .cm-line', { hasText: new RegExp(`^Line ${i}$`) }).boundingBox(), await page.locator('.writing-foot').boundingBox()];
+      assert.ok(line.y + line.height <= bar.y + 1, JSON.stringify({ i, line, bar }));
+    }
+  },
+
   async 'edit fields and text, one commit with only those lines'(t) {
     await openLoaf(t);
     await t.page.screenshot({ path: `${OUT}editor.png` });

@@ -252,6 +252,8 @@ export function MarkdownEditor({ site, path, steps, above, focus, onFocus, typin
           markdown({ base: markdownLanguage, addKeymap: false, pasteURLAsLink: false }),
           syntaxHighlighting(highlight),
           EditorView.lineWrapping,
+          // The bar with the number of words lies over the text: the line that is written stays above it.
+          EditorView.scrollMargins.of((v) => ({ bottom: (v.dom.closest('.writing')?.parentElement?.querySelector<HTMLElement>(':scope > .writing-foot')?.offsetHeight ?? 0) + 8 })),
           typingMode.current.of([]),
           EditorState.readOnly.of(initial.current.readOnly),
           EditorView.contentAttributes.of({ 'aria-label': 'Text', spellcheck: 'true', autocapitalize: 'on' }),
