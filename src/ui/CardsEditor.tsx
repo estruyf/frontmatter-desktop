@@ -8,7 +8,7 @@ import { stripWorkspace } from '../core/config';
 import { addTo, setAt } from '../core/jsonc';
 import { statusOf } from '../core/list';
 import { basename, dirname, join } from '../core/paths';
-import { originOf } from '../core/settings';
+import { originOf, unlessUsual } from '../core/settings';
 import { summarise } from './ContentList';
 import { ItemButtons, Select, Switch, Text } from './Form';
 import { PageCard, PartOfCard } from './PageCard';
@@ -24,10 +24,8 @@ export function CardsEditor(props: PanelProps) {
   // Each setting is read from, and goes back to, the file it is in; a new one to the main file.
   const get = (name: string) => originOf(sources, key(name))?.raw[key(name)];
   const set = (name: string, value: unknown) => {
-    // What another file says about it would show again when this one says nothing.
-    const alone = sources.filter((s) => s.raw[key(name)] !== undefined).length < 2;
     const usual = { [CARD.date]: true, [CARD.state]: true, [CARD.tags]: 'tags', [CARD.title]: '', [CARD.description]: '' }[name];
-    onEdit((t) => setAt(t, [key(name)], alone && value === usual ? undefined : value), originOf(sources, key(name))?.path ?? file);
+    onEdit((t) => setAt(t, [key(name)], unlessUsual(sources, key(name), value, usual)), originOf(sources, key(name))?.path ?? file);
   };
   const look = readCards(get);
   const example = useMemo(() => {

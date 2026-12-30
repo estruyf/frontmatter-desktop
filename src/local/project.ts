@@ -7,7 +7,7 @@ import { frontMatterHead } from '../core/frontmatter';
 import { setAt } from '../core/jsonc';
 import { clean, copyMediaMeta, holdsMedia, mediaMeta, setMediaMeta } from '../core/media';
 import { afterMove, holdsPages } from '../core/move';
-import { basename, dirname, extname, isInside, isMedia, isSafePath, isScriptPath, isWritablePath, join } from '../core/paths';
+import { basename, dirname, extname, isImage, isInside, isMedia, isSafePath, isScriptPath, isWritablePath, join } from '../core/paths';
 import { mentions, repoint } from '../core/references';
 import { readSettings } from '../core/settings';
 import { gatherSettings } from '../core/settingsInfo';
@@ -320,8 +320,9 @@ export class Project {
     }));
   }
 
-  /** Give an image another name, or another folder. Its details move along, and the pages that show it point at the new name. */
-  async renameMedia(from: string, name: string, folder = dirname(from)): Promise<{ path: string; changed: string[] }> {
+  /** Give an image another name, or another folder. Its details move along, and the pages that show it point at the new name.
+   *  `made`: the same picture as a file of another kind, which takes its place. */
+  async renameMedia(from: string, name: string, folder = dirname(from), made?: { kind: string; sha: string; bytes: Buffer }): Promise<{ path: string; changed: string[] }> {
     const opened = await this.open();
     const config = await this.config(opened);
     const dot = basename(from).lastIndexOf('.');
@@ -330,10 +331,17 @@ export class Project {
     if (!opened.paths.includes(from) || !isSiteMedia(from, config) || dot < 1) {
       throw new BadRequest('This image is no longer in the folder.');
     }
+    // On a Mac "a.PNG" and "a.png" are one file, which would be removed after it is written.
+    if (made && from.slice(from.lastIndexOf('.') + 1).toLowerCase() === made.kind) {
+      throw new BadRequest('This image already is of that kind.');
+    }
+    if (made && (!isImage(from) || (await this.current(from)) !== made.sha)) {
+      throw new ConflictError([from]);
+    }
     if (folder !== dirname(from) && (!isSafePath(folder) || !holdsMedia(folder, config))) {
       throw new BadRequest('Images in that folder would not be on your site.');
     }
-    const to = wanted && join(folder, wanted + basename(from).slice(dot));
+    const to = wanted && join(folder, wanted + (made ? `.${made.kind}` : basename(from).slice(dot)));
     if (!to || !isSafePath(to)) {
       throw new BadRequest('Use letters and numbers for the name.');
     }
@@ -350,13 +358,22 @@ export class Project {
     const database = mediaDatabase(config);
     const text = await this.text(database);
     const details = text && copyMediaMeta(text, config.root, from, to, true);
-    await mkdir(dirname(target), { recursive: true });
-    await rename(source, target);
+    if (made) {
+      await writeBytes(this.root, to, made.bytes);
+    } else {
+      await mkdir(dirname(target), { recursive: true });
+      await rename(source, target);
+    }
     for (const f of files) {
       await writeBytes(this.root, f.path, Buffer.from(f.text, 'utf8'));
     }
     if (details) {
       await writeBytes(this.root, database, Buffer.from(details, 'utf8'));
+    }
+    if (made) {
+      // Last: until everything points at the new one, the original is still there.
+      await removeFile(this.root, from);
+      this.known.delete(from);
     }
     return { path: to, changed: files.map((f) => f.path) };
   }

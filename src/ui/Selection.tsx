@@ -2,6 +2,7 @@
 
 import { FolderInput, Pencil, Play, Trash2 } from 'lucide-react';
 import { useState } from 'react';
+import type { ReactNode } from 'react';
 import type { Script } from '../core/types';
 
 export interface Selection {
@@ -51,9 +52,11 @@ interface Props {
   onEdit?: () => void;
   onMove?: () => void;
   onDelete?: () => void;
+  /** More to do with them. */
+  more?: Array<{ label: string; icon: ReactNode; run: () => void }>;
 }
 
-export function SelectionBar({ selection, all, what, scripts, refuse, onRun, onEdit, onMove, onDelete }: Props) {
+export function SelectionBar({ selection, all, what, scripts, refuse, onRun, onEdit, onMove, onDelete, more = [] }: Props) {
   if (!selection.on) {
     return null;
   }
@@ -75,6 +78,7 @@ export function SelectionBar({ selection, all, what, scripts, refuse, onRun, onE
           </div>
         </details>
       )}
+      {more.map((m) => <button key={m.label} className="button" disabled={count === 0} onClick={m.run}>{m.icon} {m.label}</button>)}
       {onMove && <button className="button" disabled={count === 0} onClick={onMove}><FolderInput size={15} /> Move…</button>}
       {onEdit && <button className="button" disabled={count === 0} onClick={onEdit}><Pencil size={15} /> Edit…</button>}
       {onDelete && <button className="button" disabled={count === 0} onClick={onDelete}><Trash2 size={15} /> Delete…</button>}

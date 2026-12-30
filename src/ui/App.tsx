@@ -8,7 +8,7 @@ import { basename, isMedia } from '../core/paths';
 import { scriptsFor } from '../core/scripts';
 import type { FrontMatterData, GitState, PageFile, Script, Site } from '../core/types';
 import { AiProvider } from './ai';
-import { ApiError, getGit, getPage, getSite, pullGit, saveFiles, type Ref, type SyncStep, trustFolder } from './api';
+import { ApiError, getGit, getPage, getSettings, getSite, leaveReview, pullGit, saveFiles, saveSettings, type Ref, type SyncStep, trustFolder } from './api';
 import { AppSettings, THEME_NAMES } from './AppSettings';
 import { saveWaiting } from './autosave';
 import { BranchDialog } from './BranchDialog';
@@ -36,6 +36,7 @@ import { forget, recall, recentKey, remember } from './remember';
 import { restoreDraft, useRecovery } from './recovery';
 import { SaveDialog } from './SaveDialog';
 import { ScriptRun } from './ScriptRun';
+import { setAt } from '../core/jsonc';
 import { afterSave, baseOf, type Draft, draftText, freshDraft, isDirty, openPage, type Saved, store, stored } from './site';
 import { type OpenSettings, PANELS, SettingsView } from './SettingsView';
 import { SetupView } from './SetupView';
@@ -44,6 +45,9 @@ import { SitePicker } from './SitePicker';
 import { SiteView } from './SiteView';
 import { fromText, hasWork, newSnippet, type SnippetDraft } from './SnippetBuilder';
 import { SnippetsView } from './SnippetsView';
+import { readReviewId, reviewId } from '../core/review';
+import { answerOf, useReview } from './review';
+import { ReviewsView, useReviews } from './ReviewsView';
 import { type Choice, changesOf, count, EVERYTHING, told } from './sync';
 import { InsightsView } from './InsightsView';
 import { add, nextTo, NO_TABS, only, rename, step, type Tabs } from './tabs';
@@ -65,6 +69,8 @@ interface Route extends ListQuery {
   /** The site's own filters of the content list, as `name=value` pairs. */
   by?: string;
   file?: string;
+  /** The number of the review that is open. */
+  review?: string;
 }
 const readRoute = (): Route => Object.fromEntries(new URLSearchParams(location.search));
 const address = (route: Route) => {
@@ -234,6 +240,18 @@ export function App({ nonce, user, extended }: { nonce: string; user: string; ex
   // Asking where the site publishes to can need a password or a key. When that does not work it
   // stops, so that nobody is asked again and again.
   const linked = !!localSite && !!git?.repos.some((r) => r.remote && r.upstream);
+  /** Whether changes are looked at first, and how that goes. */
+  const review = useReview(localSite, !!git?.git && (!!localSite?.config.git.review || ((view === 'changes' || view === 'reviews') && !file)), git?.repos.map((r) => r.branch).join(' '));
+  /** Also when it is asked for and cannot be done: the screen then says why. */
+  const showReviews = !!review.state?.on || (!!git?.git && !!localSite?.config.git.review);
+  const reviews = useReviews(localSite, !!review.state?.on, view === 'reviews' && !file, (review.state?.parts ?? []).map((p) => `${p.path} ${p.pull?.number} ${p.pull?.state}`).join());
+  /** Sites on this computer where someone said no to reviews. */
+  const [direct, setDirect] = useState(() => stored<string[]>('publish-directly', []));
+  const sayNo = (from: Site) => {
+    const next = [...new Set([...direct, from.repo])];
+    setDirect(next);
+    store('publish-directly', next);
+  };
   const latestSite = useRef(localSite);
   latestSite.current = localSite;
   useEffect(() => {
@@ -428,6 +446,10 @@ export function App({ nonce, user, extended }: { nonce: string; user: string; ex
   const onSettings = async () => {
     changes.current++;
     const next = await getSite(site!, site);
+    if (site!.config.git.review && next.config.git.review === undefined) {
+      // Turned off: that is an answer too, so the publish screen does not ask.
+      sayNo(site!);
+    }
     setSite((s) => (s?.owner === next.owner && s.repo === next.repo && s.branch === next.branch ? next : s));
   };
 
@@ -559,7 +581,7 @@ export function App({ nonce, user, extended }: { nonce: string; user: string; ex
     ...Object.keys(drafts).filter((p) => isDirty(drafts[p])).map((path) => ({ path, draft: drafts[path] })),
   ];
   const counts: Record<string, number | undefined> = site
-    ? { content: pages.length, media: site.media.length, snippets: site.config.snippets.length, data: site.config.dataFiles.length }
+    ? { content: pages.length, media: site.media.length, snippets: site.config.snippets.length, data: site.config.dataFiles.length, reviews: reviews.list?.items.filter((r) => r.forMe).length }
     : {};
   /** Files came in from elsewhere: read the folder again. Pages with edits keep them. */
   const received = (from: Site) => {
@@ -657,16 +679,35 @@ export function App({ nonce, user, extended }: { nonce: string; user: string; ex
     await received(site!);
     setPublished(`It is now ${moves.at(-1)!.to}.`);
   };
+  /** Back to the branch the site is made from: every file can be another one there. */
+  const toBase = async (from: Site) => {
+    await saveWaiting();
+    if (working.current) {
+      throw new Error('Save your changes first, or undo them.');
+    }
+    setGit(await leaveReview(from));
+    setAttempt((n) => n + 1);
+  };
+  /** From now on everyone sends changes for review. The setting goes along with the first one. */
+  const wantReviews = async (from: Site) => {
+    if (unsavedSettings) {
+      throw new Error('Save the settings you were changing first.');
+    }
+    const info = await getSettings(from);
+    await saveSettings(from, info, setAt(info.text, ['frontMatter.git.review'], true));
+    setSettings(null);
+    await onSettings();
+  };
   /** What the screen to publish needs. */
   const sending = (from: Site) => ({
     site: from,
     unsaved: changed.length,
     choice,
     onChoice: setChoice,
-    onDone: (state: GitState, steps: SyncStep[]) => {
+    onDone: (state: GitState, steps: SyncStep[], said?: string) => {
       setGit(state);
       setChoice(EVERYTHING);
-      setPublished(told(steps, state));
+      setPublished(said ?? told(steps, state));
       if (steps.some((s) => s.received > 0)) {
         // Pages from others are on disk now.
         void received(from);
@@ -687,12 +728,12 @@ export function App({ nonce, user, extended }: { nonce: string; user: string; ex
     return [
       ...summaries.filter((p) => recent.includes(p.path) && p.path !== file).map((p) => page(p.path, p.title)),
       ...(from.canPush ? [{ id: 'new', label: 'New page', kind: 'Action', first: true, run: newPage }] : []),
-      ...(git?.git ? [{ id: 'publish', label: 'Publish', kind: 'Action', hint: 'Look at your changes and send them', first: true, run: () => void showChanges() }] : []),
+      ...(git?.git ? [{ id: 'publish', label: review.state?.on ? 'Send for review' : 'Publish', kind: 'Action', hint: 'Look at your changes and send them', first: true, run: () => void showChanges() }] : []),
       ...(git?.repos.some((r) => r.remote) ? [{ id: 'latest', label: 'Get latest', kind: 'Action', hint: 'Bring in what others published', first: true, run: () => void getLatest(from) }] : []),
       ...(git?.git ? [{ id: 'branch', label: 'Switch branch', kind: 'Action', hint: 'Or make a new one', first: true, run: toBranches }] : []),
       ...(data && workspace.available ? scriptsFor(from.config.scripts, contentTypeFor(data, file!, from.config)).map((s, i): Command => ({ id: `script ${i}`, label: s.title, kind: 'Script', hint: 'For this page', run: () => setRun({ script: s, targets: [{ path: file!, data }] }) })) : []),
       ...(waysOut(from).map((w): Command => ({ id: `folder ${w.label}`, label: w.label, kind: 'Action', hint: from.local.folder, run: () => void w.run().catch((e: Error) => setStale(e.message)) }))),
-      ...SCREENS.filter(([id]) => id !== 'site' || workspace.available).map(([id, label]): Command => ({ id: `view ${id}`, label, kind: 'Screen', first: true, run: () => go({ repo, branch, view: id }) })),
+      ...SCREENS.filter(([id]) => (id !== 'site' || workspace.available) && (id !== 'reviews' || showReviews)).map(([id, label]): Command => ({ id: `view ${id}`, label, kind: 'Screen', first: true, run: () => go({ repo, branch, view: id }) })),
       ...PANELS.map((p): Command => ({ id: `panel ${p.id}`, label: p.label, kind: 'Settings', hint: p.hint, run: () => go({ repo, branch, view: 'settings', panel: p.id }) })),
       ...(THEMES.filter((t) => t !== theme).map((t): Command => ({ id: `theme ${t}`, label: `Colors: ${THEME_NAMES[t][0].toLowerCase()}`, kind: 'Settings', hint: t === 'system' ? 'Light or dark mode, as the computer is' : `${THEME_NAMES[t][0]} mode`, run: () => void prefer({ theme: t }).catch((e: Error) => setStale(e.message)) }))),
       ...summaries.filter((p) => !recent.includes(p.path)).map((p) => page(p.path, p.title)),
@@ -742,6 +783,7 @@ export function App({ nonce, user, extended }: { nonce: string; user: string; ex
           counts={counts}
           running={workspace.available ? workspace.state : undefined}
           checking={checked !== place && !stale}
+          reviews={showReviews || view === 'reviews'}
           onView={(to) => go({ repo, branch, view: to })}
           onNew={newPage}
           onFind={() => (setAround(false), setFinding(''))}
@@ -763,6 +805,7 @@ export function App({ nonce, user, extended }: { nonce: string; user: string; ex
               open={view === 'changes' && !file}
               onReview={() => void showChanges()}
               branch={mainRepo ? { name: mainRepo.branch || 'No branch', alone: mainRepo.remote && !mainRepo.upstream && !!mainRepo.branch, onOpen: toBranches } : undefined}
+              review={review.state?.on ? { said: review.state.branch === review.state.base ? '' : review.state.pull ? answerOf(review.state.pull).text : 'Sent, not in the site yet' } : undefined}
               onLatest={git?.git && git.repos.some((r) => r.remote) ? () => void getLatest(site) : undefined}
             />
           )}
@@ -774,7 +817,7 @@ export function App({ nonce, user, extended }: { nonce: string; user: string; ex
         <header className="topbar">
           <button className="ghost" aria-label="Menu" aria-expanded={around} aria-controls="sidebar" onClick={() => setAround(!around)}><Menu size={19} /></button>
           <strong className="grow">{file ? '' : SCREENS.find(([id]) => id === view)?.[1]}</strong>
-          {site.canPush && toPublish > 0 && !!git?.git && !(view === 'changes' && !file) && <button className="button accent" onClick={() => void showChanges()}>{onlineSite ? 'Publish' : 'Keep'} {count(toPublish, 'change')}</button>}
+          {site.canPush && toPublish > 0 && !!git?.git && !(view === 'changes' && !file) && <button className="button accent" onClick={() => void showChanges()}>{!onlineSite ? 'Keep' : review.state?.on ? 'Send' : 'Publish'} {count(toPublish, 'change')}</button>}
           <button className="ghost" aria-label="Find anything" onClick={() => setFinding('')}><Search size={18} /></button>
         </header>
       )}
@@ -941,7 +984,23 @@ export function App({ nonce, user, extended }: { nonce: string; user: string; ex
         <SettingsView site={site} open={settings} setOpen={setSettings} onSnippets={() => go({ repo, branch, view: 'snippets' })} panel={route.panel} onPanel={(panel) => go({ repo, branch, view: 'settings', panel })} onSaved={onSettings} nonce={nonce}
           app={<AppSettings looks={looks} onLooks={changeLooks} onStart={(id) => setSite((s) => s && ({ ...s, local: { ...s.local, first: s.repo === id } }))} />} />
       ) : (view === 'changes') ? (
-        <ChangesView {...sending(site)} said={published} onOpen={openFile} onLost={setPullError} />
+        <ChangesView
+          {...sending(site)} said={published} onOpen={openFile} onLost={setPullError} review={review}
+          ask={site.config.git.review === undefined && !direct.includes(site.repo) ? { yes: () => wantReviews(site), no: () => sayNo(site) } : null}
+          onLeave={() => toBase(site)}
+          onSee={(w) => go({ repo, branch, view: 'reviews', review: reviewId(w.part, w.number) })}
+          onSetUp={() => go({ repo, branch, view: 'settings', panel: 'app' })}
+        />
+      ) : view === 'reviews' && review.state && !review.state.on ? (
+        <main className="list stack"><h1>Reviews</h1><p>{review.state.why ?? 'This site does not ask for reviews. You can turn that on under Site settings, Reviews.'}</p></main>
+      ) : view === 'reviews' ? (
+        <ReviewsView
+          site={site} reviews={reviews} which={readReviewId(route.review)}
+          onWhich={(w) => go({ repo, branch, view: 'reviews', review: w ? reviewId(w.part, w.number) : undefined })}
+          onSetUp={() => go({ repo, branch, view: 'settings', panel: 'app' })}
+          // What went in is not here yet, and it can be the review this folder is on.
+          onMerged={() => (review.look(), void getGit(site, true).then(setGit, () => {}))}
+        />
       ) : (view === 'combine') ? (
         <CombineView site={site} onBack={() => go({ repo, branch, view: 'changes' })} onDone={(state) => {
           setGit(state);

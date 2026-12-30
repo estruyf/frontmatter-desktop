@@ -19,7 +19,7 @@ Not planned yet, most useful first. [PARITY.md](PARITY.md) has the full comparis
 - Edit the fields of pages with TOML or JSON front matter.
 - Rich text in fields.
 - `promptCopilot` for scripts.
-- Show a change to someone else before it is online, for example as a pull request.
+- Reviews: comment on one line or paragraph.
 
 ## Pages and media
 

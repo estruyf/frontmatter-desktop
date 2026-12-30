@@ -1,7 +1,7 @@
 // The slice of the extension's settings the web editor understands. Names follow
 // vscode-front-matter's `models/PanelSettings.ts` so the two stay easy to compare.
 
-import type { ImageRules } from './imageRules';
+import type { ImageRules, NamedSize } from './imageRules';
 
 export type FieldType =
   | 'string' | 'number' | 'datetime' | 'boolean' | 'image' | 'choice' | 'tags' | 'categories'
@@ -250,6 +250,8 @@ export interface SiteConfig {
   mediaTypes: MediaType[];
   /** What happens to an image that is added. Undefined: it stays as it is. */
   imageRules?: ImageRules;
+  /** The sizes to choose from when resizing an image. Undefined: the usual ones. */
+  imageSizes?: NamedSize[];
   /** Settings the site uses that only work in VS Code. Shown to the user. */
   notices: string[];
 }
@@ -261,6 +263,8 @@ export interface GitRules {
   requiresCommitMessage: string[];
   disabledBranches: string[];
   submodule: { pull: boolean; push: boolean; branch?: string; folder?: string };
+  /** Only this app reads it: changes go through a review on GitHub. Undefined: nobody said. */
+  review?: boolean;
 }
 
 export interface GitChange {

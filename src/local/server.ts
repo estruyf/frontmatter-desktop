@@ -14,13 +14,16 @@ import { servePreview, Workspace } from '../../runner/server.mjs';
 import { ConfigError, NoConfigError } from '../core/config';
 import { isMedia, isPdf, isSafePath, isWritablePath, mediaMime } from '../core/paths';
 import { type Preferences, readPreferences } from '../core/preferences';
-import type { FileChange, Settled } from '../core/types';
+import type { FileChange, Settled, SiteConfig } from '../core/types';
 import { COMMANDS, type UpdateCommand, type UpdateState } from '../core/updates';
 import { locate } from './files';
 import { AiError, aiStatus, createAi } from './aiApi';
 import type { AiToolSpec } from './ai/tools';
 import { changeOf, GitError, gitState, history, pull, sync, undoChange, versionAt } from './git';
 import { listBranches, switchBranch } from './branches';
+import { checkReview, leaveReview, reviewState, sendForReview, type Tools, pointToContent } from './review';
+import { ReviewSites } from './reviewSite';
+import { answerReview, listReviews, mergeReview, reviewAsset, reviewDetail, reviewFile } from './reviews';
 import { applyCombine, lookCombine } from './combine';
 import { checkLinks } from './links';
 import { BadRequest, ConflictError, type Project } from './project';
@@ -105,6 +108,9 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
   const registry = new Registry(dataDir);
   const ai = createAi({ dataDir, tools: aiTools });
   const workspaces = new Map<string, Workspace>();
+  const reviewSites = new ReviewSites();
+  /** What a review has to know of the site: its rules for Git, and where its content is. */
+  const toolsFor = (config: SiteConfig): Tools => ({ env, rules: config.git, folders: [...config.folders.map((f) => f.path), ...config.dataFiles.map((d) => d.file), ...config.dataFolders.map((d) => d.path), ...(config.staticFolder ? [config.staticFolder] : [])] });
   const user = userInfo().username || 'local';
   const signIn = new GitHubSignIn(env, !env);
   /** Kept by the app and not by the window, which forgets it when its address changes. */
@@ -272,6 +278,27 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
     return path;
   };
   const text = (v: unknown, max = 2000) => (typeof v === 'string' ? v.slice(0, max) : '');
+
+  /** A folder inside the site, as the window gives it. */
+  const inner = (v: unknown) => {
+    const root = text(v);
+    if (root.startsWith('/') || root.split(/[/\\]/).includes('..')) {
+      throw new BadRequest('Unknown folder.');
+    }
+    return root;
+  };
+  /** How the site is started here. */
+  const runSpec = (given: Record<string, unknown>) => {
+    let variables: Record<string, string> = {};
+    try {
+      variables = given.variables ? (JSON.parse(Buffer.from(text(given.variables, 400_000), 'base64').toString('utf8')) as Record<string, string>) : {};
+    } catch {
+      throw new BadRequest('The saved variables can no longer be read. Enter them again under Preview → Details → Start settings.');
+    }
+    return { root: inner(given.root), env: variables, start: text(given.start), prepare: text(given.prepare, 5000) };
+  };
+  // The other name for this computer, so the site and the app don't share cookies.
+  const previewAt = (req: IncomingMessage, at: number | null) => (at ? `http://${(req.headers.host ?? '').startsWith('localhost') ? '127.0.0.1' : 'localhost'}:${at}` : null);
 
   const names = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
 
@@ -463,6 +490,14 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
         const given = await body(req);
         return (await project(given.repo)).renameMedia(text(given.path), text(given.name, 200), given.folder === undefined ? undefined : text(given.folder));
       }
+      case 'POST local/media-convert': {
+        const given = await body(req);
+        const kind = text(given.kind, 10);
+        if (!['webp', 'jpg', 'png'].includes(kind) || typeof given.base64 !== 'string' || !given.base64) {
+          throw new BadRequest('Invalid request.');
+        }
+        return (await project(given.repo)).renameMedia(text(given.path), '', undefined, { kind, sha: text(given.sha, 64), bytes: Buffer.from(given.base64, 'base64') });
+      }
       case 'GET local/search':
         return (await project(query.get('repo'))).search(text(query.get('q'), 200));
       case 'POST local/terms': {
@@ -596,7 +631,83 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
         const p = await project(given.repo);
         const { config } = await p.load();
         // One at a time: two runs of Git in one folder get in each other's way.
-        return (syncing = syncing.catch(() => null).then(() => sync(p.root, config.git, text(given.message, 5000), Array.isArray(given.only) ? names(given.only) : undefined)));
+        return (syncing = syncing.catch(() => null).then(() => checkReview(p.root, config.git, toolsFor(config))).then(() => sync(p.root, config.git, text(given.message, 5000), Array.isArray(given.only) ? names(given.only) : undefined)));
+      }
+      case 'GET git/review': {
+        const p = await project(query.get('repo'));
+        const { config } = await p.load();
+        return reviewState(p.root, config.git, toolsFor(config));
+      }
+      case 'POST git/review': {
+        const given = await body(req);
+        const p = await project(given.repo);
+        const { config } = await p.load();
+        const wanted = { title: text(given.title, 250), text: text(given.text, 20_000), only: Array.isArray(given.only) ? names(given.only) : undefined };
+        return (syncing = syncing.catch(() => null).then(() => sendForReview(p.root, config.git, wanted, toolsFor(config))));
+      }
+      case 'POST git/review-leave': {
+        const p = await project((await body(req)).repo);
+        const { config } = await p.load();
+        return (syncing = syncing.catch(() => null).then(() => leaveReview(p.root, config.git, toolsFor(config))));
+      }
+      case 'GET git/reviews': {
+        const p = await project(query.get('repo'));
+        return listReviews(p.root, toolsFor((await p.load()).config));
+      }
+      case 'GET git/review-detail': {
+        const p = await project(query.get('repo'));
+        return reviewDetail(p.root, Number(query.get('number')), toolsFor((await p.load()).config), query.get('part') ?? '');
+      }
+      case 'GET git/review-file': {
+        const path = query.get('path') ?? '';
+        const p = await project(query.get('repo'));
+        const found = isSafePath(path) ? await reviewFile(p.root, query.get('from') ?? '', query.get('to') ?? '', path, query.get('part') ?? '', toolsFor((await p.load()).config)) : null;
+        if (!found) {
+          throw new NotFound('This file could not be read. You can see it on GitHub.');
+        }
+        return found;
+      }
+      case 'GET git/review-asset': {
+        const path = query.get('path') ?? '';
+        const p = await project(query.get('repo'));
+        const bytes = isSafePath(path) && isMedia(path) ? await reviewAsset(p.root, query.get('commit') ?? '', path, query.get('part') ?? '', toolsFor((await p.load()).config)) : null;
+        if (!bytes) {
+          throw new NotFound('This file could not be read. You can see it on GitHub.');
+        }
+        res.writeHead(200, { 'content-type': mediaMime(path), 'content-length': bytes.length, 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox", 'cache-control': 'private, max-age=31536000, immutable', 'x-content-type-options': 'nosniff' });
+        res.end(bytes);
+        return undefined;
+      }
+      case 'POST git/review-content': {
+        const p = await project((await body(req)).repo);
+        const { config } = await p.load();
+        return (syncing = syncing.catch(() => null).then(() => pointToContent(p.root, toolsFor(config))));
+      }
+      case 'GET git/review-site': {
+        const status = reviewSites.status((await project(query.get('repo'))).id, Number(query.get('after')) || 0);
+        return { site: status && { ...status, previewPort: undefined, preview: previewAt(req, status.previewPort) } };
+      }
+      case 'POST git/review-site': {
+        const given = await body(req);
+        const p = await project(given.repo);
+        const together = (Array.isArray(given.together) ? given.together : []).slice(0, 20).map((t: Record<string, unknown>) => ({ part: text(t?.part), number: Number(t?.number), head: text(t?.head, 64) }));
+        await reviewSites.open(p.id, p.root, { part: text(given.part), number: Number(given.number), head: text(given.head, 64), together }, runSpec(given), toolsFor((await p.load()).config));
+        return { ok: true };
+      }
+      case 'POST git/review-site-stop':
+        await reviewSites.stop((await project((await body(req)).repo)).id);
+        return { ok: true };
+      case 'POST git/review-answer': {
+        const given = await body(req);
+        const p = await project(given.repo);
+        await answerReview(p.root, { number: Number(given.number), part: text(given.part), head: text(given.head, 64), answer: text(given.answer, 20), text: text(given.text, 20_000) }, toolsFor((await p.load()).config));
+        return { ok: true };
+      }
+      case 'POST git/review-merge': {
+        const given = await body(req);
+        const p = await project(given.repo);
+        const { config } = await p.load();
+        return (syncing = syncing.catch(() => null).then(() => mergeReview(p.root, Number(given.number), text(given.head, 64), toolsFor(config), text(given.part))));
       }
       case 'GET git/history':
         return history((await project(query.get('repo'))).root, pagePath(query.get('path')));
@@ -626,9 +737,7 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
       const ws = await workspace(await project(query.get('repo')));
       if (action === 'status') {
         const status = ws.status(Number(query.get('after')) || 0);
-        // The other name for this computer, so the site and the app don't share cookies.
-        const other = (req.headers.host ?? '').startsWith('localhost') ? '127.0.0.1' : 'localhost';
-        return { ...status, previewPort: undefined, preview: status.previewPort ? `http://${other}:${status.previewPort}` : null };
+        return { ...status, previewPort: undefined, preview: previewAt(req, status.previewPort) };
       }
       if (action === 'job') {
         return ws.jobs.get(query.get('id') ?? '') ?? { done: true, error: 'This script run is not known here.' };
@@ -638,24 +747,10 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
       const given = await body(req);
       const p = await project(given.repo);
       const ws = await workspace(p);
-      const rootOf = () => {
-        const root = text(given.root);
-        if (root.split('/').includes('..')) {
-          throw new BadRequest('Unknown folder.');
-        }
-        return root;
-      };
       switch (action) {
-        case 'open': {
-          let env: Record<string, string> = {};
-          try {
-            env = given.variables ? (JSON.parse(Buffer.from(text(given.variables, 400_000), 'base64').toString('utf8')) as Record<string, string>) : {};
-          } catch {
-            throw new BadRequest('The saved variables can no longer be read. Enter them again under Preview → Details → Start settings.');
-          }
-          ws.open({ root: rootOf(), env, start: text(given.start), prepare: text(given.prepare, 5000) });
+        case 'open':
+          ws.open(runSpec(given));
           return { skipped: [] };
-        }
         case 'variables': {
           const values = Object.entries((given.values as Record<string, unknown>) ?? {});
           if (values.length > 100 || !values.every(([k, v]) => /^[A-Za-z_][A-Za-z0-9_]{0,99}$/.test(k) && typeof v === 'string' && v.length <= 20_000)) {
@@ -713,13 +808,14 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
   const close = async () => {
     signIn.stop();
     await ai.closeAll().catch(() => {});
-    await Promise.all(
-      [...workspaces.values()].map(async (ws) => {
+    await Promise.all([
+      reviewSites.close(),
+      ...[...workspaces.values()].map(async (ws) => {
         await ws.close();
         ws.preview.closeAllConnections();
         ws.preview.close();
       }),
-    );
+    ]);
     server.closeAllConnections();
     await new Promise((r) => server.close(r));
   };

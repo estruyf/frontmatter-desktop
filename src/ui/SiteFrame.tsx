@@ -4,9 +4,18 @@ import type { Clicked } from '../core/locate';
 import { store, stored } from './site';
 import type { Workspace } from './workspace';
 
+/** What it needs to know of a site that runs. */
+export type Running = Pick<Workspace, 'status' | 'state' | 'error' | 'lines' | 'open'>;
+export interface Intro {
+  title: string;
+  text: string;
+  action: string;
+}
+const OWN: Intro = { title: 'See your site before anyone else does', text: 'It runs on this computer, and shows a change as soon as it is saved. Nothing goes online.', action: 'Start the site' };
+
 /** The running site in a frame. It is on another address, so it can't reach the app. It runs
  *  from the person's own folder, and so shows what is saved there. */
-export function SiteFrame({ workspace, path, unsaved, onPick }: { workspace: Workspace; path: string; unsaved?: boolean; /** Go to what was clicked on the site. Says whether that was found. */ onPick?: (clicked: Clicked) => boolean }) {
+export function SiteFrame({ workspace, path, intro = OWN, unsaved, onPick }: { workspace: Running; /** Said before it runs. */ intro?: Intro; path: string; unsaved?: boolean; /** Go to what was clicked on the site. Says whether that was found. */ onPick?: (clicked: Clicked) => boolean }) {
   const [reload, setReload] = useState(0);
   const [phone, setPhone] = useState(() => stored('site-phone', false));
   const { status, state, error } = workspace;
@@ -45,9 +54,9 @@ export function SiteFrame({ workspace, path, unsaved, onPick }: { workspace: Wor
         ) : (
           <>
             {(state === 'failed' || error) && <p className="notice bad" role="alert">{error || status?.error || status?.server.error}</p>}
-            <h2>See your site before anyone else does</h2>
-            <p>It runs on this computer, and shows a change as soon as it is saved. Nothing goes online.</p>
-            <button className="button primary" onClick={() => void workspace.open()}><Play size={16} /> Start the site</button>
+            <h2>{intro.title}</h2>
+            <p>{intro.text}</p>
+            <button className="button primary" onClick={() => void workspace.open()}><Play size={16} /> {intro.action}</button>
           </>
         )}
         {state === 'busy' && <p className="page-path">{workspace.lines.at(-1)?.text.slice(0, 160)}</p>}

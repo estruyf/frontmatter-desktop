@@ -30,7 +30,7 @@ export const NETWORK = 180_000;
 /** Keeping a version can run the site's own checks, or wait for someone to unlock their key. */
 export const COMMIT = 10 * 60_000;
 
-export function run(cwd: string, args: string[], timeout = LOCAL): Promise<Ran> {
+export function run(cwd: string, args: string[], timeout = LOCAL, env: Record<string, string> = {}): Promise<Ran> {
   return new Promise((resolve) => {
     execFile(
       gitBinary(),
@@ -39,7 +39,7 @@ export function run(cwd: string, args: string[], timeout = LOCAL): Promise<Ran> 
       ['-c', 'core.fsmonitor=false', '-c', 'submodule.recurse=false', '-c', 'core.quotepath=false', '--literal-pathspecs', ...args],
       // A file name is a name, also with a * in it.
       // Never wait for a password in a terminal nobody sees; never open an editor.
-      { cwd, timeout, maxBuffer: 50_000_000, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_EDITOR: 'true', GIT_MERGE_AUTOEDIT: 'no', LC_ALL: 'C' } },
+      { cwd, timeout, maxBuffer: 50_000_000, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_EDITOR: 'true', GIT_MERGE_AUTOEDIT: 'no', LC_ALL: 'C', ...env } },
       (error, stdout, stderr) => resolve({ ok: !error, out: String(stdout), err: String(stderr), late: !!error?.killed && String(error.code) !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' }),
     );
   });
@@ -148,7 +148,7 @@ export function explain(what: string, r: Ran): string {
 }
 
 /** The branch a submodule is meant to follow, from the settings or `.gitmodules`. */
-async function submoduleBranch(root: string, path: string, rules: GitRules): Promise<string | null> {
+export async function submoduleBranch(root: string, path: string, rules: GitRules): Promise<string | null> {
   if (rules.submodule.branch && (!rules.submodule.folder || rules.submodule.folder.replace(/\/+$/, '') === path)) {
     return rules.submodule.branch;
   }
@@ -316,14 +316,16 @@ async function checkLeftOut(root: string, repos: GitRepoState[], rules: GitRules
 }
 
 /** Keep a version of every change, get what others published, and send it on.
- *  With `chosen`, only those files; the others stay as they are in the folder. */
-export async function sync(root: string, rules: GitRules, message: string, chosen?: string[]): Promise<{ steps: SyncStep[]; state: GitState }> {
+ *  With `chosen`, only those files; the others stay as they are in the folder.
+ *  With `within`, only these repositories, and the site keeps the content it has: for a review. */
+export async function sync(root: string, rules: GitRules, message: string, chosen?: string[], within?: string[]): Promise<{ steps: SyncStep[]; state: GitState }> {
   const before = await gitState(root);
   if (!before.git) {
     throw new GitError('This folder is not a Git repository, so there is nowhere to publish to.');
   }
   const site = before.repos.find((r) => r.path === '')!;
-  if (rules.disabledBranches.includes(site.branch)) {
+  const repos = before.repos.filter((r) => !within || within.includes(r.path));
+  if (repos.includes(site) && rules.disabledBranches.includes(site.branch)) {
     throw new GitError(`The settings of this site don't allow publishing from “${site.branch}”.`);
   }
   const text = message.trim() || rules.commitMessage;
@@ -332,10 +334,10 @@ export async function sync(root: string, rules: GitRules, message: string, chose
   }
   const only = chosen && new Set(chosen);
   if (only) {
-    await checkLeftOut(root, before.repos, rules, only);
+    await checkLeftOut(root, repos, rules, only);
   }
   const steps: SyncStep[] = [];
-  for (const { path } of before.repos) {
+  for (const { path } of repos) {
     const name = path ? `“${path}”` : 'The site';
     const cwd = join(root, path);
     // Read again: publishing the content folder changes what the site has to save.
@@ -349,7 +351,7 @@ export async function sync(root: string, rules: GitRules, message: string, chose
     now = await onBranch(root, now, rules);
     const step: SyncStep = { path, saved: 0, received: 0, sent: false };
     // A content folder that is not sent on: the site keeps pointing at what others can get.
-    const unsent = !path && !rules.submodule.push ? now.changes.filter((c) => c.state === 'folder').map((c) => c.path) : [];
+    const unsent = !path && (within || !rules.submodule.push) ? now.changes.filter((c) => c.state === 'folder').map((c) => c.path) : [];
     const left = [...unsent, ...leftOut(now, only)];
     if (now.changes.length > 0) {
       let staged = await run(cwd, ['add', '-A'], COMMIT);

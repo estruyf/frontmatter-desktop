@@ -172,7 +172,7 @@ function TypeForm({ site, info, raw, sources, collections, elsewhere, disabled, 
             <Text label="Address on the site" code placeholder="As under “Basics”" value={type.previewPath} disabled={disabled} hint="The part before the name of the page, such as blog. For the preview." onChange={text('previewPath')} />
             <Prefix value={type.filePrefix} inherit="As the folder" disabled={disabled} onChange={(v) => onEdit((t) => setAt(t, [...path, 'filePrefix'], v))} />
           </div>
-          <Switch label="Every page in its own folder" hint="With the text in index.md, so images can be next to it." checked={!!type.pageBundle} disabled={disabled} onChange={(on) => onEdit((t) => setAt(t, [...path, 'pageBundle'], on))} />
+          <Switch label="Every page in its own folder" hint="With the text in index.md, so images can be next to it." checked={!!type.pageBundle} disabled={disabled} onChange={(on) => onEdit((t) => setAt(t, [...path, 'pageBundle'], on || undefined))} />
           <Switch label="Leave empty fields out of the page" checked={!!type.clearEmpty} disabled={disabled} onChange={(on) => onEdit((t) => setAt(t, [...path, 'clearEmpty'], on || undefined))} />
           <div className="pair">
             <Select

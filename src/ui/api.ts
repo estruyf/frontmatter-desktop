@@ -1,4 +1,5 @@
 import type { Preferences } from '../core/preferences';
+import type { ContentUse, Merged, ReviewDetail, ReviewList, ReviewState, Together } from '../core/review';
 import type { UpdateCommand, UpdateState } from '../core/updates';
 import { isInside } from '../core/paths';
 import type { BranchList, CombineState, FileChange, FileComparison, FileVersion, GitState, MediaMeta, Need, PageFile, Settled, SettingsInfo, Site, SiteAnswer } from '../core/types';
@@ -102,6 +103,8 @@ export const moveMedia = (ref: Ref, path: string, folder: string) => post<{ path
 /** The pages and data files that show each image. */
 export const getUses = (ref: Ref, paths: string[]) => post<Record<string, string[]>>('/api/local/media-uses', { ...place(ref), paths });
 export const renameMedia = (ref: Ref, path: string, name: string) => post<{ path: string; changed: string[] }>('/api/local/media-rename', { ...place(ref), path, name });
+/** Put an image of another kind in the place of one. The pages that show it follow. */
+export const convertMedia = (ref: Ref, path: string, sha: string, kind: string, base64: string) => post<{ path: string; changed: string[] }>('/api/local/media-convert', { ...place(ref), path, sha, kind, base64 });
 /** Pages with these words in their text, with a piece of it. */
 export const searchText = (ref: Ref, q: string) => call<Record<string, string>>(`/api/local/search?${query(ref, { q })}`);
 /** Change the site's own list of tags, categories or other terms. Without `from`, `to` is added. */
@@ -135,6 +138,36 @@ export const getClashes = (ref: Ref) => post<CombineState>('/api/git/clashes', p
 export const combineGit = (ref: Ref, key: string, files: Settled[]) => post<{ state: GitState }>('/api/git/combine', { ...place(ref), key, files });
 /** `only`: the files to publish. The others stay as they are in the folder. */
 export const syncGit = (ref: Ref, message: string, only?: string[]) => post<{ steps: SyncStep[]; state: GitState }>('/api/git/sync', { ...place(ref), message, only });
+/** Whether changes to this site can be reviewed on GitHub, and how the review of this branch goes. */
+export const getReview = (ref: Ref) => call<ReviewState>(`/api/git/review?${query(ref)}`);
+export interface Sent {
+  state: GitState;
+  steps: SyncStep[];
+  /** The review it is in now. */
+  review: Omit<ReviewState, 'possible' | 'on' | 'why'>;
+}
+/** One review: the content folder it is about, or '' for the site, and its number there. */
+export interface Which {
+  part: string;
+  number: number;
+}
+export const sendReview = (ref: Ref, review: { title: string; text: string; only: string[] }) => post<Sent>('/api/git/review', { ...place(ref), ...review });
+/** Back to the branch the site is made from. What was not sent goes along. */
+export const leaveReview = (ref: Ref) => post<GitState>('/api/git/review-leave', place(ref));
+/** The reviews that are open on GitHub, and all of one. */
+export const getReviews = (ref: Ref) => call<ReviewList>(`/api/git/reviews?${query(ref)}`);
+export const getReviewDetail = (ref: Ref, { part, number }: Which) => call<ReviewDetail>(`/api/git/review-detail?${query(ref, { number: String(number), part })}`);
+export const getReviewFile = (ref: Ref, part: string, from: string, to: string, path: string) => call<FileComparison>(`/api/git/review-file?${query(ref, { part, from, to, path })}`);
+export const reviewAssetUrl = (ref: Ref, part: string, commit: string, path: string) => `/api/git/review-asset?${query(ref, { part, commit, path })}`;
+/** The site with the changes of a review, running in a copy. Null when none runs. */
+export const getReviewSite = <T>(ref: Ref, after: number) => call<{ site: T | null }>(`/api/git/review-site?${query(ref, { after: String(after) })}`);
+export const openReviewSite = (ref: Ref, run: Which & { head: string; together: Together[]; root: string; start: string; prepare: string; variables?: string }) => post('/api/git/review-site', { ...place(ref), ...run });
+export const stopReviewSite = (ref: Ref) => post('/api/git/review-site-stop', place(ref));
+export const answerReview = (ref: Ref, answer: Which & { head: string; answer: 'approved' | 'changes' | 'comment'; text: string }) => post('/api/git/review-answer', { ...place(ref), ...answer });
+/** `merged` is false when GitHub does it a bit later. */
+export const mergeReview = (ref: Ref, which: Which, head: string) => post<Merged>('/api/git/review-merge', { ...place(ref), ...which, head });
+/** Make the site use the content that is online now. */
+export const pointToContent = (ref: Ref) => post<ContentUse>('/api/git/review-content', place(ref));
 export const getHistory = (ref: Ref, path: string) => call<{ git: boolean; versions: FileVersion[] }>(`/api/git/history?${query(ref, { path })}`);
 export const getVersion = ({ path, commit }: FileVersion, ref: Ref) => call<{ text: string }>(`/api/git/version?${query(ref, { path, commit })}`).then((v) => v.text);
 export const getChange = (ref: Ref, path: string) => call<FileComparison>(`/api/git/change?${query(ref, { path })}`);

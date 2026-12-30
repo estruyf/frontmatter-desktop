@@ -15,6 +15,8 @@ export interface Choice {
   /** Files that are not published now. */
   left: ReadonlySet<string>;
   message: string;
+  /** For who reviews it. */
+  note?: string;
 }
 export const EVERYTHING: Choice = { left: new Set(), message: '' };
 
@@ -24,7 +26,8 @@ export interface SyncProps {
   unsaved: number;
   choice: Choice;
   onChoice: (change: (now: Choice) => Choice) => void;
-  onDone: (state: GitState, steps: SyncStep[]) => void;
+  /** `said`: what to say about it, when it is not the usual. */
+  onDone: (state: GitState, steps: SyncStep[], said?: string) => void;
   /** Two versions of a file have to be made into one first. */
   onCombine: () => void;
   /** A file in the folder went back to how it was. */
@@ -90,7 +93,7 @@ export function useSync({ site, choice, onChoice, onDone, onUndone, onCombine, o
   const page = (path: string) => site.pages.find((p) => p.path === path);
   const working = useRef(false);
   return {
-    state, setState, busy, error, undoing, setUndoing, changes, chosen, left, message, behind, ahead, remote, main, working, combine: onCombine,
+    state, setState, busy, error, undoing, setUndoing, changes, chosen, left, message, note: choice.note ?? '', behind, ahead, remote, main, working, combine: onCombine,
     blocked: !!main && git.disabledBranches.includes(main.branch),
     needsMessage: !!main && git.requiresCommitMessage.includes(main.branch),
     usualMessage: git.commitMessage,
@@ -121,16 +124,17 @@ export function useSync({ site, choice, onChoice, onDone, onUndone, onCombine, o
     toggle: (path: string) => onChoice((now) => ({ ...now, left: now.left.has(path) ? new Set([...now.left].filter((p) => p !== path)) : new Set([...now.left, path]) })),
     toggleAll: () => onChoice((now) => ({ ...now, left: chosen.length === changes.length ? new Set(changes.map((c) => c.path)) : new Set() })),
     write: (text: string) => onChoice((now) => ({ ...now, message: text })),
-    /** True when it worked. */
-    publish: async (): Promise<boolean> => {
+    writeNote: (note: string) => onChoice((now) => ({ ...now, note })),
+    /** True when it worked. `send`: another way than publishing. */
+    publish: async (send: (only: string[]) => Promise<{ state: GitState; steps: SyncStep[]; said?: string }> = (only) => syncGit(site, message, only)): Promise<boolean> => {
       working.current = true;
       setBusy(true);
       setError(null);
       try {
-        const done = await syncGit(site, message, chosen.map((c) => c.path));
+        const done = await send(chosen.map((c) => c.path));
         working.current = false;
         setState(done.state);
-        onDone(done.state, done.steps);
+        onDone(done.state, done.steps, done.said);
         return true;
       } catch (e) {
         if (here.current) {
@@ -174,8 +178,13 @@ function Readable({ passages }: { passages: Passage[] }) {
 }
 
 /** What is different in one file, read when it is shown. `moment`: another one reads it again.
- *  `readable`: it is a page, with this to name its details. */
-export function FileChanges({ site, path, moment, readable }: { site: Site; path: string; moment?: string; readable?: (field: string) => string }) {
+ *  `readable`: it is a page, with this to name its details.
+ *  `other`: versions that are not in the folder, and where a picture is in each of them. */
+export interface OtherVersions {
+  read: (path: string) => Promise<FileComparison>;
+  picture: (path: string, which: 'before' | 'after') => string;
+}
+export function FileChanges({ site, path, moment, readable, other }: { site: Site; path: string; moment?: string; readable?: (field: string) => string; other?: OtherVersions }) {
   const [found, setFound] = useState<FileComparison | null>(null);
   const [error, setError] = useState('');
   const [lines, setLines] = useState(false);
@@ -183,17 +192,21 @@ export function FileChanges({ site, path, moment, readable }: { site: Site; path
   const [opened] = useState(() => String(Date.now()));
   useEffect(() => {
     let current = true;
-    getChange(site, path).then((c) => current && (setFound(c), setError('')), (e: Error) => current && setError(e.message));
+    (other ? other.read(path) : getChange(site, path)).then((c) => current && (setFound(c), setError('')), (e: Error) => current && setError(e.message));
     return () => {
       current = false;
     };
-  }, [site, path, moment]);
+  }, [site, path, moment, other]);
   const passages = useMemo(() => (found && readable && !found.unreadable ? readChanges(found.before ?? '', found.after ?? '', readable) : null), [found]); // eslint-disable-line react-hooks/exhaustive-deps
   if (error) {
     return <div className="notice bad" role="alert">{error}</div>;
   }
   if (!found) {
     return <p role="status">Reading the file…</p>;
+  }
+  if (isImage(path) && other) {
+    const sides = ([['before', 'It was'], ['after', 'It becomes']] as const).filter(([side]) => found.state !== (side === 'before' ? 'new' : 'deleted'));
+    return <div className="review-pictures">{sides.map(([side, label]) => <figure key={side}>{sides.length > 1 && <figcaption className="hint">{label}</figcaption>}<img className="review-image" src={other.picture(path, side)} alt={`${path}, ${label.toLowerCase()}`} /></figure>)}</div>;
   }
   if (isImage(path) && found.state !== 'deleted') {
     return <img className="review-image" src={assetUrl(site, path, moment ?? opened)} alt={path} />;
@@ -212,12 +225,13 @@ export function FileChanges({ site, path, moment, readable }: { site: Site; path
 export const StatePill = ({ state }: { state: GitChange['state'] }) => <span className={`pill ${state === 'conflict' ? 'bad' : state === 'new' ? '' : 'info'}`}>{LABEL[state]}</span>;
 
 /** Where it goes, and what to know before that. */
-export function SyncIntro({ sync, unsaved }: { sync: Sync; unsaved: number }) {
+/** `where`: said instead of where it is published. */
+export function SyncIntro({ sync, unsaved, where }: { sync: Sync; unsaved: number; where?: string }) {
   const { state, remote, main, behind } = sync;
   return (
     <>
       <p>
-        {remote
+        {where ? where : remote
           ? `These are saved on this computer. ${main?.base && main.branch && main.base !== main.branch ? `Publishing puts them on “${main.branch}”, next to “${main.base}”.` : `Visitors see them after you publish${main?.branch ? `, from “${main.branch}”` : ''}.`}`
           : 'This folder is not connected to a repository on the internet. A version is kept in Git on this computer, so you can go back to it.'}
       </p>

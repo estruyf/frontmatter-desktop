@@ -1,9 +1,10 @@
 import { frameworks } from '../core/frameworks';
 import { dirname, isInside, relative } from '../core/paths';
-import { IMAGE_RULES, USUAL_QUALITY } from '../core/imageRules';
+import { IMAGE_RULES, IMAGE_SIZES, USUAL_QUALITY } from '../core/imageRules';
 import { setAt } from '../core/jsonc';
-import { originOf, plainPath, workspacePath } from '../core/settings';
+import { flagOf, originOf, plainPath, workspacePath } from '../core/settings';
 import { PathText, Select, Switch, Text } from './Form';
+import { SizesEditor } from './SizesEditor';
 import { useTyped } from './typed';
 import { fileTypes, type PanelProps, Prefix } from './TypesEditor';
 
@@ -14,6 +15,10 @@ export function GeneralEditor({ site, info, sources, file, disabled, onEdit }: P
   // Each setting is read from, and goes back to, the file it is in; a new one to the main file.
   const get = (name: string) => originOf(sources, key(name))?.raw[key(name)];
   const set = (name: string, value: unknown) => onEdit((t) => setAt(t, [key(name)], value), originOf(sources, key(name))?.path ?? file);
+  const flag = (name: string, now: boolean | undefined) => {
+    const { on, write } = flagOf(sources, [info.text, ...(info.others ?? []).map((o) => o.text)], key(name), now);
+    return { checked: on, onChange: (next: boolean) => set(name, write(next)) };
+  };
   const text = (name: string) => (v: string) => set(name, v || undefined);
   const number = (name: string) => (v: string) => set(name, v === '' ? undefined : Number(v));
   const root = dirname(info.path);
@@ -21,7 +26,11 @@ export function GeneralEditor({ site, info, sources, file, disabled, onEdit }: P
 
   const folder = get('content.publicFolder');
   const images = typeof folder === 'object' && folder ? (folder as { path?: string; relative?: boolean }) : { path: folder as string | undefined, relative: false };
-  const setImages = (path: string, relative: boolean) => set('content.publicFolder', relative || typeof folder === 'object' ? { ...(typeof folder === 'object' ? folder : {}), path: workspacePath(path), relative } : path || undefined);
+  const setImages = (path: string, relative: boolean) => {
+    const { path: _, relative: __, ...more } = (typeof folder === 'object' && folder ? folder : {}) as Record<string, unknown>;
+    // With nothing but a folder to say, that is all it is.
+    set('content.publicFolder', relative || Object.keys(more).length > 0 ? { ...more, path: workspacePath(path), ...(relative && { relative }) } : path || undefined);
+  };
   const rules = (get(IMAGE_RULES) ?? {}) as Record<string, unknown>;
   const setRule = (name: string, value: unknown) => {
     const next = Object.fromEntries(Object.entries({ ...rules, [name]: value }).filter(([, v]) => v !== undefined));
@@ -42,7 +51,7 @@ export function GeneralEditor({ site, info, sources, file, disabled, onEdit }: P
           <Text label="Pages are under" code placeholder={config.preview.path ?? '/'} value={get('preview.pathName')} disabled={disabled} hint="The start of the address of a page, such as blog. A page type can have its own." onChange={text('preview.pathName')} />
           <Text label="Address on your computer" type="url" placeholder="http://localhost:4321" value={get('preview.host')} disabled={disabled} hint="For the preview in VS Code." onChange={text('preview.host')} />
         </div>
-        <Switch label="Addresses end with a slash" checked={!!(get('preview.trailingSlash') ?? config.preview.trailingSlash)} disabled={disabled} onChange={(on) => set('preview.trailingSlash', on)} />
+        <Switch label="Addresses end with a slash" {...flag('preview.trailingSlash', config.preview.trailingSlash)} disabled={disabled} />
       </section>
       <section className="sheet entry stack" aria-label="Images">
         <h2>Images</h2>
@@ -56,6 +65,7 @@ export function GeneralEditor({ site, info, sources, file, disabled, onEdit }: P
           <Text label="Quality, from 1 to 100" type="number" placeholder={String(USUAL_QUALITY)} value={rules.quality} disabled={disabled} hint="Lower makes smaller files. Not used for PNG." onChange={rule('quality')} />
         </div>
         <Switch label="Save it as WebP" hint="Mostly a lot smaller than PNG and JPEG. GIFs and images that move are left alone." checked={rules.format === 'webp'} disabled={disabled} onChange={(on) => setRule('format', on ? 'webp' : undefined)} />
+        <SizesEditor value={get(IMAGE_SIZES)} disabled={disabled} onChange={(v) => set(IMAGE_SIZES, v)} />
       </section>
       <section className="sheet entry stack" aria-label="New pages">
         <h2>New pages</h2>
@@ -72,7 +82,7 @@ export function GeneralEditor({ site, info, sources, file, disabled, onEdit }: P
           <Text label="Field that says it is a draft" code placeholder={config.draftField.name} value={draftName.value} disabled={disabled} onChange={draftName.change} />
         </div>
         {(draft?.type ?? 'boolean') === 'boolean' && <Switch label="That field says it is published instead" hint="For sites with “published: true”." checked={!!draft?.invert} disabled={disabled} onChange={(on) => setDraft({ invert: on || undefined })} />}
-        <Switch label="Fill in the date of the last change when saving" checked={!!(get('content.autoUpdateDate') ?? config.autoUpdateDate)} disabled={disabled} onChange={(on) => set('content.autoUpdateDate', on)} />
+        <Switch label="Fill in the date of the last change when saving" {...flag('content.autoUpdateDate', config.autoUpdateDate)} disabled={disabled} />
       </section>
       <section className="sheet entry stack" aria-label="Search engines">
         <h2>Search engines</h2>

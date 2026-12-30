@@ -45,6 +45,21 @@ export function imageSize(value: unknown): ImageSize | undefined {
   const size = { width: pixels(width), height: pixels(height) };
   return size.width || size.height ? size : undefined;
 }
+/** A size to choose when someone resizes an image. `media.sizes` is a setting only this app reads. */
+export interface NamedSize extends ImageSize {
+  title?: string;
+}
+export const IMAGE_SIZES = 'media.sizes';
+export const USUAL_SIZES: NamedSize[] = [{ width: 1920 }, { width: 1600 }, { width: 1200 }, { width: 800 }, { width: 400 }];
+/** The sizes of a site, or undefined when it has none of its own. A number is a width. */
+export function imageSizes(value: unknown): NamedSize[] | undefined {
+  const sizes = (Array.isArray(value) ? value : []).flatMap((v: unknown): NamedSize[] => {
+    const size = imageSize(typeof v === 'number' ? { width: v } : v);
+    const title = (v as { title?: unknown } | null)?.title;
+    return size ? [{ ...size, ...(typeof title === 'string' && title.trim() && { title: title.trim() }) }] : [];
+  });
+  return sizes.length > 0 ? sizes : undefined;
+}
 export const sizeText = ({ width, height }: ImageSize) => (width && height ? `${width} × ${height}` : width ? `${width} pixels wide` : `${height} pixels high`);
 export const hasSize = (width: number, height: number, size: ImageSize) => (size.width ?? width) === width && (size.height ?? height) === height;
 

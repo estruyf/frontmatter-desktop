@@ -5,13 +5,14 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { cpus, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { parse as parseJsonc } from 'jsonc-parser';
 import { chromium } from 'playwright-core';
 import { startLocalApp } from '../../scripts/local.mjs';
+import { fakeGitHub, fakeGitHubs } from './github.mjs';
 import { diskOf, editing, editingOptions } from './editing.mjs';
 import { onlySeen } from './seen.mjs';
 import { files } from './site.mjs';
@@ -38,7 +39,7 @@ const bare = (folder, at) => {
 /** Put the sample site in a folder, as a Git repository with one commit.
  *  `remote`: with a repository next to it to publish to. `submodule`: the pages are a
  *  repository of their own inside the site, as on a blog that keeps content apart. */
-function makeSite(folder, { withGit = true, without = [], only, remote = false, submodule = false, more = {}, patch } = {}) {
+function makeSite(folder, { withGit = true, without = [], only, remote = false, github = false, submodule = false, more = {}, patch } = {}) {
   const all = Object.entries({ ...(only ?? files), ...more, ...(patch ? { 'frontmatter.json': patch(files['frontmatter.json']) } : {}) }).filter(([path]) => !without.includes(path));
   const inContent = ([path]) => path.startsWith('content/');
   write(folder, submodule ? all.filter((f) => !inContent(f)) : all);
@@ -57,10 +58,12 @@ function makeSite(folder, { withGit = true, without = [], only, remote = false, 
     // As after a fresh clone: the content folder is on no branch.
     git(join(folder, 'content'), 'checkout', '-q', '--detach');
   }
-  if (remote || submodule) {
+  if (remote || github || submodule) {
     bare(folder, join(folder, '..', 'site.git'));
   }
 }
+/** The settings of the site ask for reviews. */
+const reviewed = (text) => text.replace('{', '{\n  "frontMatter.git.review": true,');
 /** Someone else publishes a change to a repository. */
 function elsewhere(remote, change) {
   const copy = `${remote}-other-${Math.random().toString(36).slice(2, 8)}`;
@@ -3409,6 +3412,441 @@ const scenarios = {
     assert.equal(await page.getByRole('dialog').getByRole('button', { name: /prices\.pdf|talk\.mp3/ }).count(), 0);
   },
 
+  async 'pull request: asked once, sent, looked at, accepted, and back'(t) {
+    const { page, hub } = t;
+    const on = () => git(t.folder, 'branch', '--show-current').trim();
+    const remote = join(t.folder, '..', 'site.git');
+    const status = page.getByRole('region', { name: 'Review', exact: true });
+    const again = async () => {
+      // Coming back from GitHub, a while after it was last asked.
+      await page.waitForTimeout(5100);
+      await page.evaluate(() => dispatchEvent(new Event('focus')));
+    };
+    await openLoaf(t);
+    await append(t, '\nFor the summer.');
+    await save(t);
+    let form = await publishing(t);
+    const question = page.getByRole('region', { name: 'Do you want reviews?' });
+    await question.waitFor();
+    await form.getByRole('button', { name: 'Publish 1 change' }).waitFor();
+    await page.screenshot({ path: `${OUT}local-review-ask.png` });
+    await question.getByRole('button', { name: 'Review changes first' }).click();
+    await question.waitFor({ state: 'detached' });
+    assert.equal(parseJsonc(read(t, 'frontmatter.json'))['frontMatter.git.review'], true);
+    await page.getByRole('heading', { level: 1, name: 'Send your changes for review' }).waitFor();
+    await form.getByLabel('Include frontmatter.json').waitFor();
+    await form.getByLabel('What did you change?').fill('Summer loaf');
+    await form.getByLabel('For who looks at it').fill('Is the tone right?');
+    await page.screenshot({ path: `${OUT}local-review-send.png` });
+    await form.getByRole('button', { name: 'Send for review' }).click();
+    await status.getByText('Waiting for review').waitFor();
+    await page.getByRole('main').getByText('Sent for review.').waitFor();
+    assert.equal(on(), 'review/summer-loaf');
+    assert.partialDeepStrictEqual(hub.read()[0], { title: 'Summer loaf', body: 'Is the tone right?', base: 'main' });
+    assert.doesNotMatch(git(remote, 'show', `main:${LOAF}`), /For the summer/);
+    assert.equal(await status.getByRole('link', { name: 'Open #11 on GitHub' }).getAttribute('href'), 'https://github.com/acme/site/pull/11');
+    // Someone wants something else.
+    hub.change(11, { latestReviews: [{ author: { login: 'bo' }, state: 'CHANGES_REQUESTED' }], comments: [{}], statusCheckRollup: [{ status: 'COMPLETED', conclusion: 'SUCCESS' }] });
+    await again();
+    await status.getByText('bo asked for changes.').waitFor();
+    await status.getByText('There is 1 comment on it.').waitFor();
+    await page.screenshot({ path: `${OUT}local-review-changes.png` });
+    await tab(t, 'Pages');
+    await page.getByLabel('Your site online').getByText('Changes asked for').waitFor();
+    await openLoaf(t);
+    await append(t, ' Or the winter.');
+    await save(t);
+    form = await publishing(t);
+    await form.getByRole('button', { name: 'Add 1 change to the review' }).click();
+    await page.getByRole('main').getByText('Added to the review.').waitFor();
+    assert.match(git(remote, 'show', `review/summer-loaf:${LOAF}`), /Or the winter/);
+    assert.equal(hub.read().length, 1);
+    // It is in, and the next change starts from there.
+    hub.squash(11);
+    await again();
+    await status.getByText('Accepted').waitFor();
+    await page.screenshot({ path: `${OUT}local-review-accepted.png` });
+    await status.getByRole('button', { name: 'Go back to “main”' }).click();
+    await page.getByRole('button', { name: 'Branch: main' }).waitFor();
+    await status.waitFor({ state: 'detached' });
+    await page.getByLabel('Your site online').getByText('Everything is online').waitFor();
+    assert.equal(on(), 'main');
+    assert.match(read(t, LOAF), /Or the winter/);
+    assert.equal(git(t.folder, 'branch', '--list', 'review/*').trim(), '');
+    // It was answered, so nobody is asked again.
+    assert.equal(await question.count(), 0);
+  },
+
+  async 'pull request: without the tool of GitHub it is finished there'(t) {
+    const { page, hub } = t;
+    hub.signOut();
+    await openLoaf(t);
+    await append(t, '\nFor the summer.');
+    await save(t);
+    const form = await publishing(t);
+    assert.equal(await form.getByLabel('What did you change?').getAttribute('placeholder'), 'Change “Our country loaf, step by step”');
+    await form.getByRole('button', { name: 'Send for review' }).click();
+    await page.getByRole('main').getByText('Sent to GitHub.').waitFor();
+    const status = page.getByRole('region', { name: 'Review', exact: true });
+    await status.getByText('is not signed in').waitFor();
+    assert.match(await status.getByRole('link', { name: 'Open the review on GitHub' }).getAttribute('href'), /^https:\/\/github\.com\/acme\/site\/compare\/main\.\.\.review\/change-our-country-loaf-step-by-step\?expand=1/);
+    // All of it is sent, so there is nothing to press for that here.
+    assert.equal(await form.getByRole('button', { name: 'Send for review' }).count(), 0);
+    await page.screenshot({ path: `${OUT}local-review-by-hand.png` });
+    await page.setViewportSize({ width: 390, height: 800 });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'fits a narrow window');
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: `${OUT}local-review-by-hand-390.png` });
+    await page.setViewportSize({ width: 1360, height: 860 });
+    await status.getByRole('button', { name: 'Work on something else' }).or(status.getByRole('button', { name: 'Go back to “main”' })).click();
+    await page.getByRole('button', { name: 'Branch: main' }).waitFor();
+    // Still there for when it is opened: only the folder moved.
+    assert.match(git(t.folder, 'show', `review/change-our-country-loaf-step-by-step:${LOAF}`), /For the summer/);
+    assert.doesNotMatch(read(t, LOAF), /For the summer/);
+  },
+
+  async 'settings: the sections of a form are under its name, with the one in view'(t) {
+    const { page } = t;
+    await tab(t, 'Settings');
+    const list = page.getByRole('list', { name: 'Sections of Basics' });
+    const now = (name) => list.locator('[aria-current="location"]').filter({ hasText: name }).waitFor();
+    await now('The site');
+    assert.deepEqual(await list.getByRole('button').allInnerTexts(), ['The site', 'Images', 'New pages', 'Dates and drafts', 'Search engines']);
+    const heading = (name) => page.locator('.settings-panel').getByRole('heading', { level: 2, name });
+    for (const name of ['Dates and drafts', 'Search engines', 'Images']) {
+      await list.getByRole('button', { name }).click();
+      await now(name);
+      await page.waitForTimeout(700);
+      await now(name);
+      assert.ok(await heading(name).evaluate((h) => { const { top, bottom } = h.getBoundingClientRect(); return top > 60 && bottom < innerHeight; }), `${name} is in view`);
+    }
+    // By scrolling, each of them has its turn.
+    await page.mouse.move(900, 500);
+    await page.mouse.wheel(0, -5000);
+    await now('The site');
+    const seen = [];
+    for (let i = 0; i < 60; i++) {
+      const name = await list.locator('[aria-current="location"]').innerText();
+      if (seen.at(-1) !== name) seen.push(name);
+      await page.mouse.wheel(0, 40);
+      await page.waitForTimeout(40);
+      if (name === 'New pages' && i % 2) await page.screenshot({ path: `${OUT}local-settings-sections.png` });
+    }
+    assert.deepEqual(seen, ['The site', 'Images', 'New pages', 'Dates and drafts', 'Search engines']);
+    // In a long list, the one in view is in the list too.
+    await part(t, 'All settings');
+    const all = page.getByRole('list', { name: 'Sections of All settings' });
+    await all.getByRole('button').first().waitFor();
+    const sections = await all.getByRole('button').allInnerTexts();
+    assert.equal(new Set(sections).size, sections.length, 'each section has a name of its own');
+    assert.deepEqual(sections.slice(-3), ['Other', 'Only in this app', 'Not recognized']);
+    await page.getByRole('region', { name: 'Not recognized' }).getByText('frontMatter.old.thing').waitFor();
+    await page.getByRole('region', { name: 'Only in this app' }).getByText('Someone looks at changes').waitFor();
+    await all.getByRole('button').last().click();
+    await page.waitForTimeout(700);
+    await page.screenshot({ path: `${OUT}local-settings-sections-all.png` });
+    assert.ok(await all.locator('[aria-current="location"]').evaluate((b) => { const { bottom } = b.getBoundingClientRect(); return bottom <= b.closest('nav').getBoundingClientRect().bottom && bottom < innerHeight; }), 'the one in view is in the list');
+    await part(t, 'Folders');
+    await all.waitFor({ state: 'detached' });
+    assert.equal(await page.getByRole('list', { name: /^Sections of/ }).count(), 0);
+  },
+
+  async 'pull request: no is remembered here, and the setting turns it on'(t) {
+    const { page } = t;
+    await openLoaf(t);
+    await append(t, '\nFor the summer.');
+    await save(t);
+    await publishing(t);
+    const question = page.getByRole('region', { name: 'Do you want reviews?' });
+    await question.getByRole('button', { name: 'Publish directly' }).click();
+    await question.waitFor({ state: 'detached' });
+    await page.reload();
+    await page.getByRole('form', { name: 'Publish' }).getByRole('button', { name: 'Publish 1 change' }).waitFor();
+    assert.equal(await question.count(), 0);
+    assert.equal(git(t.folder, 'status', '--porcelain').trim(), `M ${LOAF}`);
+    await tab(t, 'Settings');
+    await part(t, 'Reviews');
+    await page.getByLabel('Someone looks at changes before they are online').check();
+    await page.screenshot({ path: `${OUT}local-review-setting.png` });
+    await page.getByRole('region', { name: 'Unsaved settings' }).getByRole('button', { name: 'Save…' }).click();
+    await page.getByRole('dialog', { name: 'Save the settings' }).getByRole('button', { name: 'Save', exact: true }).click();
+    await page.getByRole('button', { name: 'Review and send' }).waitFor();
+    // Off is what it is without the setting, so nothing of it stays in the file.
+    assert.equal(parseJsonc(read(t, 'frontmatter.json'))['frontMatter.git.review'], true);
+    // As someone who never answered the question on this computer.
+    await page.evaluate(() => Object.keys(localStorage).filter((k) => k.includes('publish-directly')).forEach((k) => localStorage.removeItem(k)));
+    await page.reload();
+    const box = page.getByLabel('Someone looks at changes before they are online');
+    await box.waitFor();
+    await box.uncheck();
+    assert.equal(await box.isChecked(), false);
+    await page.getByRole('region', { name: 'Unsaved settings' }).getByRole('button', { name: 'Save…' }).click();
+    await page.getByRole('dialog', { name: 'Save the settings' }).getByRole('button', { name: 'Save', exact: true }).click();
+    await page.getByRole('status').filter({ hasText: 'Saved.' }).waitFor();
+    await page.getByRole('button', { name: 'Review and publish' }).waitFor();
+    assert.equal(git(t.folder, 'status', '--porcelain').trim(), `M ${LOAF}`);
+    // It was turned off here, which is an answer.
+    await publishing(t);
+    await page.getByRole('form', { name: 'Publish' }).getByRole('button', { name: 'Publish 1 change' }).waitFor();
+    assert.equal(await question.count(), 0);
+    assert.equal(await box.count(), 0);
+  },
+
+  async 'reviews: read one of someone else, ask for changes, approve and merge'(t) {
+    const { page, hub } = t;
+    const remote = join(t.folder, '..', 'site.git');
+    const other = hub.open('bo/summer', 'Loaf for the summer', (copy) => {
+      writeFileSync(join(copy, LOAF), `${readFileSync(join(copy, LOAF), 'utf8')}\nLess water in the summer.\n\n![A loaf](summer.png)\n`);
+      writeFileSync(join(copy, 'content/journal/kefir.md'), '---\ntitle: Kefir at home\n---\n\nStart small.\n');
+      mkdirSync(join(copy, 'public/images'), { recursive: true });
+      writeFileSync(join(copy, 'public/images/summer.png'), PNG);
+    }, {
+      body: 'For **next week**.\n\n![tracker](https://elsewhere.example/x.png)', reviewRequests: [{ login: 'ann' }],
+      comments: [{ author: { login: 'cy' }, body: 'I like it.', createdAt: '2026-12-29T10:00:00Z' }],
+      inline: [{ user: { login: 'cy' }, body: 'How much less?', path: LOAF, line: 20, created_at: '2026-12-29T11:00:00Z' }],
+      statusCheckRollup: [{ status: 'COMPLETED', conclusion: 'SUCCESS' }],
+    });
+    hub.open('bo/later', 'An idea for later', (copy) => writeFileSync(join(copy, 'content/journal/later.md'), 'Later\n'), { isDraft: true });
+    const before = git(t.folder, 'rev-parse', 'HEAD');
+    await page.reload();
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: /^Reviews\s*1$/ }).click();
+    await page.getByRole('region', { name: 'Others' }).getByText('Not finished').waitFor();
+    await page.screenshot({ path: `${OUT}local-reviews.png` });
+    await page.getByRole('region', { name: 'Waiting for you' }).getByRole('button', { name: /Loaf for the summer/ }).click();
+    const file = page.getByRole('region', { name: LOAF });
+    await file.getByText('Less water in the summer.').waitFor();
+    await file.getByText('How much less?').waitFor();
+    await page.getByRole('region', { name: 'What people said' }).getByText('I like it.').waitFor();
+    assert.equal(await page.locator('main img[src*="elsewhere"]').count(), 0);
+    await page.screenshot({ path: `${OUT}local-review-one.png`, fullPage: true });
+    await file.getByRole('button', { name: 'How it reads' }).click();
+    const picture = file.getByRole('img', { name: 'A loaf' });
+    await picture.waitFor();
+    await page.waitForFunction((img) => img.complete && img.naturalWidth === 1, await picture.elementHandle());
+    await page.screenshot({ path: `${OUT}local-review-reads.png` });
+    await page.getByRole('button', { name: /kefir\.md/ }).click();
+    await page.getByRole('heading', { level: 2, name: 'Kefir at home' }).waitFor();
+    await page.getByRole('button', { name: /summer\.png/ }).click();
+    await page.getByRole('img', { name: /summer\.png, it becomes/ }).waitFor();
+    // Nothing of it is in the folder.
+    assert.equal(git(t.folder, 'status', '--porcelain').trim(), '');
+    assert.equal(git(t.folder, 'rev-parse', 'HEAD'), before);
+    const form = page.getByRole('form', { name: 'Your answer' });
+    assert.ok(await form.getByRole('button', { name: 'Ask for changes' }).isDisabled());
+    await form.getByLabel('What do you think?').fill('How much water?');
+    await form.getByRole('button', { name: 'Ask for changes' }).click();
+    await page.getByText('You asked for changes.').waitFor();
+    await page.getByRole('region', { name: 'What people said' }).getByText('How much water?').waitFor();
+    // Something new since it was opened is not approved unseen.
+    writeFileSync(join(other.copy, LOAF), readFileSync(join(other.copy, LOAF), 'utf8').replace('Less water', 'Ten grams less water'));
+    other.again('As asked');
+    await form.getByRole('button', { name: 'Approve' }).click();
+    await form.getByRole('alert').filter({ hasText: 'Something was added to it' }).waitFor();
+    await page.getByRole('button', { name: /country-loaf|country loaf/i }).first().click();
+    await file.getByText('Ten grams less water in the summer.').waitFor();
+    await form.getByRole('button', { name: 'Approve' }).click();
+    await page.getByText('You approved it.').waitFor();
+    await form.getByRole('button', { name: 'Merge into “main”…' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Merge “Loaf for the summer”?' });
+    await page.screenshot({ path: `${OUT}local-review-merge.png` });
+    await dialog.getByRole('button', { name: 'Merge', exact: true }).click();
+    await page.getByText('It is on “main” now.').waitFor();
+    assert.match(git(remote, 'show', `main:${LOAF}`), /Ten grams less water/);
+    // It is not here yet, and the sidebar offers that.
+    await page.getByRole('button', { name: /^Bring in \d+ changes? from others$/ }).waitFor();
+    await page.setViewportSize({ width: 390, height: 800 });
+    await page.waitForTimeout(400);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'fits a narrow window');
+    await page.screenshot({ path: `${OUT}local-review-one-390.png` });
+    await page.getByRole('button', { name: 'All reviews' }).click();
+    await page.getByRole('region', { name: 'Others' }).waitFor();
+    assert.equal(await page.getByRole('region', { name: 'Waiting for you' }).count(), 0);
+    t.expected = /422/;
+  },
+
+  async 'reviews: the site runs with the changes, in a copy that goes away again'(t) {
+    const { page, hub } = t;
+    const other = hub.open('bo/summer', 'Loaf for the summer', (copy) => {
+      writeFileSync(join(copy, LOAF), `${readFileSync(join(copy, LOAF), 'utf8')}\nLess water in the summer.\n`);
+      writeFileSync(join(copy, 'scripts/serve.mjs'), `// Theirs\nimport { writeFileSync } from 'node:fs';\nwriteFileSync('ran-in.txt', process.cwd());\n${readFileSync(join(copy, 'scripts/serve.mjs'), 'utf8')}`);
+    });
+    hub.open('stranger/x', 'From a stranger', (copy) => writeFileSync(join(copy, LOAF), 'x\n'), { isCrossRepository: true });
+    const site = page.frameLocator('iframe[title="Your site"]');
+    const copies = () => readdirSync(realpathSync(tmpdir())).filter((n) => n.startsWith('frontmatter-review-')).map((n) => join(realpathSync(tmpdir()), n)).filter((d) => { try { return readFileSync(join(d, LOAF), 'utf8').includes('water in the summer') && readFileSync(join(d, '.git/objects/info/alternates'), 'utf8').startsWith(realpathSync(t.folder)); } catch { return false; } });
+    // The own site runs at the same time.
+    await tab(t, 'Preview');
+    await page.getByRole('button', { name: 'Start the site' }).click();
+    await site.getByText(/country loaf/i).first().waitFor({ timeout: 20000 });
+    await tab(t, 'Reviews');
+    await page.getByRole('button', { name: /Loaf for the summer/ }).click();
+    const file = page.getByRole('region', { name: LOAF });
+    await file.getByText('Less water in the summer.').waitFor();
+    await file.getByRole('button', { name: 'On the site' }).click();
+    assert.equal(copies().length, 0);
+    await file.getByRole('button', { name: 'Run it…' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Run the site with these changes?' });
+    await dialog.getByText('scripts/serve.mjs').waitFor();
+    await page.screenshot({ path: `${OUT}local-review-run-ask.png` });
+    await dialog.getByRole('button', { name: 'Run it', exact: true }).click();
+    await site.getByText('Less water in the summer.').waitFor({ timeout: 20000 });
+    await page.screenshot({ path: `${OUT}local-review-run.png` });
+    const [copy] = copies();
+    assert.equal(readFileSync(join(copy, 'ran-in.txt'), 'utf8'), copy);
+    assert.equal(git(t.folder, 'status', '--porcelain').trim(), '');
+    assert.equal(git(t.folder, 'worktree', 'list').trim().split('\n').length, 1);
+    // It still runs after looking elsewhere, and says so when there is something newer.
+    writeFileSync(join(other.copy, LOAF), readFileSync(join(other.copy, LOAF), 'utf8').replace('Less water', 'Ten grams less water'));
+    other.again('As asked');
+    await page.getByRole('button', { name: 'All reviews' }).click();
+    await page.getByRole('button', { name: /Loaf for the summer/ }).click();
+    await file.getByRole('button', { name: 'On the site' }).click();
+    await page.getByText('This is an earlier version.').waitFor();
+    await page.getByRole('button', { name: 'Run the new version…' }).click();
+    await dialog.getByRole('button', { name: 'Run it', exact: true }).click();
+    await site.getByText('Ten grams less water in the summer.').waitFor({ timeout: 20000 });
+    assert.ok(!existsSync(copy));
+    assert.equal(copies().length, 1);
+    await page.getByRole('button', { name: 'Stop', exact: true }).click();
+    await page.getByRole('button', { name: 'Run it…' }).waitFor();
+    for (let i = 0; copies().length > 0 && i < 40; i++) {
+      await page.waitForTimeout(100);
+    }
+    assert.equal(copies().length, 0);
+    // The own site is still there.
+    await tab(t, 'Preview');
+    await site.getByText(/country loaf/i).first().waitFor();
+    await tab(t, 'Reviews');
+    await page.getByRole('button', { name: /From a stranger/ }).click();
+    await page.getByRole('button', { name: 'On the site' }).click();
+    await page.getByText('The app does not run code from there.').waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Run it…' }).count(), 0);
+  },
+
+  async 'reviews: who may only read can answer, and signing in comes first'(t) {
+    const { page, hub } = t;
+    hub.onlyReads();
+    hub.open('ann/mine', 'My own', (copy) => writeFileSync(join(copy, LOAF), '---\ntitle: Mine\n---\n'), { author: { login: 'ann' } });
+    await tab(t, 'Reviews');
+    await page.getByRole('region', { name: 'Yours' }).getByRole('button', { name: /My own/ }).click();
+    const form = page.getByRole('form', { name: 'Your answer' });
+    await form.getByLabel('Say something about it').fill('Ready.');
+    assert.equal(await form.getByRole('button', { name: 'Approve' }).count(), 0);
+    assert.equal(await form.getByRole('button', { name: /^Merge/ }).count(), 0);
+    await form.getByRole('button', { name: 'Comment', exact: true }).click();
+    await page.getByText('Your comment is on GitHub.').waitFor();
+    hub.signOut();
+    await page.getByRole('button', { name: 'All reviews' }).click();
+    await page.reload();
+    await page.getByText('has to be signed in').waitFor();
+    await page.getByRole('main').getByRole('button', { name: 'Sign in' }).waitFor();
+  },
+
+  async 'pull request: a site that is not on GitHub publishes as usual'(t) {
+    const { page } = t;
+    await openLoaf(t);
+    await append(t, '\nFor the summer.');
+    await save(t);
+    const form = await publishing(t);
+    await page.getByText('Reviews work for sites on GitHub, and this one is not there.').waitFor();
+    await form.getByRole('button', { name: 'Publish 1 change' }).click();
+    await page.getByRole('main').getByText(/^Published 1 change/).waitFor();
+  },
+
+  async 'reviews: content in a repository of its own, from sending it to using it'(t) {
+    const { page, hub } = t;
+    const [site, content] = ['site.git', 'content.git'].map((r) => join(t.folder, '..', r));
+    const inner = LOAF.slice('content/'.length);
+    const status = page.getByRole('region', { name: 'Review', exact: true });
+    const used = () => git(site, 'rev-parse', 'main:content').trim();
+    const before = used();
+    await openLoaf(t);
+    await append(t, '\nFor the summer.');
+    await save(t);
+    const form = await publishing(t);
+    await form.getByLabel('What did you change?').fill('Summer loaf');
+    await form.getByRole('button', { name: 'Send for review' }).click();
+    await page.getByRole('main').getByText('Sent for review.').waitFor();
+    await status.getByRole('link', { name: 'Open #11 on GitHub' }).waitFor();
+    assert.deepEqual([hub.read().length, hub.content.read().length], [0, 1]);
+    // It is in the list right away.
+    await tab(t, /^Reviews/);
+    await page.getByRole('region', { name: 'Yours' }).getByRole('button', { name: /#11/ }).waitFor();
+    await page.getByRole('button', { name: 'See the review' }).click();
+    // Something of the site as well: that needs a review there, and it belongs to the first.
+    writeFileSync(join(t.folder, 'extra.txt'), 'Extra\n');
+    await page.evaluate(() => dispatchEvent(new Event('focus')));
+    await form.getByRole('button', { name: 'Add 1 change to the review' }).click();
+    await status.getByText('It is in 2 parts').waitFor();
+    assert.deepEqual([hub.read().length, hub.content.read().length, hub.read()[0].branch], [1, 1, 'review/summer-loaf']);
+    await page.screenshot({ path: `${OUT}local-review-parts.png` });
+    await status.getByRole('button', { name: 'See #11 in the site' }).click();
+    await page.getByText('has to go in first.').waitFor();
+    assert.ok(await page.getByRole('button', { name: /^Merge into/ }).isDisabled());
+    await page.screenshot({ path: `${OUT}local-review-part-site.png` });
+    await page.getByRole('button', { name: '#11 in “content”' }).click();
+    await page.getByRole('region', { name: LOAF }).getByText('For the summer.').waitFor();
+    await page.screenshot({ path: `${OUT}local-review-part-content.png` });
+    // It runs with the other half of it, in a copy that has both.
+    await page.getByRole('button', { name: 'On the site' }).click();
+    await page.getByRole('button', { name: 'Run it…' }).click();
+    const ask = page.getByRole('dialog', { name: 'Run the site with these changes?' });
+    await ask.getByText('What is in #11 in the site runs along with it.').waitFor();
+    await ask.getByRole('button', { name: 'Run it', exact: true }).click();
+    await page.frameLocator('iframe[title="Your site"]').getByText('For the summer.').waitFor({ timeout: 20000 });
+    const copy = readdirSync(realpathSync(tmpdir())).filter((n) => n.startsWith('frontmatter-review-')).map((n) => join(realpathSync(tmpdir()), n)).find((d) => existsSync(join(d, 'extra.txt')));
+    assert.match(readFileSync(join(copy, LOAF), 'utf8'), /For the summer/);
+    await page.getByRole('button', { name: 'Stop', exact: true }).click();
+    const merge = async () => {
+      await page.getByRole('button', { name: /^Merge into/ }).click();
+      await page.getByRole('dialog').getByRole('button', { name: 'Merge', exact: true }).click();
+    };
+    await merge();
+    await page.getByText('The site uses it once the rest is in too.').waitFor();
+    assert.match(git(content, 'show', `main:${inner}`), /For the summer/);
+    assert.equal(used(), before);
+    await page.getByRole('button', { name: 'All reviews' }).click();
+    // What went in leaves the list, and the other half stays.
+    await page.getByRole('region', { name: 'Yours' }).getByRole('button', { name: /#11 in “content”/ }).waitFor({ state: 'detached' });
+    await page.getByRole('region', { name: 'Yours' }).getByRole('button', { name: /#11/ }).click();
+    await merge();
+    await page.getByText('The site uses the new content now.').waitFor();
+    assert.equal(used(), git(content, 'rev-parse', 'main').trim());
+    // Merged on GitHub itself, so the site is not pointed to it yet.
+    hub.content.open('bo/kefir', 'Kefir', (copy) => writeFileSync(join(copy, 'journal/kefir.md'), '---\ntitle: Kefir\n---\n'));
+    hub.content.squash(12);
+    await page.reload();
+    await page.getByRole('button', { name: 'All reviews' }).click();
+    await page.getByRole('button', { name: 'Use the new content' }).waitFor();
+    await page.screenshot({ path: `${OUT}local-review-new-content.png` });
+    await page.getByRole('button', { name: 'Use the new content' }).click();
+    await page.getByText('The site uses the new content now.').waitFor();
+    assert.equal(used(), git(content, 'rev-parse', 'main').trim());
+    // Back to work, with everything that came in.
+    await page.getByRole('button', { name: 'See the review' }).click();
+    await status.getByRole('button', { name: 'Go back to “main”' }).click();
+    await status.waitFor({ state: 'detached' });
+    assert.deepEqual([git(t.folder, 'branch', '--show-current').trim(), git(join(t.folder, 'content'), 'branch', '--show-current').trim()], ['main', 'main']);
+    assert.match(read(t, LOAF), /For the summer/);
+  },
+
+  async 'reviews: a site that cannot have them says why, in the settings and in the menu'(t) {
+    const { page } = t;
+    const why = 'Reviews work for sites on GitHub, and the repository of “content” is not there.';
+    const reviews = page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: /^Reviews/ });
+    await tab(t, 'Settings');
+    await part(t, 'Reviews');
+    assert.equal(await reviews.count(), 0);
+    const setting = page.getByRole('region', { name: 'Reviews' });
+    await setting.getByText(`${why} Turning this on changes nothing for now.`).waitFor();
+    await page.getByLabel('Someone looks at changes before they are online').check();
+    await setting.getByText(`${why} Until then, your changes are published without a review.`).waitFor();
+    await page.screenshot({ path: `${OUT}local-review-not-here.png` });
+    await page.getByRole('region', { name: 'Unsaved settings' }).getByRole('button', { name: 'Save…' }).click();
+    await page.getByRole('dialog', { name: 'Save the settings' }).getByRole('button', { name: 'Save', exact: true }).click();
+    await reviews.click();
+    await page.getByRole('main').getByText(why).waitFor();
+  },
+
   async 'branches: make one, work on it, and go back'(t) {
     const { page } = t;
     const on = () => git(t.folder, 'branch', '--show-current').trim();
@@ -3582,6 +4020,146 @@ const scenarios = {
     await again.getByRole('button', { name: 'Save' }).click();
     await again.waitFor({ state: 'detached' });
     assert.deepEqual(size('public/images/wide-cropped.png'), [90, 100]);
+  },
+
+  async 'media: the menu on a card, to view, resize, convert and delete'(t) {
+    const { page } = t;
+    const file = (path) => join(t.folder, path);
+    const size = (path) => { const b = readFileSync(file(path)); return [b.readUInt32BE(16), b.readUInt32BE(20)]; };
+    // Noise, so that a kind that leaves out detail is a lot smaller.
+    const data = await page.evaluate(() => {
+      const c = Object.assign(document.createElement('canvas'), { width: 600, height: 300 });
+      const x = c.getContext('2d');
+      const d = x.createImageData(600, 300);
+      let n = 1;
+      d.data.forEach((_, i) => (d.data[i] = i % 4 === 3 ? 255 : (n = (n * 48271) % 2147483647) % 256));
+      x.putImageData(d, 0, 0);
+      return c.toDataURL('image/png').split(',')[1];
+    });
+    for (const name of ['noise.png', 'second.png']) {
+      writeFileSync(file(`public/images/${name}`), Buffer.from(data, 'base64'));
+    }
+    writeFileSync(file('content/journal/noise.md'), '---\ntitle: Noise\ndate: 2026-01-01\n---\n\n![x](/images/noise.png)\n');
+    const settings = parseJsonc(read(t, 'frontmatter.json'), [], { allowTrailingComma: true });
+    writeFileSync(file('frontmatter.json'), JSON.stringify({ ...settings, 'frontMatter.media.sizes': [{ title: 'Card', width: 300 }, { width: 100, height: 100 }] }, null, 2));
+    await page.reload();
+    await tab(t, 'Media');
+    await openMedia(t, /^images/);
+    const tile = (name) => page.locator('.tile', { has: page.getByRole('button', { name }) });
+    const menu = page.locator('.page-menu.with-icons');
+    const choose = async (name, what) => {
+      await tile(name).hover();
+      await tile(name).getByRole('button', { name: 'Actions' }).click();
+      await menu.getByRole('button', { name: what }).click();
+    };
+    // The same menu with the other mouse button, and a second click on its button closes it.
+    await page.getByRole('button', { name: 'noise.png' }).click({ button: 'right' });
+    await menu.getByRole('button', { name: 'Resize…' }).waitFor();
+    await page.screenshot({ path: `${OUT}local-media-menu.png` });
+    await tile('noise.png').getByRole('button', { name: 'Actions' }).click();
+    await menu.waitFor({ state: 'detached' });
+
+    await choose('noise.png', 'View');
+    const viewer = page.locator('dialog.viewer');
+    await viewer.getByText('600 × 300').waitFor();
+    await page.screenshot({ path: `${OUT}local-media-view.png` });
+    await page.keyboard.press('ArrowRight');
+    await viewer.locator('strong', { hasNotText: 'noise.png' }).waitFor();
+    // To the first, past it, and back.
+    for (let i = 0; i < 6; i++) {
+      await page.keyboard.press('ArrowLeft');
+    }
+    await viewer.locator('[aria-label="Previous"]:disabled').waitFor();
+    await page.keyboard.press('ArrowRight');
+    await viewer.locator('[aria-label="Previous"]:enabled').waitFor();
+    await page.keyboard.press('Escape');
+    await viewer.waitFor({ state: 'detached' });
+
+    // One of the sizes of the site, as a new image.
+    await choose('noise.png', 'Resize…');
+    const resize = page.getByRole('dialog', { name: 'Resize noise.png' });
+    assert.deepEqual(await resize.locator('option').allTextContents(), ['Card (300 pixels wide)', '100 × 100', 'Another size']);
+    await resize.getByText('300 × 150, from 600 × 300').waitFor();
+    await page.screenshot({ path: `${OUT}local-media-resize.png` });
+    await resize.getByLabel(/Keep the original/).check();
+    await resize.getByRole('button', { name: 'Resize' }).click();
+    await page.getByRole('button', { name: 'noise-300x150.png' }).waitFor();
+    assert.deepEqual([size('public/images/noise-300x150.png'), size('public/images/noise.png')], [[300, 150], [600, 300]]);
+    // A size of your own, in place. Larger than it is does nothing.
+    await choose('second.png', 'Resize…');
+    const own = page.getByRole('dialog', { name: 'Resize second.png' });
+    await own.getByLabel('Size').selectOption('Another size');
+    await own.getByLabel(/^Width/).fill('5000');
+    await own.getByText('It is not larger than that').waitFor();
+    await own.getByLabel(/^Width/).fill('200');
+    await own.getByText('200 × 100, from 600 × 300').waitFor();
+    await own.getByRole('button', { name: 'Resize' }).click();
+    await own.waitFor({ state: 'detached' });
+    assert.deepEqual(size('public/images/second.png'), [200, 100]);
+
+    // To another kind: the page follows, and the original goes.
+    await choose('noise.png', 'Convert…');
+    const convert = page.getByRole('dialog', { name: 'Convert noise.png' });
+    await convert.getByText('% smaller').waitFor();
+    await page.screenshot({ path: `${OUT}local-media-convert.png` });
+    await convert.getByRole('button', { name: 'Convert' }).click();
+    await page.getByText(/^Converted noise\.webp: .*Updated in 1 file\.$/).waitFor();
+    assert.equal(readFileSync(file('public/images/noise.webp')).toString('latin1', 8, 12), 'WEBP');
+    assert.ok(!existsSync(file('public/images/noise.png')));
+    assert.match(readFileSync(file('content/journal/noise.md'), 'utf8'), /!\[x\]\(\/images\/noise\.webp\)/);
+
+    // Several at once.
+    await page.getByRole('button', { name: 'Select', exact: true }).click();
+    await page.getByRole('button', { name: 'second.png' }).click();
+    await page.getByRole('button', { name: 'noise-300x150.png' }).click();
+    await page.screenshot({ path: `${OUT}local-media-several.png` });
+    await page.getByRole('button', { name: 'Convert…' }).click();
+    const both = page.getByRole('dialog', { name: 'Convert 2 files' });
+    await both.locator('select').selectOption('JPEG');
+    await both.getByRole('button', { name: 'Convert' }).click();
+    await page.getByText(/^Converted 2 images/).waitFor();
+    assert.ok(existsSync(file('public/images/second.jpg')) && existsSync(file('public/images/noise-300x150.jpg')) && !existsSync(file('public/images/second.png')));
+
+    // Written again with less detail, and left alone when that wins nothing.
+    const small = file('public/images/noise-300x150.jpg');
+    const before = readFileSync(small).length;
+    await choose('noise-300x150.jpg', 'Optimize…');
+    const optimize = page.getByRole('dialog', { name: 'Optimize noise-300x150.jpg' });
+    await optimize.getByLabel(/^Quality/).fill('100');
+    await optimize.getByText('It is about as small as it gets').waitFor();
+    await optimize.getByLabel(/^Quality/).fill('30');
+    await optimize.getByText('% smaller').waitFor();
+    await optimize.getByRole('button', { name: 'Optimize' }).click();
+    await page.getByText(/^Optimized noise-300x150\.jpg/).waitFor();
+    assert.ok(readFileSync(small).length < before * 0.7);
+
+    await choose('second.jpg', 'Rename…');
+    const rename = page.getByRole('dialog', { name: 'Rename second.jpg' });
+    await rename.getByRole('button', { name: 'Cancel' }).click();
+    await rename.waitFor({ state: 'detached' });
+    await choose('second.jpg', 'Delete…');
+    await page.getByRole('dialog', { name: 'Delete second.jpg?' }).getByRole('button', { name: 'Delete' }).click();
+    await page.getByRole('button', { name: 'second.jpg' }).waitFor({ state: 'detached' });
+    assert.ok(!existsSync(file('public/images/second.jpg')));
+  },
+
+  async 'settings: the sizes to choose from'(t) {
+    const { page } = t;
+    await page.getByRole('button', { name: 'Site settings' }).click();
+    const sizes = page.getByRole('group', { name: 'Sizes to choose from' });
+    await sizes.getByRole('button', { name: 'Use your own sizes' }).click();
+    await sizes.getByRole('button', { name: 'Add a size' }).click();
+    await sizes.getByLabel('Name').last().fill('Banner');
+    await sizes.getByLabel('Width').last().fill('1200');
+    await sizes.getByLabel('Height').last().fill('630');
+    await sizes.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${OUT}local-media-sizes.png` });
+    await page.getByRole('button', { name: 'Save…' }).click();
+    await page.getByRole('dialog', { name: 'Save the settings' }).getByRole('button', { name: /^Save/ }).click();
+    await page.getByText(/^Saved.*\.$/).first().waitFor();
+    const saved = parseJsonc(read(t, 'frontmatter.json'), [], { allowTrailingComma: true })['frontMatter.media.sizes'];
+    assert.equal(saved.length, 6);
+    assert.deepEqual(saved[5], { title: 'Banner', width: 1200, height: 630 });
   },
 
   async 'search: finds words in the text of a page'(t) {
@@ -4410,7 +4988,8 @@ const scenarios = {
     // The menu of the app asks the browser for it.
     await text.click();
     await page.keyboard.press('ControlOrMeta+End');
-    await page.keyboard.type('zz');
+    // At once: typed one by one on a slow moment, they are two steps.
+    await page.keyboard.insertText('zz');
     await page.evaluate(() => document.execCommand('undo'));
     assert.equal(await text.innerText(), was);
   },
@@ -4701,7 +5280,17 @@ const options = {
     },
     patch: (text) => text.replace('{', '{\n  "frontMatter.config.dynamicFilePath": "./frontmatter.config.js",'),
   },
+  'settings: the sections of a form are under its name, with the one in view': { patch: (text) => reviewed(text).replace('{', '{\n  "frontMatter.old.thing": true,') },
   'branches: make one, work on it, and go back': { remote: true },
+  'pull request: asked once, sent, looked at, accepted, and back': { github: true },
+  'pull request: without the tool of GitHub it is finished there': { github: true, patch: reviewed },
+  'pull request: no is remembered here, and the setting turns it on': { github: true },
+  'reviews: read one of someone else, ask for changes, approve and merge': { github: true, patch: reviewed },
+  'reviews: the site runs with the changes, in a copy that goes away again': { github: true, patch: reviewed },
+  'reviews: who may only read can answer, and signing in comes first': { github: true, patch: reviewed },
+  'reviews: content in a repository of its own, from sending it to using it': { github: true, submodule: true, patch: reviewed },
+  'reviews: a site that cannot have them says why, in the settings and in the menu': { submodule: true },
+  'pull request: a site that is not on GitHub publishes as usual': { remote: true, patch: reviewed },
   'publish: saved changes go to the repository': { remote: true },
   'publish: look at each change, leave one out, undo one': { remote: true },
   'changes: all of them on a page, for when there are many': { remote: true },
@@ -4863,12 +5452,13 @@ async function runOne([name, run], index) {
   const folder = join(base, String(index), 'site');
   mkdirSync(folder, { recursive: true });
   makeSite(folder, options[name]);
+  const hub = options[name]?.github && options[name].submodule ? fakeGitHubs(join(base, String(index), 'hub'), folder, { remotes: { site: join(base, String(index), 'site.git'), content: join(base, String(index), 'content.git') } }) : options[name]?.github ? fakeGitHub(join(base, String(index), 'hub'), join(base, String(index), 'site.git'), folder) : null;
   const machine = options[name]?.computer ? computer(join(base, String(index), 'computer')) : null;
   const launched = [];
   // Most scenarios are about what happens at the moment something is saved, so they do that themselves.
   mkdirSync(join(base, String(index), 'data'), { recursive: true });
   writeFileSync(join(base, String(index), 'data', 'preferences.json'), JSON.stringify({ autosave: options[name]?.autosave ? 'on' : 'off' }));
-  const app = await startLocalApp({ dataDir: join(base, String(index), 'data'), folder, env: machine?.env, launch: async (program, args, cwd) => void launched.push({ program, args, cwd }), host, aiTools: options[name]?.ai ? [{ id: 'test', name: 'Test tool', command: process.execPath, args: [new URL('../ai/fake-agent.mjs', import.meta.url).pathname, '--models', '--long-names'] }, { id: 'claude', name: 'Claude Code', command: process.execPath, args: [new URL('../ai/fake-claude.mjs', import.meta.url).pathname], speaks: 'claude' }, ...['copilot', 'gemini', 'antigravity'].map((id) => ({ id, name: id, command: 'not-installed-here', args: [] }))] : [{ id: 'copilot', name: 'x', command: 'not-installed-here', args: [] }, { id: 'gemini', name: 'x', command: 'not-installed-here', args: [] }, { id: 'antigravity', name: 'x', command: 'not-installed-here', args: [] }, { id: 'claude', name: 'x', command: 'not-installed-here', args: [] }] });
+  const app = await startLocalApp({ dataDir: join(base, String(index), 'data'), folder, env: machine?.env ?? hub?.env, launch: async (program, args, cwd) => void launched.push({ program, args, cwd }), host, aiTools: options[name]?.ai ? [{ id: 'test', name: 'Test tool', command: process.execPath, args: [new URL('../ai/fake-agent.mjs', import.meta.url).pathname, '--models', '--long-names'] }, { id: 'claude', name: 'Claude Code', command: process.execPath, args: [new URL('../ai/fake-claude.mjs', import.meta.url).pathname], speaks: 'claude' }, ...['copilot', 'gemini', 'antigravity'].map((id) => ({ id, name: id, command: 'not-installed-here', args: [] }))] : [{ id: 'copilot', name: 'x', command: 'not-installed-here', args: [] }, { id: 'gemini', name: 'x', command: 'not-installed-here', args: [] }, { id: 'antigravity', name: 'x', command: 'not-installed-here', args: [] }, { id: 'claude', name: 'x', command: 'not-installed-here', args: [] }] });
   const context = await browser.newContext({ viewport: { width: 1360, height: 860 } });
   if (!options[name]?.usual) {
     // Most scenarios type Markdown, and look at it.
@@ -4891,7 +5481,7 @@ async function runOne([name, run], index) {
       await page.getByRole('heading', { level: 1 }).waitFor();
     }
     const cookie = (await context.cookies()).map((c) => `${c.name}=${c.value}`).join('; ');
-    const t = { ...machine, launched, updates, page, context, app, disk: diskOf(folder), choice, asked, folder, cookie, dataDir: join(base, String(index), 'data') };
+    const t = { ...machine, hub, launched, updates, page, context, app, disk: diskOf(folder), choice, asked, folder, cookie, dataDir: join(base, String(index), 'data') };
     await run(t);
     assert.deepEqual(problems.filter((p) => !t.expected?.test(p)), [], 'errors in the browser console');
     console.log(`✓ ${name}`);

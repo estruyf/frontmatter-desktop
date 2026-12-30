@@ -138,6 +138,24 @@ describe('where an image is used', () => {
     await expect(project.setMeta('public/img/b.png', { alt: 'C' })).rejects.toThrow(/left as it is/);
     expect(read('.frontmatter/database/mediaDb.json')).toBe('broken');
   });
+  it('puts an image of another kind in the place of one', async () => {
+    const { project, read, dir } = folder({
+      'frontmatter.json': JSON.stringify(SETTINGS), 'public/img/a.png': 'a', 'public/img/b.png': 'b', 'public/img/b.webp': 'other',
+      'content/blog/first.md': '---\ntitle: A\ncover: /img/a.png\n---\n\n![x](/img/a.png)\n',
+      '.frontmatter/database/mediaDb.json': JSON.stringify({ public: { img: { 'a.png': { alt: 'A' } } } }),
+    });
+    const [a, b] = [(await project.current('public/img/a.png'))!, (await project.current('public/img/b.png'))!];
+    const made = (sha: string) => ({ kind: 'webp', sha, bytes: Buffer.from('new') });
+    await expect(project.renameMedia('public/img/a.png', '', undefined, made('old'))).rejects.toThrow(/changed on disk/);
+    await expect(project.renameMedia('public/img/b.png', '', undefined, made(b))).rejects.toThrow(/already is a file/);
+    await expect(project.renameMedia('public/img/a.png', '', undefined, { ...made(a), kind: 'png' })).rejects.toThrow(/of that kind/);
+    expect(read('public/img/a.png') + read('public/img/b.png') + read('public/img/b.webp')).toBe('abother');
+    expect(await project.renameMedia('public/img/a.png', '', undefined, made(a))).toEqual({ path: 'public/img/a.webp', changed: ['content/blog/first.md'] });
+    expect(read('public/img/a.webp')).toBe('new');
+    expect(() => readFileSync(join(dir, 'public/img/a.png'))).toThrow();
+    expect(read('content/blog/first.md')).toBe('---\ntitle: A\ncover: /img/a.webp\n---\n\n![x](/img/a.webp)\n');
+    expect(JSON.parse(read('.frontmatter/database/mediaDb.json')).public.img).toEqual({ 'a.webp': { alt: 'A' } });
+  });
   it('sets details without losing what else is known', () => {
     expect(JSON.parse(setMediaMeta('{"public":{"a.png":{"alt":"x","size":3}}}', '', 'public/A.png', { caption: 'C' })!)).toEqual({ public: { 'a.png': { size: 3, caption: 'C' } } });
     expect(JSON.parse(setMediaMeta(undefined, '', 'a.png', { alt: 'A' })!)).toEqual({ 'a.png': { alt: 'A' } });

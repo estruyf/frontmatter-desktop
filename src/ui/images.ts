@@ -97,6 +97,49 @@ export async function prepareImage(file: File, config: Pick<SiteConfig, 'imageRu
   }
 }
 
+export interface Made {
+  file: File;
+  width: number;
+  height: number;
+  from: { width: number; height: number };
+  /** It has another size than before. */
+  changed: boolean;
+}
+/** Another version of an image: in a size, of another kind, or only written again with less detail.
+ *  Null for one that moves or can't be read. */
+export async function makeImage(file: File, { size, type, quality }: { size?: ImageSize; type?: string; quality: number }): Promise<Made | null> {
+  const to = type ?? writtenAs(file.name, { webp: false, quality });
+  if (!to || (await moves(file))) {
+    return null;
+  }
+  const picture = await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => null);
+  if (!picture) {
+    return null;
+  }
+  try {
+    const part = middlePart(picture.width, picture.height, size ?? {});
+    const { width, height } = size ? sizeOfPart(part, size) : picture;
+    const canvas = document.createElement('canvas');
+    [canvas.width, canvas.height] = [width, height];
+    const context = canvas.getContext('2d')!;
+    if (to === 'image/jpeg') {
+      // Without this, what is see-through becomes black.
+      context.fillStyle = '#fff';
+      context.fillRect(0, 0, width, height);
+    }
+    context.imageSmoothingQuality = 'high';
+    context.drawImage(picture, part.x, part.y, part.w, part.h, 0, 0, width, height);
+    const made = await new Promise<Blob | null>((done) => canvas.toBlob(done, to, quality / 100));
+    if (made?.type !== to) {
+      return null;
+    }
+    const name = type ? file.name.replace(/\.\w+$/, `.${to === 'image/jpeg' ? 'jpg' : to.slice(6)}`) : file.name;
+    return { file: new File([made], name, { type: to }), width, height, from: { width: picture.width, height: picture.height }, changed: width !== picture.width || height !== picture.height };
+  } finally {
+    picture.close();
+  }
+}
+
 /** Refuse a file that can't be saved, with the reason. */
 export function checkUpload(name: string, size: number) {
   if (!isUploadable(name)) {

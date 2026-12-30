@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fitBox, hasSize, imageRules, imageSize, isAnimated, middlePart, nameAs, sizeOfPart, sizeText, sizeWithin, writtenAs } from '../src/core/imageRules';
+import { fitBox, hasSize, imageRules, imageSize, isAnimated, middlePart, nameAs, sizeOfPart, sizeText, sizeWithin, writtenAs, imageSizes } from '../src/core/imageRules';
 
 describe('image rules', () => {
   it('reads the setting, and has none when nothing useful is in it', () => {
@@ -64,5 +64,14 @@ describe('image rules', () => {
     }
     expect(sizeOfPart({ w: 600, h: 315 }, cover)).toEqual({ width: 600, height: 315 });
     expect(sizeOfPart({ w: 4000, h: 3000 }, { width: 1200 })).toEqual({ width: 1200, height: 900 });
+  });
+});
+
+describe('the sizes to choose from', () => {
+  it('reads the ones that say something, and a number as a width', () => {
+    expect(imageSizes([{ title: ' Banner ', width: 1200, height: 630 }, 800, { height: 90 }, {}, 'x', null])).toEqual([{ title: 'Banner', width: 1200, height: 630 }, { width: 800 }, { height: 90 }]);
+    for (const none of [undefined, [], [{}], 'x', { width: 3 }]) {
+      expect(imageSizes(none)).toBeUndefined();
+    }
   });
 });
