@@ -1,8 +1,10 @@
+import { useEffect, useState } from 'react';
 import { frameworks } from '../core/frameworks';
 import { dirname, isInside, relative } from '../core/paths';
 import { IMAGE_RULES, USUAL_QUALITY } from '../core/imageRules';
 import { setAt } from '../core/jsonc';
 import { originOf, plainPath, workspacePath } from '../core/settings';
+import { getReview } from './api';
 import { PathText, Select, Switch, Text } from './Form';
 import { useTyped } from './typed';
 import { fileTypes, type PanelProps, Prefix } from './TypesEditor';
@@ -11,6 +13,15 @@ const key = (name: string) => `frontMatter.${name}`;
 
 export function GeneralEditor({ site, info, sources, file, disabled, onEdit }: PanelProps) {
   const { config } = site;
+  /** Why this site cannot have reviews, if so: the switch alone would do nothing, without a word. */
+  const [noReviews, setNoReviews] = useState('');
+  useEffect(() => {
+    let current = true;
+    getReview(site).then((r) => current && setNoReviews(r.possible ? '' : (r.why ?? '')), () => {});
+    return () => {
+      current = false;
+    };
+  }, [site]);
   // Each setting is read from, and goes back to, the file it is in; a new one to the main file.
   const get = (name: string) => originOf(sources, key(name))?.raw[key(name)];
   const set = (name: string, value: unknown) => onEdit((t) => setAt(t, [key(name)], value), originOf(sources, key(name))?.path ?? file);
@@ -77,6 +88,7 @@ export function GeneralEditor({ site, info, sources, file, disabled, onEdit }: P
       <section className="sheet entry stack" aria-label="Publishing">
         <h2>Publishing</h2>
         <Switch label="Someone looks at changes before they are online" hint="For a site on GitHub. What you send becomes a pull request, for everyone who works on this site." checked={!!(get('git.review') ?? config.git.review)} disabled={disabled} onChange={(on) => set('git.review', on)} />
+        {noReviews && <p className="notice">{noReviews} {(get('git.review') ?? config.git.review) ? 'Until then, your changes are published without a review.' : 'Turning this on changes nothing for now.'}</p>}
       </section>
       <section className="sheet entry stack" aria-label="Search engines">
         <h2>Search engines</h2>

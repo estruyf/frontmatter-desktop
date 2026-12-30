@@ -3505,6 +3505,52 @@ const scenarios = {
     assert.doesNotMatch(read(t, LOAF), /For the summer/);
   },
 
+  async 'settings: the sections of a form are under its name, with the one in view'(t) {
+    const { page } = t;
+    await tab(t, 'Settings');
+    const list = page.getByRole('list', { name: 'Sections of Basics' });
+    const now = (name) => list.locator('[aria-current="location"]').filter({ hasText: name }).waitFor();
+    await now('The site');
+    assert.deepEqual(await list.getByRole('button').allInnerTexts(), ['The site', 'Images', 'New pages', 'Dates and drafts', 'Publishing', 'Search engines']);
+    const heading = (name) => page.locator('.settings-panel').getByRole('heading', { level: 2, name });
+    for (const name of ['Dates and drafts', 'Publishing', 'Search engines', 'Images']) {
+      await list.getByRole('button', { name }).click();
+      await now(name);
+      await page.waitForTimeout(700);
+      await now(name);
+      assert.ok(await heading(name).evaluate((h) => { const { top, bottom } = h.getBoundingClientRect(); return top > 60 && bottom < innerHeight; }), `${name} is in view`);
+    }
+    // By scrolling, each of them has its turn.
+    await page.mouse.move(900, 500);
+    await page.mouse.wheel(0, -5000);
+    await now('The site');
+    const seen = [];
+    for (let i = 0; i < 60; i++) {
+      const name = await list.locator('[aria-current="location"]').innerText();
+      if (seen.at(-1) !== name) seen.push(name);
+      await page.mouse.wheel(0, 40);
+      await page.waitForTimeout(40);
+      if (name === 'New pages' && i % 2) await page.screenshot({ path: `${OUT}local-settings-sections.png` });
+    }
+    assert.deepEqual(seen, ['The site', 'Images', 'New pages', 'Dates and drafts', 'Publishing', 'Search engines']);
+    // In a long list, the one in view is in the list too.
+    await part(t, 'All settings');
+    const all = page.getByRole('list', { name: 'Sections of All settings' });
+    await all.getByRole('button').first().waitFor();
+    const sections = await all.getByRole('button').allInnerTexts();
+    assert.equal(new Set(sections).size, sections.length, 'each section has a name of its own');
+    assert.deepEqual(sections.slice(-3), ['Other', 'Only in this app', 'Not recognized']);
+    await page.getByRole('region', { name: 'Not recognized' }).getByText('frontMatter.old.thing').waitFor();
+    await page.getByRole('region', { name: 'Only in this app' }).getByText('Someone looks at changes').waitFor();
+    await all.getByRole('button').last().click();
+    await page.waitForTimeout(700);
+    await page.screenshot({ path: `${OUT}local-settings-sections-all.png` });
+    assert.ok(await all.locator('[aria-current="location"]').evaluate((b) => { const { bottom } = b.getBoundingClientRect(); return bottom <= b.closest('nav').getBoundingClientRect().bottom && bottom < innerHeight; }), 'the one in view is in the list');
+    await part(t, 'Folders');
+    await all.waitFor({ state: 'detached' });
+    assert.equal(await page.getByRole('list', { name: /^Sections of/ }).count(), 0);
+  },
+
   async 'pull request: no is remembered here, and the setting turns it on'(t) {
     const { page } = t;
     await openLoaf(t);
@@ -3686,6 +3732,25 @@ const scenarios = {
     await page.getByText('Reviews work for sites on GitHub, and this one is not there.').waitFor();
     await form.getByRole('button', { name: 'Publish 1 change' }).click();
     await page.getByRole('main').getByText(/^Published 1 change/).waitFor();
+  },
+
+  async 'reviews: a site that cannot have them says why, in the settings and in the menu'(t) {
+    const { page } = t;
+    const why = 'This site keeps its content in a repository of its own, and reviews don’t work with that yet.';
+    const reviews = page.getByRole('navigation').getByRole('button', { name: /^Reviews/ });
+    await tab(t, 'Settings');
+    await part(t, /^Basics/);
+    assert.equal(await reviews.count(), 0);
+    const publishing = page.getByRole('region', { name: 'Publishing' });
+    await publishing.getByText(`${why} Turning this on changes nothing for now.`).waitFor();
+    await page.getByLabel('Someone looks at changes before they are online').check();
+    await publishing.getByText(`${why} Until then, your changes are published without a review.`).waitFor();
+    await publishing.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${OUT}local-review-not-here.png` });
+    await page.getByRole('region', { name: 'Unsaved settings' }).getByRole('button', { name: 'Save…' }).click();
+    await page.getByRole('dialog', { name: 'Save the settings' }).getByRole('button', { name: 'Save', exact: true }).click();
+    await reviews.click();
+    await page.getByRole('main').getByText(why).waitFor();
   },
 
   async 'branches: make one, work on it, and go back'(t) {
@@ -4689,7 +4754,8 @@ const scenarios = {
     // The menu of the app asks the browser for it.
     await text.click();
     await page.keyboard.press('ControlOrMeta+End');
-    await page.keyboard.type('zz');
+    // At once: typed one by one on a slow moment, they are two steps.
+    await page.keyboard.insertText('zz');
     await page.evaluate(() => document.execCommand('undo'));
     assert.equal(await text.innerText(), was);
   },
@@ -4980,6 +5046,7 @@ const options = {
     },
     patch: (text) => text.replace('{', '{\n  "frontMatter.config.dynamicFilePath": "./frontmatter.config.js",'),
   },
+  'settings: the sections of a form are under its name, with the one in view': { patch: (text) => reviewed(text).replace('{', '{\n  "frontMatter.old.thing": true,') },
   'branches: make one, work on it, and go back': { remote: true },
   'pull request: asked once, sent, looked at, accepted, and back': { github: true },
   'pull request: without the tool of GitHub it is finished there': { github: true, patch: reviewed },
@@ -4987,6 +5054,7 @@ const options = {
   'reviews: read one of someone else, ask for changes, approve and merge': { github: true, patch: reviewed },
   'reviews: the site runs with the changes, in a copy that goes away again': { github: true, patch: reviewed },
   'reviews: who may only read can answer, and signing in comes first': { github: true, patch: reviewed },
+  'reviews: a site that cannot have them says why, in the settings and in the menu': { submodule: true },
   'pull request: a site that is not on GitHub publishes as usual': { remote: true, patch: reviewed },
   'publish: saved changes go to the repository': { remote: true },
   'publish: look at each change, leave one out, undo one': { remote: true },

@@ -241,6 +241,8 @@ export function App({ nonce, user, extended }: { nonce: string; user: string; ex
   const linked = !!localSite && !!git?.repos.some((r) => r.remote && r.upstream);
   /** Whether changes are looked at first, and how that goes. */
   const review = useReview(localSite, !!git?.git && (!!localSite?.config.git.review || ((view === 'changes' || view === 'reviews') && !file)), git?.repos.find((r) => r.path === '')?.branch);
+  /** Also when it is asked for and cannot be done: the screen then says why. */
+  const showReviews = !!review.state?.on || (!!git?.git && !!localSite?.config.git.review);
   const reviews = useReviews(localSite, !!review.state?.on, view === 'reviews' && !file);
   /** Sites on this computer where someone said no to reviews. */
   const [direct, setDirect] = useState(() => stored<string[]>('publish-directly', []));
@@ -721,7 +723,7 @@ export function App({ nonce, user, extended }: { nonce: string; user: string; ex
       ...(git?.git ? [{ id: 'branch', label: 'Switch branch', kind: 'Action', hint: 'Or make a new one', first: true, run: toBranches }] : []),
       ...(data && workspace.available ? scriptsFor(from.config.scripts, contentTypeFor(data, file!, from.config)).map((s, i): Command => ({ id: `script ${i}`, label: s.title, kind: 'Script', hint: 'For this page', run: () => setRun({ script: s, targets: [{ path: file!, data }] }) })) : []),
       ...(waysOut(from).map((w): Command => ({ id: `folder ${w.label}`, label: w.label, kind: 'Action', hint: from.local.folder, run: () => void w.run().catch((e: Error) => setStale(e.message)) }))),
-      ...SCREENS.filter(([id]) => (id !== 'site' || workspace.available) && (id !== 'reviews' || review.state?.on)).map(([id, label]): Command => ({ id: `view ${id}`, label, kind: 'Screen', first: true, run: () => go({ repo, branch, view: id }) })),
+      ...SCREENS.filter(([id]) => (id !== 'site' || workspace.available) && (id !== 'reviews' || showReviews)).map(([id, label]): Command => ({ id: `view ${id}`, label, kind: 'Screen', first: true, run: () => go({ repo, branch, view: id }) })),
       ...PANELS.map((p): Command => ({ id: `panel ${p.id}`, label: p.label, kind: 'Settings', hint: p.hint, run: () => go({ repo, branch, view: 'settings', panel: p.id }) })),
       ...(THEMES.filter((t) => t !== theme).map((t): Command => ({ id: `theme ${t}`, label: `Colors: ${THEME_NAMES[t][0].toLowerCase()}`, kind: 'Settings', hint: t === 'system' ? 'Light or dark mode, as the computer is' : `${THEME_NAMES[t][0]} mode`, run: () => void prefer({ theme: t }).catch((e: Error) => setStale(e.message)) }))),
       ...summaries.filter((p) => !recent.includes(p.path)).map((p) => page(p.path, p.title)),
@@ -771,7 +773,7 @@ export function App({ nonce, user, extended }: { nonce: string; user: string; ex
           counts={counts}
           running={workspace.available ? workspace.state : undefined}
           checking={checked !== place && !stale}
-          reviews={!!review.state?.on || view === 'reviews'}
+          reviews={showReviews || view === 'reviews'}
           onView={(to) => go({ repo, branch, view: to })}
           onNew={newPage}
           onFind={() => (setAround(false), setFinding(''))}

@@ -1,5 +1,5 @@
 import { Braces, CreditCard, FileText, FolderTree, Image, Languages, ListChecks, Search, SlidersHorizontal, SunMoon, Settings as Cog, Sparkles, Terminal, WandSparkles as Wand } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { type Advice, applyAdvice } from '../core/advise';
 import type { Collection } from '../core/astro';
 import { LANGUAGES } from '../core/languages';
@@ -19,6 +19,7 @@ import { JsonEditor } from './JsonEditor';
 import { MediaTypesEditor } from './MediaTypesEditor';
 import { PickContext } from './pick';
 import { ScriptsEditor } from './ScriptsEditor';
+import { useSections } from './sections';
 import { type Elsewhere, type PanelProps, TypesEditor } from './TypesEditor';
 
 /** The settings that are open, kept while looking at other parts of the site. */
@@ -73,6 +74,9 @@ export const PANELS = [
 ] as const;
 const EDITORS = { general: GeneralEditor, folders: FoldersEditor, languages: LanguagesEditor, types: TypesEditor, media: MediaTypesEditor, cards: CardsEditor, scripts: ScriptsEditor };
 
+/** Forms with sections, which are listed under their name. The others are lists of what someone made. */
+const LONG = ['general', 'cards', 'all'];
+
 export function SettingsView({ site, open, setOpen, panel: wanted, onPanel, onSaved, app, nonce, onSnippets }: Props) {
   const shown = PANELS.find((p) => p.id === wanted) ?? PANELS[0];
   const panel = shown.id;
@@ -89,6 +93,17 @@ export function SettingsView({ site, open, setOpen, panel: wanted, onPanel, onSa
   const [tried, setTried] = useState(false);
   const [pointed, setPointed] = useState(0);
   const notice = useRef<HTMLDivElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+  const nav = useRef<HTMLElement>(null);
+  const sections = useSections(body, !!open && LONG.includes(panel), panel);
+  // A long list scrolls by itself, so that the one in view is in the list too.
+  useEffect(() => {
+    const [list, item] = [nav.current, nav.current?.querySelector<HTMLElement>('[aria-current="location"]')];
+    if (list && item) {
+      const [a, b] = [list.getBoundingClientRect(), item.getBoundingClientRect()];
+      list.scrollTop += b.top < a.top ? b.top - a.top - 40 : b.bottom > a.bottom ? b.bottom - a.bottom + 40 : 0;
+    }
+  }, [sections.inView, sections.names]);
   const [attempt, setAttempt] = useState(0);
   const [collections, setCollections] = useState<Collection[]>([]);
 
@@ -249,15 +264,24 @@ export function SettingsView({ site, open, setOpen, panel: wanted, onPanel, onSa
       )}
       {!site.canPush && <p className="notice">You can look, but not change anything: you have no write access to this folder.</p>}
       <div className={alone ? 'settings-body alone' : 'settings-body'}>
-        {!alone && <nav className="settings-nav" aria-label="Part of the settings">
+        {!alone && <nav ref={nav} className="settings-nav" aria-label="Part of the settings">
           {[...new Set(PANELS.filter((p) => p.group).map((p) => p.group))].map((group) => (
             <div key={group} role="group" aria-label={group}>
               <p>{group}</p>
-              {PANELS.filter((p) => p.group === group).map(({ id, label, icon: Icon }) => <button key={id} aria-current={id === panel ? 'page' : undefined} onClick={() => toPanel(id)}><Icon size={16} aria-hidden /> {label}</button>)}
+              {PANELS.filter((p) => p.group === group).map(({ id, label, icon: Icon }) => (
+                <Fragment key={id}>
+                  <button aria-current={id === panel ? 'page' : undefined} onClick={() => toPanel(id)}><Icon size={16} aria-hidden /> {label}</button>
+                  {id === panel && sections.names.length > 1 && (
+                    <ul aria-label={`Sections of ${label}`}>
+                      {sections.names.map((name, i) => <li key={name}><button aria-current={i === sections.inView ? 'location' : undefined} onClick={() => sections.go(i)}>{name}</button></li>)}
+                    </ul>
+                  )}
+                </Fragment>
+              ))}
             </div>
           ))}
         </nav>}
-        <div className="settings-panel stack">
+        <div ref={body} className="settings-panel stack">
           <div className="settings-title">
             {!alone && <h2>{shown.label}</h2>}
             <p className="hint">{shown.hint}</p>

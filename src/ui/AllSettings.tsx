@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { CARD } from '../core/cards';
+import { IMAGE_RULES } from '../core/imageRules';
 import { readJsonc, setTextAt, textAt, setAt } from '../core/jsonc';
 import { Select, Switch, Text } from './Form';
 import { originOf } from '../core/settings';
@@ -23,6 +25,12 @@ const OWN: Record<string, string> = {
   'frontMatter.content.snippets': 'Snippets',
   'frontMatter.content.i18n': 'Languages',
   'frontMatter.media.contentTypes': 'Image details',
+};
+/** Settings the VS Code extension does not have, by what they are and where they are changed. */
+const ONLY_HERE: Record<string, { title: string; panel: string }> = {
+  'frontMatter.git.review': { title: 'Someone looks at changes before they are online', panel: 'Basics' },
+  [`frontMatter.${IMAGE_RULES}`]: { title: 'What happens to an image that is added', panel: 'Basics' },
+  [`frontMatter.${CARD.scripts}`]: { title: 'Buttons on the cards of pages', panel: 'Cards' },
 };
 const GROUPS: Record<string, string> = { 'Site preview': 'Preview', ContentHealth: 'Content health', Global: 'General', File: 'Files' };
 /** `frontMatter.content.autoUpdateDate` → "Content: auto update date". */
@@ -50,8 +58,9 @@ export function AllSettings({ sources, file, disabled, onEdit, search, onPanel }
   }
   const known = new Set(schema.map((s) => s.key));
   // Settings of older versions, or of something else: shown, and never thrown away.
-  const unknown = [...new Set(sources.flatMap((s) => Object.keys(s.raw)))].filter((k) => !known.has(k) && k !== '$schema' && k !== 'frontMatter.extends').sort();
+  const unknown = [...new Set(sources.flatMap((s) => Object.keys(s.raw)))].filter((k) => !known.has(k) && !(k in ONLY_HERE) && k !== '$schema' && k !== 'frontMatter.extends').sort();
   const words = search.toLowerCase().split(/\s+/).filter(Boolean);
+  const onlyHere = Object.keys(ONLY_HERE).filter((k) => origin(k) && words.every((w) => `${k} ${ONLY_HERE[k].title}`.toLowerCase().includes(w)));
   const matches = (s: Setting) => words.every((w) => `${s.key} ${s.description} ${titleOf(s.key)}`.toLowerCase().includes(w)) && (!onlySet || !!origin(s.key));
   const shown = schema.filter(matches);
   const groups = [...new Set(shown.map((s) => s.group))].sort((a, b) => Number(a === 'Other') - Number(b === 'Other'));
@@ -87,10 +96,25 @@ export function AllSettings({ sources, file, disabled, onEdit, search, onPanel }
           })}
         </section>
       ))}
+      {onlyHere.length > 0 && (
+        <section className="sheet entry stack" aria-label="Only in this app">
+          <h2>Only in this app</h2>
+          <p className="hint">The Front Matter extension for VS Code does not use these.</p>
+          {onlyHere.map((key) => {
+            const [{ title, panel }, from] = [ONLY_HERE[key], origin(key)!];
+            return (
+              <div key={key} className="setting set" role="group" aria-label={key}>
+                <div className="field"><span className="label">{title}</span><p className="hint"><button type="button" className="link" onClick={() => onPanel(panel)}>Change this under “{panel}”</button></p></div>
+                <p className="hint setting-from"><code>{key}</code> · in {from.path} <button type="button" className="link" disabled={disabled} onClick={() => onEdit((t) => setAt(t, [key], undefined), from.path)}>Remove</button></p>
+              </div>
+            );
+          })}
+        </section>
+      )}
       {unknown.length > 0 && !search && (
-        <section className="sheet entry stack" aria-label="Other">
-          <h2>Other</h2>
-          <p className="hint">These are in the settings files, but this version does not know them. They are kept as they are.</p>
+        <section className="sheet entry stack" aria-label="Not recognized">
+          <h2>Not recognized</h2>
+          <p className="hint">These are in the settings files, but the app does not know them. They can be from an older version, or have a typing mistake. They are kept as they are.</p>
           {unknown.map((key) => {
             const from = sources.find((s) => s.raw[key] !== undefined)!;
             return (
