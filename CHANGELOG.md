@@ -2,7 +2,7 @@
 
 What changed for people who use the app. The part of a version becomes the notes of its release, and the app shows them with an update.
 
-## [Unreleased]
+## [0.1.0] - 2026-12-30
 
 The first version of Front Matter as an app of its own, for Macs with Apple silicon. You don't need VS Code for it.
 

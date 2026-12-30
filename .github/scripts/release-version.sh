@@ -31,7 +31,7 @@ else
     exit 1
   else
     feed=latest
-    # What is in the repository has to say the same: README, `npm run package` and dry runs use it.
+    # What is in the repository has to say the same: `npm run package` and dry runs use it.
     if [ "$version" != "$(node -p "require('./package.json').version")" ]; then
       echo "::error::The tag is $TAG, and package.json has another version."
       exit 1

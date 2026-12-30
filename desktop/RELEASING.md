@@ -39,7 +39,7 @@ Releases work as those of Seshboard. You publish a release on GitHub, and [relea
 On `dev`:
 
 1. In [CHANGELOG.md](../CHANGELOG.md), rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD`, and set `version` in `package.json` to the same.
-1. Run the [checks](../README.md#checks). Also run `npm run test:update` when Electron, electron-updater or the packaging changed: people whose app can't update can't get the repair either.
+1. Run the [checks](../docs/development.md#checks). Also run `npm run test:update` when Electron, electron-updater or the packaging changed: people whose app can't update can't get the repair either.
 1. Merge `dev` into `main` and push both.
 1. Publish a release on GitHub with the tag `vX.Y.Z` on `main`. Leave the notes empty to get them from the changelog.
 1. Try the update in an app you installed before, and the `.dmg` on another Mac or account.
