@@ -4,6 +4,8 @@ What changed for people who use the app. The part of a version becomes the notes
 
 ## [Unreleased]
 
+## [0.2.0-beta.3] - 2026-12-30
+
 - **Setting up a site is easier.**
   - Every kind of field can be made in the form now, also blocks, another page, an entry of a data file and a file. Blocks have a screen of their own.
   - Drag fields to another place, duplicate them, copy them to another page type, or add a ready-made set.
@@ -35,6 +37,7 @@ What changed for people who use the app. The part of a version becomes the notes
 - **Check** has a title above what it found, by how much it matters, and warnings are amber instead of grey.
 - Checkboxes and radio buttons have the look of the app, in light and dark.
 - `frontMatter.validation.enabled` works here too: turned off, nothing is said about values that don't fit.
+- When you write at the end of a page, the line you are on no longer goes behind the bar with the number of words.
 
 ## [0.2.0-beta.2] - 2026-12-30
 
