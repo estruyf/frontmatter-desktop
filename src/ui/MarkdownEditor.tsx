@@ -1,16 +1,20 @@
 import { defaultKeymap } from '@codemirror/commands';
 import { insertNewlineContinueMarkupCommand, markdown, markdownKeymap, markdownLanguage } from '@codemirror/lang-markdown';
-import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
+import { HighlightStyle, syntaxHighlighting, syntaxTree } from '@codemirror/language';
 import { Compartment, EditorState } from '@codemirror/state';
 import { EditorView, keymap, placeholder } from '@codemirror/view';
 import { tags as t } from '@lezer/highlight';
 import { Bold, Code, Heading1, Heading2, Heading3, Heading4, ChevronDown, FileCode2, Heading, Image, Italic, Link, List, ListChecks, ListOrdered, Minimize2, Redo2, Undo2, Minus, Plus, Quote, Sparkles, SquareCode, Strikethrough, Table, TextQuote, Type } from 'lucide-react';
 import { type ReactNode, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { forPage } from '../core/snippetFind';
+import { renderSnippet } from '../core/snippets';
 import type { Site } from '../core/types';
+import { snippetForVideo, videoEmbed, videoIn } from '../core/video';
 import { type ChangeSnippet, openSnippet, snippetBox } from './snippetBox';
-import { codeBlock, endTasks, insert, insertRule, insertTable, prefixLines, toList, wrap } from './formatting';
+import { codeBlock, endTasks, insert, insertBlocks, insertRule, insertTable, prefixLines, toList, wrap } from './formatting';
 import { type Picked, useImages } from './images';
 import { LinkDialog } from './LinkDialog';
+import { linkTarget, markdownFrom } from './pasteHtml';
 import { type SlashItem, slashMenu } from './slash';
 import { centre, typewriter } from './typewriter';
 import { formatted as withoutMarks, isFormatted, linkAt, toggleMark } from './formatted';
@@ -137,9 +141,9 @@ export function MarkdownEditor({ site, path, steps, above, focus, onFocus, typin
   const text = useDeferredValue(value);
   const { headings, words, minutes } = useMemo(() => writingStats(text), [text]);
   // The view outlives renders, so its handlers read the latest props from here.
-  const latest = useRef({ onChange, onError, onMedia, images, onSnippet, onChangeSnippet, onMakeSnippet, onAsk, snippets: site.config.snippets });
+  const latest = useRef({ onChange, onError, onMedia, images, onSnippet, onChangeSnippet, onMakeSnippet, onAsk, snippets: site.config.snippets, site, path });
   useEffect(() => {
-    latest.current = { onChange, onError, onMedia, images, onSnippet, onChangeSnippet, onMakeSnippet, onAsk, snippets: site.config.snippets };
+    latest.current = { onChange, onError, onMedia, images, onSnippet, onChangeSnippet, onMakeSnippet, onAsk, snippets: site.config.snippets, site, path };
   });
   const initial = useRef({ value, nonce, readOnly });
   const typingMode = useRef(new Compartment());
@@ -161,6 +165,54 @@ export function MarkdownEditor({ site, path, steps, above, focus, onFocus, typin
           }
         }
       })();
+      return true;
+    };
+    /** With Shift, what is pasted is only its text. */
+    let asText = false;
+    const pasteText = (v: EditorView, data: DataTransfer | null): boolean => {
+      const only = asText;
+      asText = false;
+      if (!data || only || v.state.readOnly || v.state.selection.ranges.length > 1) {
+        return false;
+      }
+      const { from, to, empty } = v.state.selection.main;
+      for (let node: ReturnType<ReturnType<typeof syntaxTree>['resolveInner']> | null = syntaxTree(v.state).resolveInner(from, -1); node; node = node.parent) {
+        // In code and in an address, everything is meant as it is.
+        if (/Code|^URL$|^(Link|Image)$/.test(node.name) && (from > node.from || !empty) && to <= node.to && from < node.to) {
+          return false;
+        }
+      }
+      const { site: { config }, path: page } = latest.current;
+      const text = data.getData('text/plain').trim();
+      const chosen = v.state.sliceDoc(from, to);
+      if (/^https?:\/\/\S+$/i.test(text) && URL.canParse(text)) {
+        if (chosen.trim() && !chosen.includes('\n') && !/^https?:|[[\]]/i.test(chosen.trim())) {
+          const [, before, words, after] = /^(\s*)(.*?)(\s*)$/.exec(chosen)!;
+          insert(v, `${before}[${words}](${linkTarget(text)})${after}`);
+          return true;
+        }
+        const video = videoIn(text);
+        const line = v.state.doc.lineAt(from);
+        if (!video || !empty || line.text.trim()) {
+          // A plain address, also when the browser gives the title of the page with it.
+          return false;
+        }
+        const made = snippetForVideo(video, config.snippets);
+        const next: { text: string; wrapped?: string } = made ? forPage(made.snippet, made.values, renderSnippet(made.snippet, made.values), page, config) : { text: videoEmbed(video, config.frameworkId) };
+        insertBlocks(v, next.wrapped ?? next.text);
+        return true;
+      }
+      // An editor for code says what it is, and there the text is the text.
+      const html = data.types.includes('vscode-editor-data') ? '' : data.getData('text/html');
+      const markdown = html && markdownFrom(html, /\.mdx$/i.test(page));
+      if (!markdown) {
+        return false;
+      }
+      if (markdown.includes('\n\n') || /^(#{1,6} |[-*+] |\d+\. |> |\||```|---)/.test(markdown)) {
+        insertBlocks(v, markdown);
+      } else {
+        insert(v, markdown);
+      }
       return true;
     };
     /** Blocks first: what is inside a line has a button and a shortcut. */
@@ -202,7 +254,7 @@ export function MarkdownEditor({ site, path, steps, above, focus, onFocus, typin
             ...markdownKeymap,
             ...defaultKeymap,
           ]),
-          markdown({ base: markdownLanguage, addKeymap: false }),
+          markdown({ base: markdownLanguage, addKeymap: false, pasteURLAsLink: false }),
           syntaxHighlighting(highlight),
           EditorView.lineWrapping,
           typingMode.current.of([]),
@@ -232,7 +284,8 @@ export function MarkdownEditor({ site, path, steps, above, focus, onFocus, typin
                 byClick = null;
               }
             },
-            keydown: () => {
+            keydown: (e) => {
+              asText = e.shiftKey && e.key.toLowerCase() === 'v';
               if (byClick === 'next') {
                 byClick = null;
               }
@@ -269,7 +322,8 @@ export function MarkdownEditor({ site, path, steps, above, focus, onFocus, typin
             },
           }),
           EditorView.domEventHandlers({
-            paste: (e, v) => addImages(v, e.clipboardData?.files),
+            // Word and Excel also give a picture of the text, so the text goes first.
+            paste: (e, v) => pasteText(v, e.clipboardData) || addImages(v, e.clipboardData?.files),
             drop: (e, v) => {
               const at = v.posAtCoords({ x: e.clientX, y: e.clientY });
               if (at !== null && e.dataTransfer?.files.length) {

@@ -11,7 +11,7 @@ import { isImage } from '../core/paths';
 import type { FileChange, Schema, Site } from '../core/types';
 import { assetUrl, saveFiles } from './api';
 import { ItemButtons } from './Form';
-import { checkUpload, type Images, ImagesContext, type Picked, toBase64 } from './images';
+import { checkUpload, type Images, ImagesContext, type Picked, prepareImage, toBase64 } from './images';
 import { MediaDialog } from './MediaDialog';
 import { type Saved, shaOf } from './site';
 import { useTyped } from './typed';
@@ -25,7 +25,8 @@ export function DataImages({ site, file, onSaved, children }: { site: Site; file
   const offered = choosing?.all ? media : images;
   const urlOf = (path: string) => assetUrl(site, path, shaOf(site, path) ?? '');
   const picked = (path: string): Picked => ({ path, value: imageValue(path, file, DEFAULT_CONTENT_TYPE, config), url: urlOf(path) });
-  const add = async (image: File, folder = config.staticFolder): Promise<Picked> => {
+  const add = async (given: File, folder = config.staticFolder): Promise<Picked> => {
+    const image = await prepareImage(given, config);
     checkUpload(image.name, image.size, !!site.local);
     const path = uploadPath(folder, image.name, (p) => media.includes(p));
     const files: FileChange[] = [{ path, baseSha: null, base64: await toBase64(image) }];

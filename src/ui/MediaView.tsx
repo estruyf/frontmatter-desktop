@@ -12,7 +12,7 @@ import type { ListQuery, OnQuery } from './ContentList';
 import { Confirm } from './Confirm';
 import { summarise } from './ContentList';
 import { canCrop, CropDialog } from './CropDialog';
-import { ACCEPT, checkUpload, toBase64 } from './images';
+import { ACCEPT, checkUpload, prepareImage, toBase64 } from './images';
 import { Pager } from './Pager';
 import { foldersKey } from './remember';
 import { SelectionBar, useSelection } from './Selection';
@@ -104,14 +104,18 @@ export function MediaView({ site, query, onQuery, onSaved, canRun, onRun, unsave
     setStatus('Uploading…');
     try {
       const changes: FileChange[] = [];
-      for (const file of files) {
+      let [before, after] = [0, 0];
+      for (const given of files) {
+        const file = await prepareImage(given, config);
+        [before, after] = [before + given.size, after + file.size];
         checkUpload(file.name, file.size, !!site.local);
         const path = uploadPath(target, file.name, (p) => index.has(p) || changes.some((c) => c.path === p));
         changes.push({ path, baseSha: null, base64: await toBase64(file) });
       }
       const names = changes.map((c) => basename(c.path));
       await saveAll(site, changes, names.length === 1 ? `Add ${names[0]}` : `Add ${names.length} files`, onSaved);
-      setStatus(names.length === 1 ? `Added ${names[0]}.` : `Added ${names.length} files.`);
+      const size = (n: number) => (n < 1e6 ? `${Math.max(1, Math.round(n / 1000))} KB` : `${(n / 1e6).toFixed(1)} MB`);
+      setStatus(`${names.length === 1 ? `Added ${names[0]}` : `Added ${names.length} files`}${after < before ? `, made smaller: from ${size(before)} to ${size(after)}` : ''}.`);
     } catch (e) {
       setStatus('');
       setError((e as Error).message);

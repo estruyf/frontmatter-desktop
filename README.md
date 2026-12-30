@@ -9,8 +9,10 @@ Front Matter CMS in the browser: sign in with GitHub, pick a repository, and wor
 - **Calendar**: what was published when. Drafts without a date are next to it, to plan on a day.
 - **Raw**: the button above the text shows the whole file of a page, with its front matter, to change by hand. The fields next to it follow, and front matter with a mistake is never saved.
 - **Languages**: turn them on under Site settings → Languages. In the list of pages you see which languages a page is in and what is not translated yet. In the desktop app your AI tool can translate a page, and you read it over next to the original.
+- **Pasting**: text from Word, Google Docs or a web page keeps its headings, lists, links and tables. An address pasted on selected words makes a link of them. The address of a YouTube or Vimeo video, on a line of its own, becomes a player: with your own snippet for it if you have one. With Shift, only the text is pasted.
+- **Smaller images**: under Site settings → Basics you say how wide and high an added image may be, and whether it becomes WebP. This is kept in `frontMatter.media.optimize`, which only this app reads. Without it, only an image that is too large to add is made smaller. Location and other camera details are not kept in an image that is made smaller or changed to WebP.
 - **Media, Tags, Snippets, Site data**: what you use again. Snippets are made on the same screen: type the text, put in what there is to fill in with a button, and try it next to it. In the desktop app you also make site data there: pick the fields, groups included, and see the form next to them.
-- **Preview**: runs your site's own dev server and shows it next to the text, with changes you have not saved yet.
+- **Preview**: runs your site's own dev server and shows it next to the text, with changes you have not saved yet. Click a text or an image there to go to it in the page or its details. A button above the site turns that off, to use its links.
 - **Site settings**: page types, folders and the general settings in `frontmatter.json`. A repository without that file gets a setup screen, on one page, with what was found filled in. In the desktop app AI can suggest page types, fields and folders, during setup or later with **Improve with AI**.
 - **Scripts**: your custom scripts, with questions, field updates and the files they make.
 

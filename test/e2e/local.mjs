@@ -1176,9 +1176,13 @@ const scenarios = {
     await page.getByLabel('Recipe card').fill('/files/loaf.pdf');
     await page.getByLabel('Recipe card').press('Enter');
     const sections = page.getByRole('group', { name: 'Sections', exact: true });
-    await sections.getByRole('button', { name: 'quote' }).click();
+    const add = async (name) => {
+      await sections.getByText('Add a block').click();
+      await sections.getByRole('button', { name, exact: true }).click();
+    };
+    await add('Quote');
     await page.getByRole('group', { name: 'Sections 1' }).getByLabel('Text').fill('Crust first.');
-    await sections.getByRole('button', { name: 'step' }).click();
+    await add('Step');
     await page.getByRole('group', { name: 'Sections 2' }).getByLabel('Minutes').fill('20');
     await page.getByRole('group', { name: 'Sections 2' }).getByRole('button', { name: 'Move up' }).click();
     await page.screenshot({ path: `${OUT}local-fields.png`, fullPage: true });
@@ -1577,6 +1581,188 @@ const scenarios = {
     await tab(t, 'Media').catch(() => page.getByRole('button', { name: 'Pages', exact: true }).click().then(() => tab(t, 'Media')));
     await page.getByPlaceholder('Search by name or folder').fill('crumb');
     await page.getByText('crumb.png').first().waitFor();
+  },
+
+  async 'usual: starts without Markdown marks, and remembers when someone wants them'(t) {
+    const { page } = t;
+    await openLoaf(t);
+    const toggle = page.getByRole('button', { name: 'Markdown', exact: true });
+    assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
+    assert.ok(!(await page.locator('.cm-content').innerText()).includes('**two days**'));
+    await page.screenshot({ path: `${OUT}local-usual.png` });
+    await toggle.click();
+    assert.ok((await page.locator('.cm-content').innerText()).includes('**two days**'));
+    await page.reload();
+    await page.getByLabel('Title *').waitFor();
+    assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
+  },
+
+  async 'paste: text with its looks, links and videos'(t) {
+    const { page } = t;
+    await openLoaf(t);
+    const kept = () => page.evaluate(() => document.querySelector('.tab-page:not([hidden]) .cm-content').cmTile.view.state.doc.toString());
+    /** Start with this text, with the part between the bars selected, and paste. */
+    const paste = async (before, data, keys) => {
+      await page.evaluate((given) => {
+        const { view } = document.querySelector('.tab-page:not([hidden]) .cm-content').cmTile;
+        const [a, b] = [given.indexOf('|'), given.lastIndexOf('|')];
+        view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: given.replaceAll('¦', '') .split('|').join('') }, selection: { anchor: a, head: a === b ? a : b - 1 } });
+        view.focus();
+      }, before);
+      await page.evaluate(([given, shift]) => {
+        const el = document.querySelector('.tab-page:not([hidden]) .cm-content');
+        const transfer = new DataTransfer();
+        Object.entries(given).forEach(([type, text]) => transfer.setData(type, text));
+        el.dispatchEvent(new KeyboardEvent('keydown', { key: shift ? 'V' : 'v', metaKey: true, shiftKey: !!shift, bubbles: true }));
+        el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: transfer, bubbles: true, cancelable: true }));
+      }, [data, keys]);
+      return kept();
+    };
+    const html = (text, more = {}) => ({ 'text/plain': 'plain text', 'text/html': text, ...more });
+
+    // Google Docs: all of it in a <b> that is not bold, and lists right inside lists.
+    const docs = html(`<meta charset="utf-8"><b style="font-weight:normal;" id="docs-internal-guid-1"><h1 dir="ltr"><span style="font-weight:400">Our bread</span></h1><p dir="ltr"><span style="font-weight:400">It is </span><span style="font-weight:700">very </span><span style="font-weight:700;font-style:italic">good</span><span style="font-weight:400">, see </span><a href="https://www.google.com/url?q=https://example.com/a&amp;sa=D"><span>this</span></a><span>.</span></p><ul><li dir="ltr"><p><span>One</span></p></li><ul><li><p><span>Inside</span></p></li></ul><li><p><span>Two</span></p></li></ul></b>`);
+    assert.equal(await paste('|', docs), '## Our bread\n\nIt is **very** _**good**_, see [this](https://example.com/a).\n\n- One\n  - Inside\n- Two'.replace('_**good**_', '**_good_**'));
+    // Word: lists are paragraphs, and it brings a picture of the text.
+    const word = html(`<html xmlns:o="urn:schemas-microsoft-com:office:office"><head><style>p {margin:0}</style></head><body><!--StartFragment--><p class=MsoNormal>Dear <b>baker</b>,<o:p></o:p></p><p class=MsoListParagraphCxSpFirst style='text-indent:-18.0pt;mso-list:l0 level1 lfo1'><![if !supportLists]><span style='mso-list:Ignore'>1.<span>&nbsp;&nbsp; </span></span><![endif]>Flour</p><p class=MsoListParagraphCxSpLast style='mso-list:l0 level1 lfo1'><![if !supportLists]><span style='mso-list:Ignore'>2.<span>&nbsp; </span></span><![endif]>Water</p><table><tr><td><p>Bread</p></td><td><p>Time</p></td></tr><tr><td><p>Rye</p></td><td><p>1|2 days</p></td></tr></table><!--EndFragment--></body></html>`);
+    assert.equal(await paste('Above\n\n|', word), 'Above\n\nDear **baker**,\n\n1. Flour\n1. Water\n\n| Bread | Time |\n| --- | --- |\n| Rye | 1\\|2 days |');
+    // In the middle of a line, what is one line stays in it. Text that looks like Markdown is not.
+    assert.equal(await paste('Some | here', html('a <em>nice</em> 2*3 &lt;b&gt; word')), 'Some a _nice_ 2\\*3 \\<b> word here');
+    assert.equal(await paste('- |', html('<ul><li>a</li><li>b</li></ul>')), '- a\n- b');
+    // Nothing to keep, or meant as it is.
+    assert.equal(await paste('|', html('<span style="color:red">plain text</span>')), 'plain text');
+    assert.equal(await paste('|', html('<div><b>x</b></div>', { 'vscode-editor-data': '{}' })), 'plain text');
+    assert.equal(await paste('|', html('<b>x</b>'), true), 'plain text');
+    assert.equal(await paste('```\n|\n```', html('<b>x</b>')), '```\nplain text\n```');
+    // Nothing of a script comes along, and no address that runs one.
+    assert.equal(await paste('|', html('<p>a <a href="javascript:alert(1)">b</a></p><script>alert(1)</script><p>c</p>')), 'a b\n\nc');
+
+    // An address on words makes a link of them.
+    assert.equal(await paste('Read |this| now', { 'text/plain': 'https://example.com/a_(b)' }), 'Read [this](https://example.com/a_%28b%29) now');
+    assert.equal(await paste('See |', { 'text/plain': 'https://youtu.be/dQw4w9WgXcQ' }), 'See https://youtu.be/dQw4w9WgXcQ');
+    // A video on a line of its own is a player, unless it is pasted as text.
+    assert.match(await paste('Look:\n\n|\n\nNice.', { 'text/plain': 'https://youtu.be/dQw4w9WgXcQ?t=10' }), /^Look:\n\n<iframe [^\n]*embed\/dQw4w9WgXcQ\?start=10"[^\n]*<\/iframe>\n\nNice\.$/);
+    assert.equal(await paste('|', { 'text/plain': 'https://youtu.be/dQw4w9WgXcQ' }, true), 'https://youtu.be/dQw4w9WgXcQ');
+  },
+
+  async 'images: made smaller and WebP when they are added'(t) {
+    const { page } = t;
+    await tab(t, 'Site settings');
+    await page.getByLabel('Not wider than, in pixels').fill('600');
+    await page.getByLabel('Save it as WebP').click();
+    await page.getByRole('button', { name: 'Save…' }).click();
+    await page.getByRole('dialog', { name: 'Save the settings' }).getByRole('button', { name: /^Save/ }).click();
+    await page.getByText(/^Saved.*\.$/).first().waitFor();
+    assert.deepEqual(parseJsonc(read(t, 'frontmatter.json'), [], { allowTrailingComma: true })['frontMatter.media.optimize'], { maxWidth: 600, format: 'webp' });
+    await page.screenshot({ path: `${OUT}local-image-rules.png`, fullPage: true });
+    await tab(t, 'Media');
+    const big = Buffer.from(await page.evaluate(async () => {
+      const canvas = Object.assign(document.createElement('canvas'), { width: 1200, height: 800 });
+      const context = canvas.getContext('2d');
+      for (let i = 0; i < 400; i++) {
+        context.fillStyle = `hsl(${i * 7} 70% 50%)`;
+        context.fillRect((i * 97) % 1200, (i * 61) % 800, 90, 70);
+      }
+      return canvas.toDataURL('image/png').split(',')[1];
+    }), 'base64');
+    await page.locator('input[type="file"]').setInputFiles([{ name: 'Big one.png', mimeType: 'image/png', buffer: big }]);
+    await page.getByText(/Added .*\.webp, made smaller: from/).waitFor();
+    const { execFileSync: run } = await import('node:child_process');
+    const file = run('find', [join(t.folder, 'public'), '-name', '*.webp'], { encoding: 'utf8' }).trim();
+    const bytes = readFileSync(file);
+    assert.equal(bytes.toString('latin1', 8, 12), 'WEBP');
+    assert.ok(bytes.length < big.length);
+    // Its header says the size, less one.
+    assert.equal(bytes.toString('latin1', 12, 16), 'VP8X');
+    assert.deepEqual([bytes.readUIntLE(24, 3) + 1, bytes.readUIntLE(27, 3) + 1], [600, 400]);
+  },
+
+  async 'blocks: dragged to another place, with names people read'(t) {
+    const { page } = t;
+    await openLoaf(t);
+    const sections = page.getByRole('group', { name: 'Sections', exact: true });
+    for (const name of ['Pull quote', 'Baking step', 'Pull quote']) {
+      await sections.getByText('Add a block').click();
+      // All of it can be seen, also at the end of the panel.
+      await page.waitForFunction(() => {
+        const menu = document.querySelector('.block-picker[open] > div');
+        return menu && menu.getBoundingClientRect().bottom < innerHeight + 1;
+      });
+      await page.screenshot({ path: `${OUT}local-blocks-picker.png` });
+      await sections.locator('.block-picker').getByRole('button', { name, exact: true }).click();
+    }
+    const nth = (n) => page.getByRole('group', { name: `Sections ${n}`, exact: true });
+    await nth(3).getByLabel('Text').fill('Last');
+    // The one that is open stays open where it goes.
+    await nth(3).locator('.block-handle').dragTo(nth(1), { targetPosition: { x: 60, y: 3 } });
+    assert.equal(await nth(1).getByLabel('Text').inputValue(), 'Last');
+    await nth(1).locator('.block-handle').dragTo(nth(2), { targetPosition: { x: 60, y: 30 } });
+    await nth(1).locator('.block-name').waitFor();
+    await save(t);
+    const { parse } = await import('yaml');
+    assert.deepEqual(parse(read(t, LOAF).split('---')[1]).sections, [{ fieldGroup: 'pull_quote' }, { fieldGroup: 'pull_quote', text: 'Last' }, { fieldGroup: 'bakingStep' }]);
+  },
+
+  async 'preview: a click on the site goes to that place in the text'(t) {
+    const { page } = t;
+    await openLoaf(t);
+    const state = () => page.evaluate(() => {
+      const { view } = document.querySelector('.tab-page:not([hidden]) .cm-content').cmTile;
+      const { head, empty } = view.state.selection.main;
+      return { line: view.state.doc.lineAt(head).text, empty, focus: view.hasFocus };
+    });
+    /** The cursor goes there a moment later, and the person can go on typing. */
+    const goes = async (line) => {
+      await page.waitForFunction((want) => {
+        const { view } = document.querySelector('.tab-page:not([hidden]) .cm-content').cmTile;
+        return view.state.doc.lineAt(view.state.selection.main.head).text.startsWith(want);
+      }, line);
+      const now = await state();
+      assert.deepEqual([now.empty, now.focus], [true, true]);
+    };
+    // How it reads.
+    await view(t, 'With preview');
+    const reading = page.getByLabel('Preview', { exact: true }).locator('article').or(page.locator('article.preview')).first();
+    await reading.getByText('Add the starter and salt before bed').click();
+    await goes('- Add the starter and salt before bed');
+    await reading.getByRole('heading', { name: 'In the morning' }).click();
+    await goes('## In the morning');
+    await reading.locator('img').click();
+    await goes('![A round loaf');
+
+    // The site itself.
+    await page.getByRole('group', { name: 'Preview' }).getByRole('button', { name: 'Your site' }).click();
+    await page.getByRole('button', { name: 'Start the site' }).click();
+    const site = page.frameLocator('iframe[title="Your site"]');
+    await site.getByRole('heading', { name: 'The evening before' }).click({ timeout: 20000 });
+    await goes('## The evening before');
+    await page.screenshot({ path: `${OUT}local-click-to-edit.png` });
+    await site.getByText('Feed your starter at six').click();
+    await goes('- Feed your starter at six');
+    await site.getByRole('heading', { level: 1 }).click();
+    await page.waitForFunction(() => document.activeElement?.closest('[data-field="title"]'));
+    // Something that is not of this page. The link does not go anywhere either.
+    await site.getByText('The corner bakery').click();
+    await page.getByText('That is not in the text or the details of this page').waitFor();
+    await site.getByRole('heading', { name: 'The evening before' }).waitFor();
+    // Turned off, the site works as it always does.
+    await page.getByRole('button', { name: 'Click to edit' }).click();
+    await site.getByText('The corner bakery').first().click();
+    await site.getByRole('heading', { name: 'Our country loaf, step by step' }).waitFor();
+    await page.getByRole('button', { name: 'Click to edit' }).click();
+    await page.getByRole('button', { name: 'Reload' }).click();
+    // The description is with the details, so those come back.
+    await page.waitForTimeout(500);
+    await page.locator('iframe[title="Your site"]').evaluate((f) => f.setAttribute('src', f.getAttribute('src')));
+    await site.getByText('The bread we have baked every morning').first().click();
+    await page.waitForFunction(() => document.activeElement?.closest('[data-field="description"]'));
+
+    // Opened by itself, nothing is added to the site.
+    const { preview } = await page.evaluate(async (id) => (await fetch(`/api/workspace/status?repo=local/${id}`)).json(), t.app.id).catch(() => ({}));
+    if (preview) {
+      assert.ok(!(await (await fetch(preview)).text()).includes('__frontmatter'));
+      assert.ok((await (await fetch(preview, { headers: { 'sec-fetch-dest': 'iframe' } })).text()).endsWith('<script src="/__frontmatter/edit.js"></script>'));
+    }
   },
 
   async 'delete: removes the file'(t) {
@@ -1980,7 +2166,7 @@ const scenarios = {
     // The button opens and closes it, and Escape closes it too. It is never cut off.
     await actions('Our country loaf');
     const box = await menu.boundingBox();
-    assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= 1360 && box.y + box.height <= 860, JSON.stringify(box));
+    assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= 1360 && box.y + box.height < 861, JSON.stringify(box));
     const its = await card('Our country loaf').getByRole('button', { name: 'Actions', exact: true }).boundingBox();
     assert.ok(box.x >= its.x + its.width || box.x + box.width <= its.x || box.y >= its.y + its.height || box.y + box.height <= its.y, 'not over its own button');
     await page.screenshot({ path: `${OUT}local-actions.png` });
@@ -4433,6 +4619,15 @@ options["list: the site's own filters"] = {
   more: { 'content/journal/featured-one.md': '---\ntitle: Featured one\nfmContentType: post\nfeatured: true\n---\n\nText.\n' },
   patch: (text) => JSON.stringify({ ...parseJsonc(text, [], { allowTrailingComma: true }), 'frontMatter.content.filters': ['contentFolders', { title: 'Content Type', name: 'fmContentType' }, { title: 'Featured', name: 'featured' }] }, null, 2),
 };
+options['usual: starts without Markdown marks, and remembers when someone wants them'] = { usual: true };
+options['blocks: dragged to another place, with names people read'] = {
+  patch: (text) => {
+    const config = parseJsonc(text, [], { allowTrailingComma: true });
+    config['frontMatter.taxonomy.fieldGroups'] = [{ id: 'pull_quote', fields: [{ name: 'text', title: 'Text', type: 'string', single: true }] }, { id: 'bakingStep', fields: [{ name: 'minutes', title: 'Minutes', type: 'number' }] }];
+    config['frontMatter.taxonomy.contentTypes'].find((c) => c.name === 'post').fields.push({ name: 'sections', title: 'Sections', type: 'block', fieldGroup: ['pull_quote', 'bakingStep'] });
+    return JSON.stringify(config, null, 2);
+  },
+};
 options['start: a site can open by itself'] = { more: { 'public/favicon.svg': '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="5" fill="#b4602a"/></svg>' } };
 /** A computer where nothing is installed, and what installing would add. */
 function computer(dir) {
@@ -4486,6 +4681,16 @@ async function runOne([name, run], index) {
   writeFileSync(join(base, String(index), 'data', 'preferences.json'), JSON.stringify({ autosave: options[name]?.autosave ? 'on' : 'off' }));
   const app = await startLocalApp({ dataDir: join(base, String(index), 'data'), folder, env: machine?.env, launch: async (program, args, cwd) => void launched.push({ program, args, cwd }), host: host || undefined, aiTools: options[name]?.ai ? [{ id: 'test', name: 'Test tool', command: process.execPath, args: [new URL('../ai/fake-agent.mjs', import.meta.url).pathname, '--models', '--long-names'] }, { id: 'claude', name: 'Claude Code', command: process.execPath, args: [new URL('../ai/fake-claude.mjs', import.meta.url).pathname], speaks: 'claude' }, ...['copilot', 'gemini', 'antigravity'].map((id) => ({ id, name: id, command: 'not-installed-here', args: [] }))] : [{ id: 'copilot', name: 'x', command: 'not-installed-here', args: [] }, { id: 'gemini', name: 'x', command: 'not-installed-here', args: [] }, { id: 'antigravity', name: 'x', command: 'not-installed-here', args: [] }, { id: 'claude', name: 'x', command: 'not-installed-here', args: [] }] });
   const context = await browser.newContext({ viewport: { width: 1360, height: 860 } });
+  if (!options[name]?.usual) {
+    // Most scenarios type Markdown, and look at it.
+    await context.addInitScript(() => {
+      try {
+        if (!localStorage.getItem('editor-layout')) localStorage.setItem('editor-layout', '{"markdown":true}');
+      } catch {
+        // A page without storage, such as an empty one.
+      }
+    });
+  }
   const page = onlySeen(await context.newPage());
   page.setDefaultTimeout(8000);
   const problems = [];

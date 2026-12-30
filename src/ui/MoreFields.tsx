@@ -1,11 +1,12 @@
 // Field types that need more of the site than its settings: other pages, data files, groups
 // of fields. The page that is open says which site that is.
 
-import { ArrowDown, ArrowUp, Plus, Trash2, X } from 'lucide-react';
-import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from 'react';
+import { ArrowDown, ArrowUp, GripVertical, Plus, Trash2, X } from 'lucide-react';
+import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { folderFor } from '../core/config';
 import { readData } from '../core/data';
 import { parseFile } from '../core/frontmatter';
+import { titleFor } from '../core/infer';
 import { basename, dirname } from '../core/paths';
 import { contentTypeFor } from '../core/fields';
 import type { Field, FrontMatterData, Script, Site, SiteConfig } from '../core/types';
@@ -198,54 +199,161 @@ export function JsonField({ value, disabled, onChange, id }: Props) {
   );
 }
 
+/** With more kinds of blocks than this, there is a box to search them. */
+const MANY_KINDS = 7;
+
+/** Choose which kind of block to add. Each one says what is in it. */
+function BlockPicker({ groups, disabled, onAdd }: { groups: SiteConfig['fieldGroups']; disabled: boolean; onAdd: (id: string) => void }) {
+  const [typed, setTyped] = useState('');
+  const nameOf = (g: (typeof groups)[number]) => g.title || titleFor(g.id);
+  const about = (g: (typeof groups)[number]) => g.description || g.fields.filter((f) => f.type !== 'divider' && f.type !== 'heading').map((f) => f.title || titleFor(f.name)).slice(0, 4).join(', ');
+  const found = groups.filter((g) => `${nameOf(g)} ${g.id} ${about(g)}`.toLowerCase().includes(typed.trim().toLowerCase()));
+  if (groups.length === 1) {
+    return <button type="button" className="button" disabled={disabled} onClick={() => onAdd(groups[0].id)}><Plus size={14} aria-hidden /> Add {nameOf(groups[0]).toLowerCase()}</button>;
+  }
+  if (disabled) {
+    return null;
+  }
+  return (
+    <details className="menu block-picker" onToggle={(e) => {
+      if (e.currentTarget.open) {
+        // At the end of the panel there is no room below it yet.
+        e.currentTarget.querySelector('div')?.scrollIntoView({ block: 'nearest' });
+        e.currentTarget.querySelector('input')?.focus({ preventScroll: true });
+      }
+    }} onKeyDown={(e) => {
+      if (e.key === 'Escape' && e.currentTarget.open) {
+        e.stopPropagation();
+        e.currentTarget.open = false;
+        e.currentTarget.querySelector('summary')?.focus();
+      }
+    }} onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && (e.currentTarget.open = false)}>
+      <summary className="button"><Plus size={14} aria-hidden /> Add a block</summary>
+      <div>
+        {groups.length > MANY_KINDS && <input type="search" aria-label="Search the blocks" placeholder="Search" value={typed} onChange={(e) => setTyped(e.target.value)} />}
+        {found.map((g) => (
+          <button key={g.id} type="button" aria-label={nameOf(g)} onClick={(e) => {
+            e.currentTarget.closest('details')!.open = false;
+            setTyped('');
+            onAdd(g.id);
+          }}><strong>{nameOf(g)}</strong>{about(g) && <span className="hint">{about(g)}</span>}</button>
+        ))}
+        {found.length === 0 && <p className="hint">Nothing matches.</p>}
+      </div>
+    </details>
+  );
+}
+
 /** A list of blocks, each one of the field groups the field allows. */
-export function BlockField({ field, value, disabled, onChange, config, label, render }: Omit<Props, 'id'> & { config: SiteConfig; label: string; render: (fields: Field[], data: FrontMatterData, onChange: (name: string, value: unknown) => void) => ReactNode }) {
+export function BlockField({ field, value, disabled, onChange, config, label, known, render }: Omit<Props, 'id'> & { /** Its name, at the top of the page. */ known?: string; config: SiteConfig; label: string; render: (fields: Field[], data: FrontMatterData, onChange: (name: string, value: unknown) => void) => ReactNode }) {
   const allowed = [field.fieldGroup ?? []].flat();
   const groups = config.fieldGroups.filter((g) => allowed.includes(g.id));
   const blocks = Array.isArray(value) ? (value as FrontMatterData[]) : [];
+  /** Blocks have no name of their own, so each gets a number here that moves along with it. */
+  const count = useRef(0);
+  const [ids, setIds] = useState<number[]>(() => blocks.map(() => count.current++));
+  const keys = blocks.map((_, i) => ids[i] ?? -1 - i);
   const [open, setOpen] = useState<number | null>(null);
-  const store = (next: FrontMatterData[]) => onChange(next.length === 0 ? undefined : next);
-  const move = (i: number, by: number) => {
-    const next = [...blocks];
-    [next[i], next[i + by]] = [next[i + by], next[i]];
-    store(next);
-    setOpen(open === i ? i + by : open);
+  const [dragged, setDragged] = useState<number | null>(null);
+  /** Between which blocks it would end up. */
+  const [gap, setGap] = useState<number | null>(null);
+  const store = (next: FrontMatterData[], order: number[]) => {
+    setIds(order);
+    onChange(next.length === 0 ? undefined : next);
+  };
+  const move = (from: number, to: number) => {
+    if (from !== to) {
+      const put = <T,>(list: T[]) => {
+        const next = [...list];
+        next.splice(to, 0, ...next.splice(from, 1));
+        return next;
+      };
+      store(put(blocks), put(keys));
+    }
   };
   const summary = (b: FrontMatterData) => Object.entries(b).find(([k, v]) => k !== 'fieldGroup' && typeof v === 'string' && v)?.[1] as string | undefined;
+  const drop = () => {
+    if (dragged !== null && gap !== null) {
+      move(dragged, gap > dragged ? gap - 1 : gap);
+    }
+    setDragged(null);
+    setGap(null);
+  };
   return (
-    <fieldset className="blocks">
+    <fieldset className="blocks" data-field={known}>
       <legend>{label}</legend>
       {field.description && <p className="hint">{field.description}</p>}
       {blocks.map((block, i) => {
+        const key = keys[i];
         const group = config.fieldGroups.find((g) => g.id === block.fieldGroup);
+        const name = group?.title || titleFor(String(block.fieldGroup ?? 'Block'));
         return (
-          <div key={i} className="block sheet" role="group" aria-label={`${label} ${i + 1}`}>
+          <div
+            key={key}
+            className={`block sheet${dragged === i ? ' dragged' : ''}${dragged !== null && gap === i ? ' before' : ''}${dragged !== null && gap === blocks.length && i === blocks.length - 1 ? ' after' : ''}`}
+            role="group"
+            aria-label={`${label} ${i + 1}`}
+            onDragOver={(e) => {
+              // Only a block of this list, and not an image from outside.
+              if (dragged !== null) {
+                e.preventDefault();
+                e.stopPropagation();
+                const { top, height } = e.currentTarget.getBoundingClientRect();
+                setGap(e.clientY > top + height / 2 ? i + 1 : i);
+              }
+            }}
+            onDrop={(e) => {
+              if (dragged !== null) {
+                e.preventDefault();
+                e.stopPropagation();
+                drop();
+              }
+            }}
+          >
             <div className="row">
-              <button type="button" className="link grow block-name" aria-expanded={open === i} onClick={() => setOpen(open === i ? null : i)}>
-                <strong>{String(block.fieldGroup ?? 'Block')}</strong> {open !== i && summary(block) && <span className="muted">{summary(block)}</span>}
+              {!disabled && blocks.length > 1 && (
+                <span
+                  className="block-handle"
+                  title="Drag to another place"
+                  aria-hidden
+                  draggable
+                  onDragStart={(e) => {
+                    e.stopPropagation();
+                    e.dataTransfer.effectAllowed = 'move';
+                    // Some browsers only drag something that has data.
+                    e.dataTransfer.setData('application/x-frontmatter-block', '');
+                    e.dataTransfer.setDragImage(e.currentTarget.closest('.block')!, 12, 12);
+                    setDragged(i);
+                  }}
+                  onDragEnd={() => (setDragged(null), setGap(null))}
+                ><GripVertical size={15} /></span>
+              )}
+              <button type="button" className="link grow block-name" aria-expanded={open === key} onClick={() => setOpen(open === key ? null : key)}>
+                <strong>{name}</strong> {open !== key && summary(block) && <span className="muted">{summary(block)}</span>}
               </button>
-              <button type="button" className="ghost" aria-label="Move up" disabled={disabled || i === 0} onClick={() => move(i, -1)}><ArrowUp size={14} /></button>
-              <button type="button" className="ghost" aria-label="Move down" disabled={disabled || i === blocks.length - 1} onClick={() => move(i, 1)}><ArrowDown size={14} /></button>
-              <button type="button" className="ghost" aria-label={`Delete ${label} ${i + 1}`} disabled={disabled} onClick={() => (store(blocks.filter((_, n) => n !== i)), setOpen(null))}><Trash2 size={14} /></button>
+              <button type="button" className="ghost" aria-label="Move up" title="Move up" disabled={disabled || i === 0} onClick={() => move(i, i - 1)}><ArrowUp size={14} /></button>
+              <button type="button" className="ghost" aria-label="Move down" title="Move down" disabled={disabled || i === blocks.length - 1} onClick={() => move(i, i + 1)}><ArrowDown size={14} /></button>
+              <button type="button" className="ghost" aria-label={`Delete ${label} ${i + 1}`} title="Delete" disabled={disabled} onClick={() => (store(blocks.filter((_, n) => n !== i), keys.filter((_, n) => n !== i)), setOpen(null))}><Trash2 size={14} /></button>
             </div>
-            {open === i && (group
+            {open === key && (group
               ? render(group.fields, block, (name, v) => {
                   const next = { ...block, [name]: v };
                   if (v === undefined) {
                     delete next[name];
                   }
-                  store(blocks.map((b, n) => (n === i ? next : b)));
+                  store(blocks.map((b, n) => (n === i ? next : b)), keys);
                 })
               : <p className="hint bad">The field group “{String(block.fieldGroup)}” is not in the settings.</p>)}
           </div>
         );
       })}
-      <div className="row wrap">
-        {groups.map((g) => (
-          <button key={g.id} type="button" className="button" disabled={disabled} onClick={() => (store([...blocks, { fieldGroup: g.id }]), setOpen(blocks.length))}><Plus size={14} /> {groups.length === 1 ? 'Add' : g.id}</button>
-        ))}
-        {groups.length === 0 && <p className="hint bad">This field names no field group that is in the settings.</p>}
-      </div>
+      {groups.length > 0
+        ? <BlockPicker groups={groups} disabled={disabled} onAdd={(id) => {
+            const key = count.current++;
+            store([...blocks, { fieldGroup: id }], [...keys, key]);
+            setOpen(key);
+          }} />
+        : <p className="hint bad">This field names no field group that is in the settings.</p>}
     </fieldset>
   );
 }

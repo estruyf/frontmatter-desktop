@@ -149,7 +149,7 @@ function FieldRow(props: RowProps) {
       return frame(<RelationshipField {...props} id={id} />);
     case 'block':
       return depth > 5 ? null : (
-        <BlockField {...props} label={label} render={(fields, data, change) => <Fields fields={expandFields(fields, config)} data={data} config={config} disabled={disabled} depth={depth + 1} onChange={change} />} />
+        <BlockField {...props} label={label} known={known} render={(fields, data, change) => <Fields fields={expandFields(fields, config)} data={data} config={config} disabled={disabled} depth={depth + 1} onChange={change} />} />
       );
     case 'customField':
       // Drawn by a script of the site; without it, the value can still be read and typed.

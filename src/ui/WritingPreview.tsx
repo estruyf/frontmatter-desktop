@@ -4,6 +4,7 @@ import { EditorView } from '@codemirror/view';
 import { type RefObject, useDeferredValue, useEffect, useMemo, useRef } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import type { Clicked } from '../core/locate';
 import type { Images } from './images';
 
 interface Node {
@@ -38,8 +39,31 @@ function topLine(view: EditorView, top: number): number {
   return view.state.doc.lineAt(block.from).number + Math.min(1, Math.max(0, (y - block.top) / (block.height || 1)));
 }
 
+/** What was clicked, with the line of the text it is on. Null when the click is for something else. */
+function clickedIn(e: MouseEvent): { clicked: Clicked; line: number } | null {
+  const target = e.target as Element;
+  // The innermost one that says its line; a list says it for each item.
+  const block = target.closest<HTMLElement>('[data-line]');
+  if (!block || target.closest('a, input') || !getSelection()?.isCollapsed) {
+    return null;
+  }
+  const line = Number(block.dataset.line);
+  if (target instanceof HTMLImageElement) {
+    return { clicked: { text: '', offset: 0, src: target.getAttribute('data-from') ?? '', alt: target.alt }, line };
+  }
+  const caret = document.caretRangeFromPoint?.(e.clientX, e.clientY);
+  const range = document.createRange();
+  range.selectNodeContents(block);
+  if (caret && block.contains(caret.startContainer)) {
+    range.setEnd(caret.startContainer, caret.startOffset);
+  } else {
+    range.collapse(true);
+  }
+  return { clicked: { text: block.textContent ?? '', offset: range.toString().length }, line };
+}
+
 /** `beside`: the element with the editor next to it, to scroll along with the text there. */
-export function WritingPreview({ text: now, mdx, images, beside }: { text: string; mdx: boolean; images: Pick<Images, 'urlFor'>; beside?: RefObject<HTMLElement | null> }) {
+export function WritingPreview({ text: now, mdx, images, beside, onPick }: { text: string; mdx: boolean; images: Pick<Images, 'urlFor'>; beside?: RefObject<HTMLElement | null>; /** Go to what was clicked. */ onPick?: (clicked: Clicked, line: number) => void }) {
   const article = useRef<HTMLElement>(null);
   // A long page takes a moment to draw, and typing goes first.
   const text = useDeferredValue(now);
@@ -94,7 +118,7 @@ export function WritingPreview({ text: now, mdx, images, beside }: { text: strin
         remarkPlugins={[remarkGfm]}
         rehypePlugins={[markLines]}
         components={{
-          img: ({ src, alt }) => <img src={latest.current.urlFor(String(src ?? '')) ?? undefined} alt={alt} />,
+          img: ({ src, alt }) => <img src={latest.current.urlFor(String(src ?? '')) ?? undefined} alt={alt} data-from={src} />,
           a: ({ href, children }) => <a href={href} target="_blank" rel="noreferrer">{children}</a>,
         }}
       >
@@ -104,7 +128,19 @@ export function WritingPreview({ text: now, mdx, images, beside }: { text: strin
     [text],
   );
   return (
-    <article ref={article} className="preview" aria-label="Preview" tabIndex={beside ? 0 : undefined}>
+    <article
+      ref={article}
+      className={onPick ? 'preview can-pick' : 'preview'}
+      aria-label="Preview"
+      title={onPick && 'Click to go to that place in the text'}
+      tabIndex={beside ? 0 : undefined}
+      onClick={onPick && ((e) => {
+        const at = clickedIn(e.nativeEvent);
+        if (at) {
+          onPick(at.clicked, at.line);
+        }
+      })}
+    >
       {text.trim() || !beside ? drawn : <p className="hint">What you write shows here.</p>}
       {mdx && <p className="hint">Components in this file only show on the site itself.</p>}
     </article>

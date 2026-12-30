@@ -619,11 +619,17 @@ export class Workspace {
   /** Forward a request to the dev server. */
   proxy(req, res) {
     this.onUse();
+    if (req.url === EDIT_SCRIPT) {
+      res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-cache' });
+      return res.end(`(${editInPreview})();`);
+    }
+    // Only a page that is shown in a frame, and not one that is opened by itself.
+    const framed = req.method === 'GET' && req.headers['sec-fetch-dest'] === 'iframe';
     if (this.server.state !== 'running') {
       res.writeHead(503, { 'content-type': 'text/html; charset=utf-8', 'retry-after': '2' });
       return res.end('<!doctype html><title>Not running</title><meta http-equiv="refresh" content="2"><p style="font:16px system-ui;padding:2rem">The site is not running yet.</p>');
     }
-    const upstream = httpRequest({ host: 'localhost', port: this.server.port, method: req.method, path: req.url, headers: this.headers(req.headers) }, (answer) => {
+    const upstream = httpRequest({ host: 'localhost', port: this.server.port, method: req.method, path: req.url, headers: this.headers(req.headers, framed) }, (answer) => {
       const headers = { ...answer.headers };
       // The app shows the site in a frame.
       delete headers['x-frame-options'];
@@ -633,8 +639,16 @@ export class Workspace {
       if (headers['set-cookie']) {
         headers['set-cookie'] = headers['set-cookie'].filter((c) => !APP_COOKIE.test(c.split('=')[0].trim()));
       }
+      const marked = framed && /^text\/html\b/i.test(headers['content-type'] ?? '') && !headers['content-encoding'];
+      if (marked) {
+        delete headers['content-length'];
+        delete headers.etag;
+      }
       res.writeHead(answer.statusCode, headers);
-      answer.pipe(res);
+      if (marked) {
+        answer.once('end', () => res.end(`<script src="${EDIT_SCRIPT}"></script>`));
+      }
+      answer.pipe(res, { end: !marked });
     });
     upstream.on('error', (e) => {
       if (!res.headersSent) {
@@ -647,8 +661,14 @@ export class Workspace {
   }
 
   /** Dev servers refuse host names they don't know, so they see their own. */
-  headers(given) {
+  headers(given, whole = false) {
     const headers = { ...given, host: `localhost:${this.server.port}` };
+    if (whole) {
+      // Something is added to the page, so it has to come as it is, and not from before.
+      for (const name of ['accept-encoding', 'if-none-match', 'if-modified-since']) {
+        delete headers[name];
+      }
+    }
     if (headers.origin) {
       headers.origin = `http://localhost:${this.server.port}`;
     }
@@ -675,6 +695,84 @@ export class Workspace {
       upstream.pipe(socket).pipe(upstream);
     });
   }
+}
+
+const EDIT_SCRIPT = '/__frontmatter/edit.js';
+
+/** Runs in the site's own page, in the preview: tells the app what was clicked, so that it can
+ *  go to that place in the text. It does nothing until the app around it asks. This function is
+ *  sent as text, so it can't use anything from outside itself. */
+function editInPreview() {
+  document.currentScript?.remove();
+  if (window.parent === window || window.__frontmatterEdit) {
+    return;
+  }
+  window.__frontmatterEdit = true;
+  const BLOCKS = 'h1, h2, h3, h4, h5, h6, p, li, dt, dd, td, th, figcaption, blockquote, pre';
+  // These do something on the page itself.
+  const OWN = 'button, input, select, textarea, label, summary, video, audio, iframe, [contenteditable]';
+  const MARK = 'data-frontmatter-edit';
+  let app = null;
+  let marked = null;
+  const mark = (el) => {
+    if (el !== marked) {
+      marked?.removeAttribute(MARK);
+      el?.setAttribute(MARK, '');
+      marked = el;
+    }
+  };
+  /** What a click there is about: an image, or the text around it. */
+  const at = (target) => {
+    if (!(target instanceof Element) || target.closest(OWN)) {
+      return null;
+    }
+    if (target.localName === 'img') {
+      return target;
+    }
+    const own = [...target.childNodes].some((n) => n.nodeType === 3 && n.nodeValue.trim());
+    return target.closest(BLOCKS) ?? (own ? target : null);
+  };
+  addEventListener('message', (e) => {
+    if (e.source !== window.parent || e.data?.type !== 'frontmatter:edit') {
+      return;
+    }
+    app = e.data.on ? e.origin : null;
+    mark(null);
+    if (app && !document.adoptedStyleSheets.some((s) => s.frontmatter)) {
+      const sheet = new CSSStyleSheet();
+      sheet.frontmatter = true;
+      sheet.replaceSync(`[${MARK}] { outline: 2px solid #0f8b8d !important; outline-offset: 3px !important; cursor: text !important; }`);
+      document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    }
+  });
+  document.addEventListener('mouseover', (e) => app && mark(at(e.target)), true);
+  document.documentElement.addEventListener('mouseleave', () => mark(null));
+  document.addEventListener('click', (e) => {
+    const el = app && e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey ? at(e.target) : null;
+    // Someone who selects text wants to copy it.
+    if (!el || String(getSelection())) {
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    const said = { type: 'frontmatter:clicked', tag: el.localName, text: '', offset: 0 };
+    if (el.localName === 'img') {
+      Object.assign(said, { src: el.currentSrc || el.src, alt: el.alt });
+    } else {
+      const caret = document.caretPositionFromPoint?.(e.clientX, e.clientY);
+      const range = document.caretRangeFromPoint?.(e.clientX, e.clientY);
+      const [node, offset] = caret ? [caret.offsetNode, caret.offset] : range ? [range.startContainer, range.startOffset] : [null, 0];
+      const before = document.createRange();
+      before.selectNodeContents(el);
+      if (node && el.contains(node)) {
+        before.setEnd(node, offset);
+      } else {
+        before.collapse(true);
+      }
+      Object.assign(said, { text: el.textContent.slice(0, 5000), offset: before.toString().length });
+    }
+    window.parent.postMessage(said, app);
+  }, true);
 }
 
 /** Run a program to its end, with its whole process group stopped on a timeout. */

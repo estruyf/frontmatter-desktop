@@ -5,6 +5,7 @@ import { folderFor } from '../core/config';
 import { createSlug, previewPath } from '../core/create';
 import { contentTypeFor, draftState, missingRequired } from '../core/fields';
 import { frontMatterHead, parseFile, sameValue, updateFile } from '../core/frontmatter';
+import { type Clicked, locate } from '../core/locate';
 import { fileMarkdown, imageMarkdown, imageValue, mediaFolders, resolveImage, uploadPath } from '../core/media';
 import { translationsOf } from '../core/move';
 import { basename, isImage, isUploadable } from '../core/paths';
@@ -30,7 +31,7 @@ import { summarise } from './ContentList';
 import { Fields } from './Fields';
 import { filesIn } from './FolderMenu';
 import { HistoryDialog } from './HistoryDialog';
-import { checkUpload, type Images, ImagesContext, type Picked, toBase64 } from './images';
+import { checkUpload, type Images, ImagesContext, type Picked, prepareImage, toBase64 } from './images';
 import { show } from './found';
 import { type InsertText, MarkdownEditor, RawToggle, Steps } from './MarkdownEditor';
 import { MediaDialog } from './MediaDialog';
@@ -394,8 +395,10 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
   const pickedFrom = (p: string, url: string): Picked => ({ path: p, url, value: imageValue(p, path, type, config), meta: site.media.find((m) => m.path === p)?.meta });
   const mediaSnippets = config.snippets.filter((s) => s.isMediaSnippet);
 
-  const addUpload = async (file: File, folder = folders.preferred): Promise<Picked> => {
-    const name = file.name && isUploadable(file.name) ? file.name : `image.${file.type.split('/')[1]?.replace('jpeg', 'jpg')}`;
+  const addUpload = async (given: File, folder = folders.preferred): Promise<Picked> => {
+    const known = given.name && isUploadable(given.name) ? given.name : `image.${given.type.split('/')[1]?.replace('jpeg', 'jpg')}`;
+    const file = await prepareImage(known === given.name ? given : new File([given], known, { type: given.type }), config);
+    const { name } = file;
     checkUpload(name, file.size, !!site.local);
     const base64 = await toBase64(file);
     // Two images dropped together are both still unknown to the site, hence `reserved`.
@@ -584,7 +587,7 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
   };
 
   /** Show a place in the text, with the cursor in it. */
-  const jump = ({ from, to }: { from: number; to: number }) => {
+  const jump = ({ from, to }: { from: number; to: number }, cursor?: number) => {
     requestAnimationFrame(() => {
       const dom = panes.current?.querySelector<HTMLElement>('.cm-editor');
       const text = dom && EditorView.findFromDOM(dom);
@@ -593,9 +596,10 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
           // There, the front matter comes before the text.
           const before = text.state.doc.length - draft.body.length;
           [from, to] = [from + before, to + before];
+          cursor = cursor === undefined ? undefined : cursor + before;
         }
         const end = text.state.doc.length;
-        text.dispatch({ selection: { anchor: Math.min(from, end), head: Math.min(to, end) }, effects: [EditorView.scrollIntoView(Math.min(from, end), { y: 'center' }), show.of({ from: Math.min(from, end), to: Math.min(to, end) })] });
+        text.dispatch({ selection: cursor === undefined ? { anchor: Math.min(from, end), head: Math.min(to, end) } : { anchor: Math.min(cursor, end) }, effects: [EditorView.scrollIntoView(Math.min(cursor ?? from, end), cursor === undefined ? { y: 'center' } : { y: 'nearest', yMargin: 140 }), show.of({ from: Math.min(from, end), to: Math.min(to, end) })] });
         text.focus();
       }
     });
@@ -619,6 +623,29 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
       el?.animate([{ backgroundColor: 'var(--accent-soft)' }, { backgroundColor: 'transparent' }], 1200);
       el?.querySelector<HTMLElement>('input, textarea, select, button')?.focus({ preventScroll: true });
     }, 60);
+  };
+  /** Go to what was clicked in a preview. Says whether it is on this page at all. */
+  const pick = (clicked: Clicked, line = 1): boolean => {
+    // What reads the text itself knows the line. The words are looked for from there on.
+    const start = line > 1 ? draft.body.split('\n', line - 1).join('\n').length + 1 : 0;
+    const known = Object.fromEntries(type.fields.flatMap((f) => (line === 1 && f.name in data ? [[f.name, data[f.name]]] : [])));
+    const place = locate(clicked, draft.body.slice(start), view === 'site' ? known : {}, titleField?.name ?? config.seo.titleField);
+    if (!place) {
+      if (view !== 'site') {
+        jump({ from: start, to: start }, start);
+      }
+      return view !== 'site';
+    }
+    if ('field' in place) {
+      if (place.field !== titleField?.name) {
+        // The fields are where the preview is now.
+        setView('standard');
+      }
+      toField(place.field);
+    } else {
+      jump({ from: place.at.from + start, to: place.at.to + start }, place.cursor + start);
+    }
+    return true;
   };
   const problems = check?.findings.filter((f) => f.level !== 'info').length ?? 0;
   const pictures = type.fields.filter((f) => f.type === 'image');
@@ -770,7 +797,7 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
                 <RawToggle on onToggle={() => setLayout({ raw: false })} />
                 {view === 'focus' && <button className="ghost focus-toggle" aria-label="Leave focus" title="Leave focus (Esc)" onClick={() => leaveFocus.current()}><Minimize2 size={16} /></button>}
               </>} />
-            ) : <MarkdownEditor key={draft.revision} site={site} path={path} onRaw={() => setLayout({ raw: true })} steps={steps} above={titleField && <div className="page-heading">{fieldsOf([titleField])}</div>} focus={view === 'focus'} onFocus={() => (view === 'focus' ? leaveFocus.current() : setView('focus'))} typing={layout.typewriter} onTyping={(typewriter) => setLayout({ typewriter })} formatted={layout.formatted} onFormatted={(formatted) => setLayout({ formatted })} value={draft.body} readOnly={!site.canPush} nonce={nonce} onChange={(body) => update((d) => ({ ...d, body }))} onMedia={(picked, insert) => {
+            ) : <MarkdownEditor key={draft.revision} site={site} path={path} onRaw={() => setLayout({ raw: true })} steps={steps} above={titleField && <div className="page-heading">{fieldsOf([titleField])}</div>} focus={view === 'focus'} onFocus={() => (view === 'focus' ? leaveFocus.current() : setView('focus'))} typing={layout.typewriter} onTyping={(typewriter) => setLayout({ typewriter })} formatted={!layout.markdown} onFormatted={(formatted) => setLayout({ markdown: !formatted })} value={draft.body} readOnly={!site.canPush} nonce={nonce} onChange={(body) => update((d) => ({ ...d, body }))} onMedia={(picked, insert) => {
               if (mediaSnippets.length > 0) {
                 setAdding((list) => [...list, { picked, insert }]);
               } else {
@@ -805,8 +832,8 @@ export function Editor({ site, page, checked, draft, localSaved, setDraft, setSt
             {panel === 'check' && <div className="side-body"><CheckPanel site={site} check={check} share={share} onJump={jump} onField={toField} onFix={locked || !parsed.editable ? undefined : setField}>
               <TypeHints site={site} fit={fit} disabled={locked || !parsed.editable} usual={usualValues(fit, title, data, path, config)} onField={toField} onFill={(values) => Object.entries(values).forEach(([n, v]) => setField(n, v))} onType={(name) => setField('fmContentType', name)} onAdd={site.canPush ? () => setWidening(true) : undefined} />
             </CheckPanel></div>}
-            {panel === 'site' && <SiteFrame workspace={workspace} path={livePath} local={!!site.local} unsaved={unsaved} />}
-            {panel === 'preview' && <WritingPreview text={draft.body} mdx={/\.mdx$/i.test(path)} images={images} beside={panes} />}
+            {panel === 'site' && <SiteFrame workspace={workspace} path={livePath} local={!!site.local} unsaved={unsaved} onPick={pick} />}
+            {panel === 'preview' && <WritingPreview text={draft.body} mdx={/\.mdx$/i.test(path)} images={images} beside={panes} onPick={pick} />}
             {/* Kept as well, so that it is still where it was scrolled to. */}
             <div className="side-body" hidden={panel !== 'fields'}>
             {parsed.problem && <p className="notice">{broken ? `The fields are back once line ${broken.line} of the file is right: ${broken.text}.` : parsed.problem}{!layout.raw && site.canPush && draft && (parsed.kind === 'yaml' || parsed.kind === 'toml' || broken) && <> <button className="link" onClick={() => setLayout({ raw: true })}>Change it in the raw file</button></>}</p>}

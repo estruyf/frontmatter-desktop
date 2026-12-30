@@ -117,6 +117,18 @@ export function codeBlock(view: EditorView) {
   view.focus();
 }
 
+/** Put blocks of text in the place of the selection, with an empty line around them. */
+export function insertBlocks(view: EditorView, text: string) {
+  const { doc, selection: { main } } = view.state;
+  const [first, last] = [doc.lineAt(main.from), doc.lineAt(main.to)];
+  // An empty item of a list, or an empty heading, was only waiting for something.
+  const from = main.empty && LINE_MARK.exec(first.text)?.[0] === first.text ? first.from : main.from;
+  const before = doc.sliceString(first.from, from).trim() ? '\n\n' : first.number > 1 && doc.line(first.number - 1).text.trim() ? '\n' : '';
+  const after = doc.sliceString(main.to, last.to).trim() ? '\n\n' : last.number < doc.lines && doc.line(last.number + 1).text.trim() ? '\n' : '';
+  view.dispatch({ changes: { from, to: main.to, insert: before + text + after }, selection: { anchor: from + before.length + text.length }, scrollIntoView: true, userEvent: 'input.paste' });
+  view.focus();
+}
+
 export function insert(view: EditorView, text: string) {
   view.dispatch(view.state.replaceSelection(text), { scrollIntoView: true });
   view.focus();

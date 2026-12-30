@@ -2004,6 +2004,14 @@ let failed = 0;
 async function runOne([name, run], index) {
   const own = accounts[index];
   const context = await browser.newContext({ viewport: { width: 1360, height: 860 }, extraHTTPHeaders: { 'x-account': own.id } });
+  // The scenarios type Markdown, and look at it.
+  await context.addInitScript(() => {
+    try {
+      if (!localStorage.getItem('editor-layout')) localStorage.setItem('editor-layout', '{"markdown":true}');
+    } catch {
+      // A page without storage, such as an empty one.
+    }
+  });
   const page = onlySeen(await context.newPage());
   page.setDefaultTimeout(8000);
   const problems = [];
