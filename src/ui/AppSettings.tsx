@@ -39,7 +39,7 @@ function Looks() {
         </select>
       </label>
       <label className="row top"><input type="checkbox" checked={autosave === 'on'} onChange={(e) => choose({ autosave: e.target.checked ? 'on' : 'off' })} /> <span>Save pages while I write<br /><span className="hint">On this computer only. Visitors see it after you publish.</span></span></label>
-      <label className="row top"><input type="checkbox" checked={count === 'on'} onChange={(e) => choose({ count: e.target.checked ? 'on' : 'off' })} /> <span>Help count how many people use the app<br /><span className="hint">Once a day, it adds one to a counter at visitorbadge.io. Nothing about you or your sites is sent along, though that service sees your IP address, as every website does.</span></span></label>
+      <label className="row top"><input type="checkbox" checked={count === 'on'} onChange={(e) => choose({ count: e.target.checked ? 'on' : 'off' })} /> <span>Help count how many people use the app<br /><span className="hint">Once a day, it adds one to a counter at visitorbadge.io. Only the version of the app is sent along, nothing about you or your sites. That service does see your IP address, as every website does.</span></span></label>
       {problem && <p className="notice bad" role="alert">{problem}</p>}
     </>
   );

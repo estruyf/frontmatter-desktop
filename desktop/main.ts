@@ -265,7 +265,7 @@ if (!app.requestSingleInstanceLock()) {
     updater!.start();
     app.on('will-quit', () => updater!.stop());
     if (isReleased()) {
-      countUsage({ file: join(app.getPath('userData'), 'counted'), wanted: () => count });
+      countUsage({ version: app.getVersion(), file: join(app.getPath('userData'), 'counted'), wanted: () => count });
     }
   }).catch((e: Error) => {
     // Without this there would be an icon in the Dock and nothing else.
