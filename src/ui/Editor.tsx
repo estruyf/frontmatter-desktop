@@ -2,6 +2,7 @@ import { EditorView } from '@codemirror/view';
 import { type ReactNode, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, Check, ChevronDown, CopyPlus, ExternalLink, FolderInput, FolderOpen, History, Languages, Minimize2, MoreHorizontal, MoveHorizontal, Pencil, Play, Sparkles, Trash2, Undo2 } from 'lucide-react';
 import { folderFor } from '../core/config';
+import type { Box, ImageSize } from '../core/imageRules';
 import { createSlug, previewPath } from '../core/create';
 import { contentTypeFor } from '../core/fields';
 import { parseFile, sameValue, updateFile } from '../core/frontmatter';
@@ -115,7 +116,7 @@ export function Editor({ site, page, draft, localSaved, setDraft, onSaved, nonce
   const [clash, setClash] = useState<Clash | null>(null);
   /** The two versions are looked at side by side. */
   const [combining, setCombining] = useState(false);
-  const [choosing, setChoosing] = useState<{ done: (picked: Picked) => void; all: boolean } | null>(null);
+  const [choosing, setChoosing] = useState<{ done: (picked: Picked) => void; all: boolean; size?: ImageSize } | null>(null);
   // Several images dropped at once are asked about one after the other.
   const [adding, setAdding] = useState<Array<{ picked: Picked; insert: InsertText; preferred?: Snippet; selection?: string }>>([]);
   const [snippet, setSnippet] = useState<{ selection: string; insert: InsertText; /** One that is in the text already. */ change?: FoundSnippet } | null>(null);
@@ -378,9 +379,9 @@ export function Editor({ site, page, draft, localSaved, setDraft, onSaved, nonce
   const pickedFrom = (p: string, url: string): Picked => ({ path: p, url, value: imageValue(p, path, type, config), meta: site.media.find((m) => m.path === p)?.meta });
   const mediaSnippets = config.snippets.filter((s) => s.isMediaSnippet);
 
-  const addUpload = async (given: File, folder = folders.preferred): Promise<Picked> => {
+  const addUpload = async (given: File, folder = folders.preferred, size?: ImageSize, part?: Box): Promise<Picked> => {
     const known = given.name && isUploadable(given.name) ? given.name : `image.${given.type.split('/')[1]?.replace('jpeg', 'jpg')}`;
-    const file = await prepareImage(known === given.name ? given : new File([given], known, { type: given.type }), config);
+    const file = await prepareImage(known === given.name ? given : new File([given], known, { type: given.type }), config, size, part);
     const { name } = file;
     checkUpload(name, file.size);
     const base64 = await toBase64(file);
@@ -400,8 +401,8 @@ export function Editor({ site, page, draft, localSaved, setDraft, onSaved, nonce
       const found = resolveImage(value, path, config, exists);
       return found && urlOf(found);
     },
-    choose: (done, all = false) => setChoosing({ done, all }),
-    add: addUpload,
+    choose: (done, all = false, size) => setChoosing({ done, all, size }),
+    add: (file, folder) => addUpload(file, folder),
   };
 
   /** Put a snippet in the text, so that its form can be opened again. */
@@ -798,6 +799,7 @@ export function Editor({ site, page, draft, localSaved, setDraft, onSaved, nonce
           <MediaDialog
             images={[...pending.keys(), ...shas.keys()].filter((p) => choosing.all || isImage(p)).map((p) => ({ path: p, url: urlOf(p) }))}
             all={choosing.all}
+            size={choosing.size}
             folders={[...new Set([...folders.folders, ...stored<string[]>(foldersKey(site), [])])]}
             preferred={folders.preferred}
             onClose={() => setChoosing(null)}
@@ -805,8 +807,8 @@ export function Editor({ site, page, draft, localSaved, setDraft, onSaved, nonce
               choosing.done(pickedFrom(p, urlOf(p)));
               setChoosing(null);
             }}
-            onUpload={async (file, folder) => {
-              choosing.done(await addUpload(file, folder));
+            onUpload={async (file, folder, part) => {
+              choosing.done(await addUpload(file, folder, choosing.size, part));
               setChoosing(null);
             }}
           />

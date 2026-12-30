@@ -19,9 +19,9 @@ export const typeTitle = (type: string) => TYPES.find(([t]) => t === type)?.[1] 
 /** Settings that only mean something for some types; they go when the type changes. */
 const OWN: Record<string, FieldType[]> = {
   single: ['string'], wysiwyg: ['string'], choices: ['choice'], multiple: ['choice', 'image'], numberOptions: ['number'], isPublishDate: ['datetime'], isModifiedDate: ['datetime'], dateFormat: ['datetime'],
-  isPreviewImage: ['image'], taxonomyId: ['taxonomy'], taxonomyLimit: ['tags', 'categories', 'taxonomy'], singleValueAsString: ['tags', 'categories', 'taxonomy', 'list'], fields: ['fields'], default: [],
+  isPreviewImage: ['image'], imageSize: ['image'], taxonomyId: ['taxonomy'], taxonomyLimit: ['tags', 'categories', 'taxonomy'], singleValueAsString: ['tags', 'categories', 'taxonomy', 'list'], fields: ['fields'], default: [],
 };
-const KNOWN = ['title', 'name', 'type', 'description', 'default', 'required', 'hidden', 'when', 'single', 'choices', 'multiple', 'numberOptions', 'isPublishDate', 'isModifiedDate', 'isPreviewImage', 'taxonomyId', 'taxonomyLimit', 'fields', 'translate'];
+const KNOWN = ['title', 'name', 'type', 'description', 'default', 'required', 'hidden', 'when', 'single', 'choices', 'multiple', 'numberOptions', 'isPublishDate', 'isModifiedDate', 'isPreviewImage', 'imageSize', 'taxonomyId', 'taxonomyLimit', 'fields', 'translate'];
 const OPERATORS: Array<[string, string]> = [
   ['eq', 'is'], ['neq', 'is not'], ['contains', 'contains'], ['notContains', 'does not contain'], ['startsWith', 'starts with'], ['endsWith', 'ends with'],
   ['gt', 'is more than'], ['gte', 'is at least'], ['lt', 'is less than'], ['lte', 'is at most'],
@@ -93,6 +93,10 @@ export function FieldForm({ field: f, path, siblings, taxonomies, translated, di
   // The name follows the title until someone chooses it, and never for a field that has pages.
   const [follow, setFollow] = useState(!f.name && !f.title);
   const set = (key: string, value: unknown) => onEdit((t) => setAt(t, [...path, ...key.split('.')], value));
+  const setSize = (side: 'width' | 'height', v: string) => {
+    const next = { ...f.imageSize, [side]: Number(v) >= 1 ? Math.round(Number(v)) : undefined };
+    set('imageSize', next.width || next.height ? next : undefined);
+  };
   const text = (key: string) => (v: string) => set(key, v || undefined);
   const flag = (key: string) => (on: boolean) => set(key, on || undefined);
   const types = TYPES.filter(([t]) => t !== 'taxonomy' || taxonomies.length > 0 || f.type === t);
@@ -165,8 +169,15 @@ export function FieldForm({ field: f, path, siblings, taxonomies, translated, di
             <Text label="Highest" type="number" value={f.numberOptions?.max} disabled={disabled} onChange={(v) => set('numberOptions.max', v === '' ? undefined : Number(v))} />
           </>
         )}
+        {f.type === 'image' && (
+          <>
+            <Text label="Width, in pixels" type="number" placeholder="Any" value={f.imageSize?.width} disabled={disabled} onChange={(v) => setSize('width', v)} />
+            <Text label="Height, in pixels" type="number" placeholder="Any" value={f.imageSize?.height} disabled={disabled} onChange={(v) => setSize('height', v)} />
+          </>
+        )}
         {['tags', 'categories', 'taxonomy'].includes(f.type) && <Text label="At most" type="number" placeholder="Any number" value={f.taxonomyLimit} disabled={disabled} onChange={(v) => set('taxonomyLimit', v === '' ? undefined : Number(v))} />}
       </div>
+      {f.type === 'image' && <p className="hint">An image that is added here gets this size, such as 1200 × 630 for a cover. If its shape is different, the writer chooses which part to keep. With only a width or a height, it keeps its shape.</p>}
 
       <div className="switches">
         {!plain && f.type !== 'boolean' && f.type !== 'draft' && f.type !== 'fields' && <Switch label="Required" checked={!!f.required} disabled={disabled} onChange={flag('required')} />}

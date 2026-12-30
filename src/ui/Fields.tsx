@@ -8,6 +8,7 @@ import { expandFields, fieldActions, groupFields } from '../core/config';
 import { formatDate, fromInput, isDateOnly, parseDate, toInput } from '../core/dates';
 import { asList, choicesOf, isEditableType, isEmpty, isVisible, optionsOf } from '../core/fields';
 import { misfitOf } from '../core/fits';
+import { hasSize, type ImageSize, imageSize, sizeText } from '../core/imageRules';
 import type { SuggestInput } from '../core/ai';
 import type { Field, FrontMatterData, SiteConfig } from '../core/types';
 import { useImages } from './images';
@@ -391,9 +392,23 @@ function TagInput({ field, value, disabled, onChange, id, options, free, limit }
   );
 }
 
+const isVector = (value: string) => /\.svg([?#]|$)/i.test(value);
+
+/** An image, and a word about it when it has another size than the field asks for. */
+function SizedImage({ url, size }: { url: string; size?: ImageSize }) {
+  const [is, setIs] = useState<{ width: number; height: number } | null>(null);
+  return (
+    <>
+      <img src={url} alt="" onLoad={(e) => setIs({ width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight })} />
+      {size && is && !hasSize(is.width, is.height, size) && <p className="hint image-size">This image is {sizeText(is)}. This field asks for {sizeText(size)}.</p>}
+    </>
+  );
+}
+
 function ImageInput({ field, value, disabled, onChange }: RowProps) {
   const images = useImages();
   const list = asRaw(value);
+  const size = imageSize(field.imageSize);
   const store = (next: string[]) => onChange(next.length === 0 ? undefined : field.multiple ? next : next[0]);
   return (
     <div className="images">
@@ -401,15 +416,16 @@ function ImageInput({ field, value, disabled, onChange }: RowProps) {
         const url = images.urlFor(v);
         return (
           <figure key={`${v}-${i}`}>
-            {url ? <img src={url} alt="" /> : <div className="missing"><ImageOff size={20} /> Image not found</div>}
+            {url ? <SizedImage key={url} url={url} size={isVector(v) ? undefined : size} /> : <div className="missing"><ImageOff size={20} /> Image not found</div>}
             <figcaption title={v}>{v}</figcaption>
             <button className="ghost" aria-label={`Remove ${v}`} disabled={disabled} onClick={() => store(list.filter((_, n) => n !== i))}><X size={14} /></button>
           </figure>
         );
       })}
-      <button className="button" disabled={disabled} onClick={() => images.choose(({ value: v }) => store(field.multiple ? [...list, v] : [v]))}>
+      <button className="button" disabled={disabled} onClick={() => images.choose(({ value: v }) => store(field.multiple ? [...list, v] : [v]), false, size)}>
         <ImagePlus size={16} /> {list.length === 0 ? 'Choose an image' : field.multiple ? 'Add another' : 'Replace'}
       </button>
+      {size && list.length === 0 && <p className="hint">Size: {sizeText(size)}</p>}
     </div>
   );
 }

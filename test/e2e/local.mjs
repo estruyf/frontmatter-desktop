@@ -1678,6 +1678,87 @@ const scenarios = {
     assert.deepEqual([bytes.readUIntLE(24, 3) + 1, bytes.readUIntLE(27, 3) + 1], [600, 400]);
   },
 
+  async 'images: a field with its own size, and the writer chooses the part to keep'(t) {
+    const { page } = t;
+    await tab(t, 'Site settings');
+    await part(t, 'Page types');
+    await page.getByRole('button', { name: 'post', exact: true }).click();
+    await page.getByRole('button', { name: /^Cover/ }).click();
+    await page.getByLabel('Width, in pixels').fill('1200');
+    await page.getByLabel('Height, in pixels').fill('630');
+    await page.getByLabel('Height, in pixels').scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${OUT}local-field-size-settings.png` });
+    await page.getByRole('button', { name: 'Save…' }).click();
+    await page.getByRole('dialog', { name: 'Save the settings' }).getByRole('button', { name: /^Save/ }).click();
+    await page.getByText(/^Saved.*\.$/).first().waitFor();
+    const type = parseJsonc(read(t, 'frontmatter.json'), [], { allowTrailingComma: true })['frontMatter.taxonomy.contentTypes'].find((c) => c.name === 'post');
+    assert.deepEqual(type.fields.find((f) => f.name === 'cover').imageSize, { width: 1200, height: 630 });
+
+    // Red above, green in the middle and blue below.
+    const picture = async (name, width, height) => ({ name, mimeType: 'image/png', buffer: Buffer.from(await page.evaluate(([w, h]) => {
+      const c = Object.assign(document.createElement('canvas'), { width: w, height: h });
+      const x = c.getContext('2d');
+      ['#f00', '#0f0', '#00f'].forEach((colour, i) => { x.fillStyle = colour; x.fillRect(0, (i * h) / 3, w, h / 3 + 1); });
+      return c.toDataURL('image/png').split(',')[1];
+    }, [width, height]), 'base64') });
+    const size = (path) => { const b = readFileSync(join(t.folder, path)); return [b.readUInt32BE(16), b.readUInt32BE(20)]; };
+    const file = () => join('public', /cover: (\S+)/.exec(read(t, LOAF))[1]);
+    const choose = page.getByRole('dialog', { name: 'Choose an image' });
+    const cut = page.getByRole('dialog', { name: 'Choose the part to keep' });
+    const add = async (given) => {
+      await page.getByRole('button', { name: 'Replace' }).click();
+      await choose.getByText('This field asks for 1200 × 630.').waitFor();
+      await choose.locator('input[type=file]').setInputFiles(given);
+    };
+    const figure = (name) => page.locator('.images figure').filter({ hasText: name });
+    await tab(t, 'Pages');
+    await openLoaf(t);
+
+    await add(await picture('tall.png', 1600, 2400));
+    await cut.getByText('1200 × 630', { exact: true }).waitFor();
+    const box = await cut.locator('.crop-box').boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2, box.y - box.height * 3, { steps: 5 });
+    await page.mouse.up();
+    await page.screenshot({ path: `${OUT}local-field-size-cut.png` });
+    await cut.getByRole('button', { name: 'Back' }).click();
+    await choose.locator('input[type=file]').setInputFiles(await picture('tall.png', 1600, 2400));
+    await cut.locator('.crop-box').focus();
+    for (let i = 0; i < 70; i++) {
+      await page.keyboard.press('ArrowUp');
+    }
+    await cut.getByRole('button', { name: 'Use this part' }).click();
+    await figure('tall.png').waitFor();
+    await save(t);
+    assert.deepEqual(size(file()), [1200, 630]);
+    const colours = await page.evaluate(async (png) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${png}`;
+      await image.decode();
+      const c = Object.assign(document.createElement('canvas'), { width: 1200, height: 630 });
+      c.getContext('2d').drawImage(image, 0, 0);
+      return [5, 560].map((y) => [...c.getContext('2d').getImageData(600, y, 1, 1).data]);
+    }, readFileSync(join(t.folder, file())).toString('base64'));
+    assert.deepEqual(colours, [[255, 0, 0, 255], [255, 0, 0, 255]]);
+    assert.equal(await page.locator('.image-size').count(), 0);
+
+    // In the right shape there is nothing to ask.
+    await add(await picture('same.png', 2400, 1260));
+    await figure('same.png').waitFor();
+    await save(t);
+    assert.deepEqual(size(file()), [1200, 630]);
+
+    // Too small: it is not made larger, and that is said.
+    await add(await picture('small.png', 600, 600));
+    await cut.getByText('600 × 315: this part is too small for 1200 × 630, and an image is not made larger.').waitFor();
+    await cut.getByRole('button', { name: 'Use this part' }).click();
+    await page.getByText('This image is 600 × 315. This field asks for 1200 × 630.').waitFor();
+    await page.screenshot({ path: `${OUT}local-field-size-note.png` });
+    await save(t);
+    assert.deepEqual(size(file()), [600, 315]);
+  },
+
   async 'blocks: dragged to another place, with names people read'(t) {
     const { page } = t;
     await openLoaf(t);
