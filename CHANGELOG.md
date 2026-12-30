@@ -9,6 +9,7 @@ What changed for people who use the app. The part of a version becomes the notes
   - **On the site** runs your site with the changes of a review, in a copy on your computer. The app asks first, as it runs the code of the review, and shows which code files are different.
   - Opening and answering reviews from the app needs [GitHub's own tool](https://cli.github.com), signed in. Without it, the app sends the changes and gives you the link to finish on GitHub.
   - It also works when the content is in a repository of its own. Each repository gets its own review, the content goes in first, and then the app sets the site to use the new content.
+  - Whether your site has reviews is under Site settings, Reviews.
   - A site that can't have reviews, such as one that is not on GitHub, says so next to the setting.
 - **Site settings** lists the sections of a long form under its name, and marks the one you are looking at.
 - The bottom of the sidebar no longer gets cut off when there are changes from others to bring in.

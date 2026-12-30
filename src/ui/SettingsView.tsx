@@ -1,4 +1,4 @@
-import { Braces, CreditCard, FileText, FolderTree, Image, Languages, ListChecks, Search, SlidersHorizontal, SunMoon, Settings as Cog, Sparkles, Terminal, WandSparkles as Wand } from 'lucide-react';
+import { Braces, CreditCard, FileText, FolderTree, GitPullRequest, Image, Languages, ListChecks, Search, SlidersHorizontal, SunMoon, Settings as Cog, Sparkles, Terminal, WandSparkles as Wand } from 'lucide-react';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { type Advice, applyAdvice } from '../core/advise';
 import type { Collection } from '../core/astro';
@@ -19,6 +19,7 @@ import { JsonEditor } from './JsonEditor';
 import { MediaTypesEditor } from './MediaTypesEditor';
 import { PickContext } from './pick';
 import { ScriptsEditor } from './ScriptsEditor';
+import { ReviewSettings } from './ReviewSettings';
 import { useSections } from './sections';
 import { type Elsewhere, type PanelProps, TypesEditor } from './TypesEditor';
 
@@ -58,6 +59,7 @@ interface Props {
 /** `key`: the setting the screen is about, which decides the file that it changes. */
 export const PANELS = [
   { id: 'general', group: 'Your site', label: 'Basics', icon: Cog, hint: 'The address of your site, where images go, and how dates and new pages work.', key: '' },
+  { id: 'reviews', group: 'Your site', label: 'Reviews', icon: GitPullRequest, hint: 'Whether someone looks at changes before they are online.', key: 'frontMatter.git.review' },
   { id: 'ai', group: 'Your site', label: 'AI assistant', icon: Sparkles, hint: 'Which AI tool helps you with titles, descriptions and texts.', key: '' },
   { id: 'advise', group: 'Your site', label: 'Improve with AI', icon: Wand, hint: 'Suggestions for your page types, fields and folders. Nothing changes until you save.', key: '' },
   { id: 'types', group: 'Your pages', label: 'Page types', icon: FileText, hint: 'The form next to a page. Each kind of page, such as a post or a recipe, can have its own fields.', key: TYPES },
@@ -72,7 +74,7 @@ export const PANELS = [
   // Not one of the forms, but all of them at once: the switch at the top shows it.
   { id: 'json', group: '', label: 'JSON', icon: Braces, hint: 'The settings as they are in the file. Comments and trailing commas are fine. What you change here is in the forms too.', key: '' },
 ] as const;
-const EDITORS = { general: GeneralEditor, folders: FoldersEditor, languages: LanguagesEditor, types: TypesEditor, media: MediaTypesEditor, cards: CardsEditor, scripts: ScriptsEditor };
+const EDITORS = { general: GeneralEditor, reviews: ReviewSettings, folders: FoldersEditor, languages: LanguagesEditor, types: TypesEditor, media: MediaTypesEditor, cards: CardsEditor, scripts: ScriptsEditor };
 
 /** Forms with sections, which are listed under their name. The others are lists of what someone made. */
 const LONG = ['general', 'cards', 'all'];

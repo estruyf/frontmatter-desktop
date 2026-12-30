@@ -31,8 +31,9 @@ export interface Reviews {
   error: string;
   look: () => void;
 }
-/** `on`: this site has reviews. `open`: someone looks at them. */
-export function useReviews(site: Site | null, on: boolean, open: boolean): Reviews {
+/** `on`: this site has reviews. `open`: someone looks at them. `own`: the review of the folder
+ *  itself. When that is another one, the list from before does not have it. */
+export function useReviews(site: Site | null, on: boolean, open: boolean, own: string): Reviews {
   const [list, setList] = useState<ReviewList | null>(null);
   const [error, setError] = useState('');
   const last = useRef(0);
@@ -56,11 +57,14 @@ export function useReviews(site: Site | null, on: boolean, open: boolean): Revie
     setError('');
   }, [place, on]);
   useEffect(() => {
+    last.current = 0;
+  }, [own]);
+  useEffect(() => {
     const now = () => Date.now() - last.current > (open ? SOON : SELDOM) && look();
     now();
     addEventListener('focus', now);
     return () => removeEventListener('focus', now);
-  }, [look, open, place]);
+  }, [look, open, place, own]);
   return { list, error, look };
 }
 

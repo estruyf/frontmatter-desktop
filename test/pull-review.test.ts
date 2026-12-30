@@ -1,6 +1,6 @@
 // Sending changes for review, in real repositories with a stand-in for GitHub.
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -363,6 +363,22 @@ describe('a site with its content in a repository of its own', () => {
     expect([t.at(), t.read('content/loaf.md'), git(t.inside, 'branch', '--list', 'review/*')]).toEqual([['main', 'main'], 'three\n', '']);
     expect(await listReviews(t.site, tools)).toMatchObject({ items: [] });
   }, 60_000);
+
+  it('runs what is in the review, also where a link has the full path of the folder', async () => {
+    const t = parted();
+    symlinkSync(join(t.site, 'content'), join(t.site, 'posts'));
+    symlinkSync('content', join(t.site, 'near'));
+    symlinkSync(t.base, join(t.site, 'far'));
+    git(t.site, 'add', 'posts', 'near', 'far');
+    git(t.site, 'commit', '-q', '-m', 'Links');
+    const dir = join(t.base, 'copy');
+    mkdirSync(dir);
+    await checkoutAll(dir, t.site, new Map([['', git(t.site, 'rev-parse', 'HEAD')]]));
+    t.put('content/loaf.md', 'mine\n');
+    expect(readFileSync(join(dir, 'posts/loaf.md'), 'utf8')).toBe('one\n');
+    expect(['posts', 'near', 'far'].map((n) => readlinkSync(join(dir, n)))).toEqual([join(dir, 'content'), 'content', t.base]);
+    expect(readlinkSync(join(t.site, 'posts'))).toBe(join(t.site, 'content'));
+  });
 
   it('makes a review of using new content, where the site takes nothing directly', async () => {
     const t = parted();

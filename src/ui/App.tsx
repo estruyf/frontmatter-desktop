@@ -244,7 +244,7 @@ export function App({ nonce, user, extended }: { nonce: string; user: string; ex
   const review = useReview(localSite, !!git?.git && (!!localSite?.config.git.review || ((view === 'changes' || view === 'reviews') && !file)), git?.repos.map((r) => r.branch).join(' '));
   /** Also when it is asked for and cannot be done: the screen then says why. */
   const showReviews = !!review.state?.on || (!!git?.git && !!localSite?.config.git.review);
-  const reviews = useReviews(localSite, !!review.state?.on, view === 'reviews' && !file);
+  const reviews = useReviews(localSite, !!review.state?.on, view === 'reviews' && !file, (review.state?.parts ?? []).map((p) => `${p.path} ${p.pull?.number} ${p.pull?.state}`).join());
   /** Sites on this computer where someone said no to reviews. */
   const [direct, setDirect] = useState(() => stored<string[]>('publish-directly', []));
   const latestSite = useRef(localSite);
@@ -983,7 +983,7 @@ export function App({ nonce, user, extended }: { nonce: string; user: string; ex
           onSetUp={() => go({ repo, branch, view: 'settings', panel: 'app' })}
         />
       ) : view === 'reviews' && review.state && !review.state.on ? (
-        <main className="list stack"><h1>Reviews</h1><p>{review.state.why ?? 'This site does not ask for reviews. You can turn that on under Site settings, Basics.'}</p></main>
+        <main className="list stack"><h1>Reviews</h1><p>{review.state.why ?? 'This site does not ask for reviews. You can turn that on under Site settings, Reviews.'}</p></main>
       ) : view === 'reviews' ? (
         <ReviewsView
           site={site} reviews={reviews} which={readReviewId(route.review)}

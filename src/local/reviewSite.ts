@@ -3,9 +3,9 @@
 // is gone when it stops.
 
 import { execFile } from 'node:child_process';
-import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join, relative, sep } from 'node:path';
 import { servePreview, Workspace } from '../../runner/server.mjs';
 import type { Together } from '../core/review';
 import { repositories } from './files';
@@ -92,11 +92,31 @@ export async function furnish(dir: string, from: string, root: string): Promise<
   }
 }
 
+/** A link in the site can have the full path of the person's own folder in it, such as one from
+ *  `src/content` to a content folder. In the copy it goes to the same place in the copy: the site
+ *  would show what the person has, and not the review. */
+async function keepLinksInside(dir: string, root: string, paths: string[]): Promise<void> {
+  const homes = new Set([root, await realpath(root)]);
+  for (const path of paths) {
+    const files = (await git(join(dir, path), 'ls-files', '-s', '-z')).split('\0');
+    for (const [, name] of files.flatMap((f) => [/^120000 [^\t]*\t([^]+)$/.exec(f)].filter((m) => !!m))) {
+      const link = join(dir, path, name);
+      const to = await readlink(link).catch(() => '');
+      const inside = isAbsolute(to) ? [...homes].map((h) => relative(h, to)).find((r) => r !== '..' && !r.startsWith(`..${sep}`) && !isAbsolute(r)) : undefined;
+      if (inside !== undefined) {
+        await rm(link);
+        await symlink(join(dir, inside), link);
+      }
+    }
+  }
+}
+
 /** One version of the site with its content folders. `given`: the version of each repository that
  *  is in the review; the site itself is there in any case, and says which one the others are at. */
 export async function checkoutAll(dir: string, root: string, given: Map<string, string>): Promise<void> {
   const head = given.get('')!;
   await checkoutInto(dir, root, head);
+  const paths = [''];
   for (const path of (await repositories(root)).filter(Boolean)) {
     const [from, version] = [join(root, path), given.get(path) ?? (await usedBy(root, head, path))];
     if (!version) {
@@ -107,7 +127,9 @@ export async function checkoutAll(dir: string, root: string, given: Map<string, 
     }
     await mkdir(join(dir, path), { recursive: true });
     await checkoutInto(join(dir, path), from, version);
+    paths.push(path);
   }
+  await keepLinksInside(dir, root, paths);
 }
 
 export class ReviewSites {

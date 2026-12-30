@@ -28,7 +28,7 @@ const OWN: Record<string, string> = {
 };
 /** Settings the VS Code extension does not have, by what they are and where they are changed. */
 const ONLY_HERE: Record<string, { title: string; panel: string }> = {
-  'frontMatter.git.review': { title: 'Someone looks at changes before they are online', panel: 'Basics' },
+  'frontMatter.git.review': { title: 'Someone looks at changes before they are online', panel: 'Reviews' },
   [`frontMatter.${IMAGE_RULES}`]: { title: 'What happens to an image that is added', panel: 'Basics' },
   [`frontMatter.${CARD.scripts}`]: { title: 'Buttons on the cards of pages', panel: 'Cards' },
 };

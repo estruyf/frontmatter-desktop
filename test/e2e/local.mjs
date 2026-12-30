@@ -3511,9 +3511,9 @@ const scenarios = {
     const list = page.getByRole('list', { name: 'Sections of Basics' });
     const now = (name) => list.locator('[aria-current="location"]').filter({ hasText: name }).waitFor();
     await now('The site');
-    assert.deepEqual(await list.getByRole('button').allInnerTexts(), ['The site', 'Images', 'New pages', 'Dates and drafts', 'Publishing', 'Search engines']);
+    assert.deepEqual(await list.getByRole('button').allInnerTexts(), ['The site', 'Images', 'New pages', 'Dates and drafts', 'Search engines']);
     const heading = (name) => page.locator('.settings-panel').getByRole('heading', { level: 2, name });
-    for (const name of ['Dates and drafts', 'Publishing', 'Search engines', 'Images']) {
+    for (const name of ['Dates and drafts', 'Search engines', 'Images']) {
       await list.getByRole('button', { name }).click();
       await now(name);
       await page.waitForTimeout(700);
@@ -3532,7 +3532,7 @@ const scenarios = {
       await page.waitForTimeout(40);
       if (name === 'New pages' && i % 2) await page.screenshot({ path: `${OUT}local-settings-sections.png` });
     }
-    assert.deepEqual(seen, ['The site', 'Images', 'New pages', 'Dates and drafts', 'Publishing', 'Search engines']);
+    assert.deepEqual(seen, ['The site', 'Images', 'New pages', 'Dates and drafts', 'Search engines']);
     // In a long list, the one in view is in the list too.
     await part(t, 'All settings');
     const all = page.getByRole('list', { name: 'Sections of All settings' });
@@ -3565,8 +3565,7 @@ const scenarios = {
     assert.equal(await question.count(), 0);
     assert.equal(git(t.folder, 'status', '--porcelain').trim(), `M ${LOAF}`);
     await tab(t, 'Settings');
-    await part(t, /^Basics/);
-    await page.getByRole('region', { name: 'Publishing' }).scrollIntoViewIfNeeded();
+    await part(t, 'Reviews');
     await page.getByLabel('Someone looks at changes before they are online').check();
     await page.screenshot({ path: `${OUT}local-review-setting.png` });
     await page.getByRole('region', { name: 'Unsaved settings' }).getByRole('button', { name: 'Save…' }).click();
@@ -3750,6 +3749,10 @@ const scenarios = {
     await page.getByRole('main').getByText('Sent for review.').waitFor();
     await status.getByRole('link', { name: 'Open #11 on GitHub' }).waitFor();
     assert.deepEqual([hub.read().length, hub.content.read().length], [0, 1]);
+    // It is in the list right away.
+    await tab(t, /^Reviews/);
+    await page.getByRole('region', { name: 'Yours' }).getByRole('button', { name: /#11/ }).waitFor();
+    await page.getByRole('button', { name: 'See the review' }).click();
     // Something of the site as well: that needs a review there, and it belongs to the first.
     writeFileSync(join(t.folder, 'extra.txt'), 'Extra\n');
     await page.evaluate(() => dispatchEvent(new Event('focus')));
@@ -3783,6 +3786,8 @@ const scenarios = {
     assert.match(git(content, 'show', `main:${inner}`), /For the summer/);
     assert.equal(used(), before);
     await page.getByRole('button', { name: 'All reviews' }).click();
+    // What went in leaves the list, and the other half stays.
+    await page.getByRole('region', { name: 'Yours' }).getByRole('button', { name: /#11 in “content”/ }).waitFor({ state: 'detached' });
     await page.getByRole('region', { name: 'Yours' }).getByRole('button', { name: /#11/ }).click();
     await merge();
     await page.getByText('The site uses the new content now.').waitFor();
@@ -3808,15 +3813,14 @@ const scenarios = {
   async 'reviews: a site that cannot have them says why, in the settings and in the menu'(t) {
     const { page } = t;
     const why = 'Reviews work for sites on GitHub, and the repository of “content” is not there.';
-    const reviews = page.getByRole('navigation').getByRole('button', { name: /^Reviews/ });
+    const reviews = page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: /^Reviews/ });
     await tab(t, 'Settings');
-    await part(t, /^Basics/);
+    await part(t, 'Reviews');
     assert.equal(await reviews.count(), 0);
-    const publishing = page.getByRole('region', { name: 'Publishing' });
-    await publishing.getByText(`${why} Turning this on changes nothing for now.`).waitFor();
+    const setting = page.getByRole('region', { name: 'Reviews' });
+    await setting.getByText(`${why} Turning this on changes nothing for now.`).waitFor();
     await page.getByLabel('Someone looks at changes before they are online').check();
-    await publishing.getByText(`${why} Until then, your changes are published without a review.`).waitFor();
-    await publishing.scrollIntoViewIfNeeded();
+    await setting.getByText(`${why} Until then, your changes are published without a review.`).waitFor();
     await page.screenshot({ path: `${OUT}local-review-not-here.png` });
     await page.getByRole('region', { name: 'Unsaved settings' }).getByRole('button', { name: 'Save…' }).click();
     await page.getByRole('dialog', { name: 'Save the settings' }).getByRole('button', { name: 'Save', exact: true }).click();

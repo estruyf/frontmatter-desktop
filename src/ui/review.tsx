@@ -199,7 +199,7 @@ export function AskReview({ base, onYes, onNo }: { base: string; onYes: () => Pr
         }}>{busy ? 'Saving…' : 'Review changes first'}</button>
         <button type="button" className="button" disabled={busy} onClick={onNo}>Publish directly</button>
       </div>
-      <p className="hint">A review is for everyone who works on this site: it is saved in its settings. You can change it there, under Basics.</p>
+      <p className="hint">A review is for everyone who works on this site: it is saved in its settings. You can change it there, under Reviews.</p>
     </section>
   );
 }
