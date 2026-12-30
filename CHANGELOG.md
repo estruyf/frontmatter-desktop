@@ -11,6 +11,7 @@ What changed for people who use the app. The part of a version becomes the notes
   - It also works when the content is in a repository of its own. Each repository gets its own review, the content goes in first, and then the app sets the site to use the new content.
   - A site that can't have reviews, such as one that is not on GitHub, says so next to the setting.
 - **Site settings** lists the sections of a long form under its name, and marks the one you are looking at.
+- The bottom of the sidebar no longer gets cut off when there are changes from others to bring in.
 
 ## [0.1.0] - 2026-12-30
 
