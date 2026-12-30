@@ -468,7 +468,7 @@ export function Editor({ site, page, draft, localSaved, setDraft, onSaved, nonce
   };
   const write = async (files: FileChange[], text: string, merged: boolean) => {
     const result = await saveFiles(site, files);
-    onSaved(files, result.shas);
+    onSaved(files, result.shas, path);
     written.current = draft;
     const mine = merged ? filesFor(site, path, draft).text : null;
     const now = draftNow.current;

@@ -435,11 +435,12 @@ export function App({ nonce, user, extended }: { nonce: string; user: string; ex
     }
   }, [site, checked, place]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const onSaved: Saved = (files, shas = {}) => {
+  const onSaved: Saved = (files, shas = {}, by) => {
     changes.current++;
     setSite((s) => s && afterSave(s, files, shas));
     // An open page without edits is read again; one with edits is combined when it is saved.
-    setDrafts((all) => Object.fromEntries(Object.entries(all).filter(([p, d]) => isDirty(d) || !files.some((f) => f.path === p))));
+    // Not the one that saved itself: an undo while it was busy makes it look as if it has no edits.
+    setDrafts((all) => Object.fromEntries(Object.entries(all).filter(([p, d]) => p === by || isDirty(d) || !files.some((f) => f.path === p))));
   };
 
   /** Settings decide what is a page and what an image is, so the whole site is read again. */

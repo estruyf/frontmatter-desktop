@@ -23,8 +23,8 @@ export interface Draft {
 }
 
 export type SetDraft = (path: string, change: (d: Draft | undefined) => Draft | undefined) => void;
-/** Called after files were saved, with their new versions. */
-export type Saved = (files: FileChange[], shas?: Record<string, string>) => void;
+/** Called after files were saved, with their new versions. `by`: the open page that saved itself, and goes on from there. */
+export type Saved = (files: FileChange[], shas?: Record<string, string>, by?: string) => void;
 
 export const freshDraft = (sha: string | null, original: string, revision = 0): Draft => ({ sha, original, changes: {}, body: parseFile(original).body, uploads: [], revision });
 /** Whether it differs from the file: there are edits that exist only here. */

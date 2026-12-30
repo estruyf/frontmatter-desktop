@@ -4916,6 +4916,61 @@ const scenarios = {
     t.expected = /409/;
   },
 
+  async 'undo: while it is being saved'(t) {
+    const { page } = t;
+    // A save that is written, and only told to the page when the test says so.
+    let holding = false;
+    let tell = () => {};
+    await page.route('**/api/commit', async (route) => {
+      const response = await route.fetch();
+      if (holding) {
+        await new Promise((done) => (tell = done));
+      }
+      await route.fulfill({ response });
+    });
+    await openLoaf(t);
+    const title = page.getByLabel('Title *');
+    const text = page.locator('.tab-page:not([hidden]) .cm-content');
+    const [undo, redo] = ['Undo', 'Redo'].map((name) => page.getByRole('toolbar').getByRole('button', { name, exact: true }));
+    const original = await title.inputValue();
+    const file = async (test) => {
+      for (let i = 0; i < 80 && !test(read(t, LOAF)); i++) {
+        await page.waitForTimeout(50);
+      }
+      assert.ok(test(read(t, LOAF)), read(t, LOAF));
+    };
+    const told = async () => {
+      holding = false;
+      tell();
+      await page.waitForTimeout(300);
+    };
+    // Back to how the file was before this save.
+    holding = true;
+    await title.fill('Another title');
+    await file((f) => f.includes('Another title'));
+    await undo.click();
+    assert.equal(await title.inputValue(), original);
+    await told();
+    assert.equal(await title.inputValue(), original, 'the undo stays');
+    assert.ok(await redo.isEnabled(), 'and can be done again');
+    await file((f) => f.includes(original) && !f.includes('Another title'));
+    await redo.click();
+    assert.equal(await title.inputValue(), 'Another title');
+    await file((f) => f.includes('Another title'));
+    // Without undo as well: words that are typed and taken away.
+    await page.getByRole('status').filter({ hasText: 'Saved on' }).waitFor();
+    holding = true;
+    await append(t, ' Words.');
+    await file((f) => f.includes(' Words.'));
+    for (let i = 0; i < 7; i++) {
+      await page.keyboard.press('Backspace');
+    }
+    assert.ok(!(await text.innerText()).includes('Words.'));
+    await told();
+    assert.ok(!(await text.innerText()).includes('Words.'), 'what was taken away stays away');
+    await file((f) => !f.includes('Words.'));
+  },
+
   async 'undo: the text, the fields and what AI did, also after it was saved'(t) {
     const { page } = t;
     await openLoaf(t);
@@ -5215,6 +5270,7 @@ const options = {
   'home: goes on where I left off, and says what is next': { home: true },
   'autosave: what I write is in the file, and I publish one page from its own screen': { remote: true, autosave: true },
   'undo: the text, the fields and what AI did, also after it was saved': { autosave: true, ai: true },
+  'undo: while it is being saved': { autosave: true },
   'inline: the AI changes a line in the text, to keep or undo': { ai: true },
   'ask: the line or the selection under a right-click goes to the chat': { ai: true },
   'look: sees what others published, unless that is turned off': { remote: true },
