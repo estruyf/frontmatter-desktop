@@ -1,7 +1,7 @@
 // The site as the screens share it: pages, images and data files, kept up to date after a save.
 
 import { resolveImage } from '../core/media';
-import { frontMatterHead, parseFile, sameValue, updateFile, whatIsWrong } from '../core/frontmatter';
+import { frontMatterHead, frontMatterInside, parseFile, sameValue, updateFile, whatIsWrong, withInside } from '../core/frontmatter';
 import { isMedia } from '../core/paths';
 import type { FileChange, FrontMatterData, MediaFile, Site } from '../core/types';
 import { assetUrl, getPage } from './api';
@@ -50,6 +50,12 @@ export function withWhole(d: Draft, typed: string, site: Pick<Site, 'config'>): 
     return { ...d, body };
   }
   return { ...d, raw: text, changes: {}, body };
+}
+
+/** The page with its front matter typed by hand, without the lines around it. Emptied on a page that had none, those go too. */
+export function withHead(d: Draft, typed: string, site: Pick<Site, 'config'>): Draft {
+  const none = typed === '' && !frontMatterInside(d.original).there;
+  return withWhole(d, none ? d.body : withInside(wholeText(d, site), typed), site);
 }
 
 /** The same edits, as fields that are different. Comments and order that were typed are not in

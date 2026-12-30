@@ -11,6 +11,7 @@ import { getPage, movePage, pinPage, showInFolder } from './api';
 import type { PendingRun } from './App';
 import { Confirm } from './Confirm';
 import type { Summary } from './ContentList';
+import { linksToAll, pageCount, useLinksTo } from './LinkedFrom';
 import { filesIn } from './FolderMenu';
 import { Menu } from './MenuBox';
 
@@ -114,7 +115,8 @@ interface MoveProps {
   pages: Summary[];
   unsaved: string[];
   onClose: () => void;
-  onMoved: (moves: Move[]) => Promise<void>;
+  /** `changed`: the files with links that were changed along. */
+  onMoved: (moves: Move[], changed?: string[]) => Promise<void>;
 }
 
 export function MovePage({ site, page, how, pages, unsaved, onClose, onMoved }: MoveProps) {
@@ -127,6 +129,9 @@ export function MovePage({ site, page, how, pages, unsaved, onClose, onMoved }: 
   const [dir, setDir] = useState(unit.dir);
   /** The same page in the other languages goes along, or it would not be its translation any more. */
   const [together, setTogether] = useState(true);
+  /** Links to it, and what it points at from its own folder, stay right. */
+  const [follow, setFollow] = useState(true);
+  const linking = useLinksTo(site, [page.path]);
   const [text, setText] = useState('');
   useEffect(() => {
     if (how === 'move') {
@@ -163,20 +168,27 @@ export function MovePage({ site, page, how, pages, unsaved, onClose, onMoved }: 
         if (waiting) {
           throw new Error(`The page in ${waiting.locale} has changes that are not saved yet. Save those first.`);
         }
+        const inside = paths.filter((p) => [...all, { from: unit.path }].some((a) => p === a.from || isInside(a.from, p)));
+        const open = follow ? (await linksToAll(site, inside)).filter((l) => unsaved.includes(l.path)) : [];
+        if (open.length > 0) {
+          throw new Error(`“${pages.find((p) => p.path === open[0].path)?.title ?? open[0].path}” links to it, and has changes that are not saved yet. Save those first.`);
+        }
         const done: Move[] = [];
+        const touched = new Set<string>();
         try {
           // This page last: when another can't go, it is still here to say so.
           for (const { from, to: target } of [...all, { from: unit.path, to }]) {
-            await movePage(site, from, target);
+            const { changed: files } = await movePage(site, from, target, follow);
+            files.filter((f) => f !== target && !isInside(target, f)).forEach((f) => touched.add(f));
             done.push({ from, to: target });
           }
         } catch (e) {
           if (done.length > 0) {
-            await onMoved(done);
+            await onMoved(done, [...touched]);
           }
           throw e;
         }
-        await onMoved(done);
+        await onMoved(done, [...touched]);
       }}
     >
       {how === 'move' ? (
@@ -190,8 +202,10 @@ export function MovePage({ site, page, how, pages, unsaved, onClose, onMoved }: 
       {changed && <p className="hint">It becomes <code>{to}</code>{unit.bundle ? ', with everything in its folder' : ''}{others > 0 ? `, also ${others} other ${others === 1 ? 'page' : 'pages'}` : ''}.</p>}
       {along.length > 0 && <label className="row"><input type="checkbox" checked={together} onChange={(e) => setTogether(e.target.checked)} /><span>{how === 'move' ? 'Move' : 'Rename'} it in {new Intl.ListFormat('en').format(along.map((a) => a.locale))} too</span></label>}
       {along.length > 0 && !together && <p className="notice">Without that, they are no translations of each other any more.</p>}
-      {changed && before !== after && <p className="notice">Its address on your site changes from <code>{before}</code> to <code>{after}</code>. Links to the old address stop working.</p>}
-      {relative && <p className="notice">This page points to images or files with a path that starts from its own folder. Those are not changed, so check them after moving.</p>}
+      {changed && before !== after && <p className="notice">Its address on your site changes from <code>{before}</code> to <code>{after}</code>. {follow ? 'Links to the old address on other sites stop working.' : 'Links to the old address stop working.'}</p>}
+      {changed && <label className="row"><input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} /><span>Change the links too{linking && linking.length > 0 ? `, in ${pageCount(linking.length)}` : ''}</span></label>}
+      {changed && follow && linking && linking.length > 0 && <ul className="changed hint" aria-label="Pages that link to it">{linking.slice(0, 5).map((l) => <li key={l.path}>{pages.find((p) => p.path === l.path)?.title ?? l.path}</li>)}{linking.length > 5 && <li>and {linking.length - 5} more</li>}</ul>}
+      {relative && !follow && <p className="notice">This page points to images or files with a path that starts from its own folder. Those are not changed, so check them after moving.</p>}
     </Confirm>
   );
 }

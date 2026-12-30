@@ -102,22 +102,24 @@ Local mode changes three concepts:
 | JSON front matter | Missing | No fields are shown |
 | `frontMatterType`, `noPropertyValueQuotes` | Missing | |
 | Field types `string`, `number`, `datetime`, `boolean`, `draft`, `image`, `choice`, `tags`, `categories`, `taxonomy`, `list`, `slug`, `fields`, `divider`, `heading` | Have | |
-| `fieldCollection` | Partly | Only at the top level |
-| `block` | Missing | Records with a field group each, add, edit, delete, drag, nesting |
-| `json` | Missing | Records edited through a JSON Schema form from `data.types` |
-| `file` | Missing | Media picker filtered by `fileExtensions` |
-| `dataFile` | Missing | Dropdown from a data file, with `dataFileKey`, `dataFileValue`, extra fields |
-| `contentRelationship` | Missing | Searchable page picker by content type, value is path or slug, same-locale option |
-| `customField` | Missing | Comes with UI extensibility, below |
-| `wysiwyg` on strings | Missing | Rich text editor for HTML or Markdown values |
-| `when` conditions | Have | The extension also deletes the value of a field that becomes hidden; decide whether to copy |
+| `fieldCollection` | Have | At every depth |
+| `block` | Have | Add, edit, delete, drag. The blocks themselves are made under Site settings → Blocks |
+| `json` | Have | Records with the form of a type in `data.types`, one or several (`dataType`). Without one, or for a value that is no list of records: JSON as text |
+| `file` | Have | By its path or with the file picker, filtered by `fileExtensions` |
+| `dataFile` | Have | With `dataFileKey`, `dataFileValue` and `dataFileAdditionalFields`. What was chosen before is not renewed when the data changes |
+| `contentRelationship` | Have | By page type, value is path or slug, same-language option |
+| `customField` | Have | Drawn by a script of the site, and a box for a text without it |
+| `wysiwyg` on strings | Have | Markdown and HTML. HTML that the editor doesn't know stays as it is, and HTML that would change is shown as it is written |
+| `when` conditions | Have | A field that a change hides is emptied. The extension empties every hidden field at any change; here one that was hidden already is left alone |
 | `required` | Partly | Warns on publish. Add the problems list entry |
-| Field `actions` (a script button on a field) | Have | At fields at the top of the page. Set up as JSON, under All settings |
-| `searchable`, `encodeEmoji`, `editable` on slug | Missing | `translate` works: “Translated with the page” on a field |
-| Defaults with `{{fm.x}}`, `{{date\|…}}` and custom placeholders | Missing | Only `{{title}}`, `{{slug}}` and the time ones resolve |
+| Field `actions` (a script button on a field) | Partly | At fields at the top of the page. The extension also shows them inside groups. Set up as JSON, under All settings |
+| `searchable` | Have | A choice with more than 10 options, a page and a data entry always have a box to search in |
+| `encodeEmoji`, `editable` on slug, `translate` | Have | The writer sees the emoji, and the file has the code |
+| Defaults with `{{fm.x}}`, `{{date\|…}}` and custom placeholders | Have | The extension also shows the default of a field that a page doesn't have; here the Check tab offers to fill it in |
 | Custom placeholders (`content.placeholders`, value or script) | Partly | In defaults of a new page; texts also in file names and preview paths. A script runs once the folder is trusted. Not in commit messages |
 | Content type mismatch hint: create a type from this page, add missing fields, change type | Have. The Check tab says which values do not fit and offers the likely right one, which fields are not on the page, and which have no field; those can be added to the page type, and the type can be changed | Making a new type from one page is under Site settings |
-| Schema validation of front matter (`validation.enabled`) | Missing | The generator and Ajv check are plain logic to port |
+| Fields only this app has | Have | On types the extension knows: `format` (`url` or `color`) on a text, `freeform` on a choice, and a `block` with `fields` of its own and no `fieldGroup`: a list of groups. In VS Code these are a plain text, a choice, and a list that can be sorted but not filled in |
+| Checking the values of fields (`validation.enabled`) | Have | Told at the field and in the check. Also a pattern, a length and a message of your own per field (`validation`), which only this app reads |
 | `clearEmpty`, `commaSeparatedFields`, `singleValueAsString`, `taxonomyLimit` | Have | |
 
 ### Side panel
@@ -270,7 +272,7 @@ Local mode changes three concepts:
 | --- | --- | --- |
 | Preview path rules, placeholders, trailing slash | Have | Check precedence: content type over folder over global |
 | Run the site and show it beside the text, with unsaved edits | Have | Better than the extension. Needs the in-place runner mode |
-| `preview.host` for a server you start yourself | Missing | Only editable today |
+| `preview.host` for a server you start yourself | Missing | Editable under All settings, marked as only for VS Code |
 | Open on website | Have | |
 
 ### Writing

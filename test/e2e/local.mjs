@@ -13,6 +13,8 @@ import { parse as parseJsonc } from 'jsonc-parser';
 import { chromium } from 'playwright-core';
 import { startLocalApp } from '../../scripts/local.mjs';
 import { fakeGitHub, fakeGitHubs } from './github.mjs';
+import { easier, easierOptions } from './easier.mjs';
+import { fields, fieldsOptions } from './fields.mjs';
 import { diskOf, editing, editingOptions } from './editing.mjs';
 import { onlySeen } from './seen.mjs';
 import { files } from './site.mjs';
@@ -89,7 +91,7 @@ const save = async (t) => {
   await saved(t);
 };
 const append = async ({ page }, text) => {
-  await page.locator('.cm-content').click();
+  await page.locator('.sheet .cm-content').click();
   await page.keyboard.press('ControlOrMeta+End');
   await page.keyboard.type(text);
 };
@@ -977,7 +979,7 @@ const scenarios = {
     const extended = '.frontmatter/configuration/site.json';
     await tab(t, 'Site settings');
     await part(t, 'All settings');
-    await page.getByRole('status').filter({ hasText: /98 of 98/ }).waitFor();
+    await page.getByRole('status').filter({ hasText: /\d+ settings, and \d+ only for VS Code/ }).waitFor();
     // One that is in the extended file, one that is nowhere yet, and one of an older version.
     const host = page.getByRole('group', { name: 'frontMatter.website.host' });
     await host.getByText(`in ${extended}`).waitFor();
@@ -989,6 +991,8 @@ const scenarios = {
     await page.screenshot({ path: `${OUT}local-all-settings.png` });
     await page.getByRole('button', { name: 'Save…' }).click();
     const dialog = page.getByRole('dialog', { name: 'Save the settings' });
+    await dialog.getByText('“Address of the site” goes from').waitFor();
+    await dialog.getByText('Show details').click();
     await dialog.getByText(extended).waitFor();
     await dialog.getByRole('button', { name: 'Save', exact: true }).click();
     await page.getByRole('status').filter({ hasText: /^Saved/ }).waitFor();
@@ -1652,6 +1656,7 @@ const scenarios = {
   async 'images: made smaller and WebP when they are added'(t) {
     const { page } = t;
     await tab(t, 'Site settings');
+    await part(t, 'Images');
     await page.getByLabel('Not wider than, in pixels').fill('600');
     await page.getByLabel('Save it as WebP').click();
     await page.getByRole('button', { name: 'Save…' }).click();
@@ -2404,9 +2409,9 @@ const scenarios = {
     assert.ok(Math.abs(input.y - button.y) < 6 && button.x > input.x + input.width, 'the button is next to the field');
     await page.screenshot({ path: `${OUT}local-pick.png` });
     assert.ok(asked.at(-1).extensions.includes('mjs'));
-    await part(t, 'Basics');
+    await part(t, 'Images');
     t.choice.path = join(t.folder, 'content/journal');
-    await page.getByRole('region', { name: 'Images' }).getByRole('button', { name: 'Choose…' }).click();
+    await page.getByRole('region', { name: 'Where they are' }).getByRole('button', { name: 'Choose…' }).click();
     await page.waitForFunction(() => [...document.querySelectorAll('input')].some((i) => i.value === 'content/journal'));
     await page.screenshot({ path: `${OUT}local-pick-folder.png`, fullPage: true });
     assert.match(asked.at(-1).from, /\/site\/public$/, 'it opens where the setting is now');
@@ -2997,11 +3002,17 @@ const scenarios = {
     await openLoaf(t);
     const side = page.getByRole('group', { name: 'Side' });
     await page.getByLabel('Description *').fill('');
-    await append(t, '\n\n![](/images/none.png) and [the terms](/journal/nowhere)');
+    await append(t, '\n\n![](/images/none.png) and [the terms](/journal/nowhere)\n\nThis bread ' + 'goes on and '.repeat(13) + 'ends.');
     await side.getByRole('button', { name: /^Check/ }).click();
     const panel = page.locator('.check');
     await panel.getByText(/description/i).first().waitFor();
     await panel.getByText(/none\.png/).first().waitFor();
+    // What matters most is first, each kind under its own title, and a warning is not grey.
+    assert.deepEqual((await panel.getByRole('region', { name: 'Findings' }).getByRole('heading').allInnerTexts()).map((h) => h.replace(/\s*\d+$/, '')).slice(0, 2), ['Needs fixing', 'Worth a look']);
+    const look = panel.getByRole('group', { name: 'Worth a look' });
+    await look.getByText(/^A sentence of 4\d words/).waitFor();
+    const [warning, muted] = await look.getByRole('img').first().evaluate((el) => [getComputedStyle(el).color, getComputedStyle(document.querySelector('.check h3 .muted')).color]);
+    assert.notEqual(warning, muted);
     await page.screenshot({ path: `${OUT}local-check.png`, fullPage: true });
     await panel.getByRole('button').filter({ hasText: /none\.png/ }).first().click();
     await page.waitForFunction(() => /none\.png/.test(getSelection().toString()));
@@ -3511,9 +3522,9 @@ const scenarios = {
     const list = page.getByRole('list', { name: 'Sections of Basics' });
     const now = (name) => list.locator('[aria-current="location"]').filter({ hasText: name }).waitFor();
     await now('The site');
-    assert.deepEqual(await list.getByRole('button').allInnerTexts(), ['The site', 'Images', 'New pages', 'Dates and drafts', 'Search engines']);
+    assert.deepEqual(await list.getByRole('button').allInnerTexts(), ['The site', 'New pages', 'Dates and drafts', 'Search engines']);
     const heading = (name) => page.locator('.settings-panel').getByRole('heading', { level: 2, name });
-    for (const name of ['Dates and drafts', 'Search engines', 'Images']) {
+    for (const name of ['Dates and drafts', 'Search engines', 'New pages']) {
       await list.getByRole('button', { name }).click();
       await now(name);
       await page.waitForTimeout(700);
@@ -3532,7 +3543,7 @@ const scenarios = {
       await page.waitForTimeout(40);
       if (name === 'New pages' && i % 2) await page.screenshot({ path: `${OUT}local-settings-sections.png` });
     }
-    assert.deepEqual(seen, ['The site', 'Images', 'New pages', 'Dates and drafts', 'Search engines']);
+    assert.deepEqual(seen, ['The site', 'New pages', 'Dates and drafts', 'Search engines']);
     // In a long list, the one in view is in the list too.
     await part(t, 'All settings');
     const all = page.getByRole('list', { name: 'Sections of All settings' });
@@ -4146,6 +4157,7 @@ const scenarios = {
   async 'settings: the sizes to choose from'(t) {
     const { page } = t;
     await page.getByRole('button', { name: 'Site settings' }).click();
+    await part(t, 'Images');
     const sizes = page.getByRole('group', { name: 'Sizes to choose from' });
     await sizes.getByRole('button', { name: 'Use your own sizes' }).click();
     await sizes.getByRole('button', { name: 'Add a size' }).click();
@@ -4195,15 +4207,20 @@ const scenarios = {
     assert.equal(git(t.folder, 'status', '--porcelain').trim().split('\n').length, 2, 'no other file is touched');
   },
 
-  async 'raw: the whole file by hand, next to its fields'(t) {
+  async 'raw: the front matter by hand, in the place of its fields'(t) {
     const { page } = t;
     await openLoaf(t);
     const before = read(t, LOAF);
-    const raw = page.getByRole('button', { name: 'Raw', exact: true });
+    const details = page.getByRole('complementary', { name: 'Details' });
+    const raw = details.getByRole('button', { name: 'Raw', exact: true });
+    assert.equal(await page.getByRole('toolbar', { name: 'Formatting' }).getByRole('button', { name: 'Raw' }).count(), 0, 'not above the text');
     await raw.click();
-    const text = page.getByRole('textbox', { name: 'Whole file' });
+    const text = details.getByRole('textbox', { name: 'Raw front matter' });
     await text.waitFor();
-    assert.match(await text.innerText(), /^---\s[\s\S]*\ntitle: /);
+    assert.equal(await raw.getAttribute('aria-pressed'), 'true');
+    assert.match(await text.innerText(), /^title: /m);
+    assert.equal(await details.getByLabel(/^Description/).count(), 0, 'the fields make place');
+    assert.doesNotMatch(await page.locator('.sheet .cm-content').innerText(), /^title:/m, 'the text is only the text');
     const line = (name) => text.locator('.cm-line').filter({ hasText: name }).first();
     // Something with no field, and a comment: the file gets exactly that.
     await line(/^title:/).click();
@@ -4211,52 +4228,76 @@ const scenarios = {
     await page.keyboard.type('\n# Written by hand\nmood: happy');
     await page.screenshot({ path: `${OUT}local-raw.png` });
     await save(t);
-    assert.equal(read(t, LOAF).replace('# Written by hand\nmood: happy\n', '').replace(/\r\n/g, '\n').replace(/^(lastmod|updated|modified).*$/gm, ''), before.replace(/^(lastmod|updated|modified).*$/gm, ''));
-    // The fields next to it follow, and the other way around.
+    const plain = (s) => s.replace(/\r\n/g, '\n').replace(/^(lastmod|updated|modified).*$/gm, '');
+    assert.equal(plain(read(t, LOAF)).replace('# Written by hand\nmood: happy\n', ''), plain(before));
+    // The title above the text follows, and the other way around.
+    const title = page.getByLabel('Title *');
+    await line(/^title:/).click();
+    await page.keyboard.press('End');
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.type(' x');
+    await page.waitForFunction(() => / x$/.test(document.querySelector('.page-heading :is(input, textarea)').value));
+    await title.fill('Loaf by hand');
+    await line(/^title: .?Loaf by hand/).waitFor();
+    // The fields have what was typed.
     await line(/^description:/).click();
     await page.keyboard.press('End');
     await page.keyboard.type(' Really.');
-    const about = page.getByRole('complementary', { name: 'Details' }).getByLabel(/^Description/);
-    await page.waitForFunction(() => [...document.querySelectorAll('aside textarea, aside input')].some((i) => /Really\.$/.test(i.value)));
+    await raw.click();
+    const about = details.getByLabel(/^Description/);
+    assert.match(await about.inputValue(), /Really\.$/);
     await about.fill('From the field');
+    await raw.click();
     await line('description: From the field').waitFor();
-    // A line that is not finished is not written to the file.
+    // A line that is not finished is not written to the file, and the title stays.
     await line(/^mood:/).click();
     await page.keyboard.press('End');
     await page.keyboard.type('\nbroken: "half');
-    await page.getByText(/^Not saved\. Line \d+/).waitFor();
+    await details.getByText(/^Not saved\. Line \d+/).waitFor();
+    assert.equal(await title.inputValue(), 'Loaf by hand');
     await page.screenshot({ path: `${OUT}local-raw-broken.png` });
     const now = read(t, LOAF);
     await page.keyboard.press('ControlOrMeta+s');
     await page.getByRole('alert').filter({ hasText: 'has to be put right' }).waitFor();
     assert.equal(read(t, LOAF), now);
+    // Its line number is the one in the file.
+    const [, at] = /Line (\d+)/.exec(await details.getByText(/^Not saved\. Line/).innerText());
+    assert.equal(await details.locator('.cm-gutterElement').filter({ hasText: new RegExp(`^${at}$`) }).count() > 0, true);
+    await details.getByRole('button', { name: 'Go there' }).click();
+    await page.keyboard.press('End');
     await page.keyboard.type('"');
-    await page.getByText('The whole file, as it is saved').waitFor();
+    await details.getByText(/^Not saved\./).waitFor({ state: 'detached' });
     // Undo is about the page, also here.
     await page.getByRole('button', { name: 'Undo', exact: true }).click();
-    await page.waitForFunction(() => !document.querySelector('.cm-content').innerText.includes('broken: "half"'));
+    await line('broken: "half"').waitFor({ state: 'detached' });
     await page.getByRole('button', { name: 'Redo', exact: true }).click();
     await line('broken: "half"').waitFor();
-    // Fast typing arrives whole.
-    await page.locator('.cm-content').press('ControlOrMeta+End');
-    await page.keyboard.type('\n\nThe quick brown fox jumps over the lazy dog, twice.');
-    await save(t);
-    assert.match(read(t, LOAF), /twice\.\s*$/);
-    assert.match(read(t, LOAF), /description: From the field/);
-    assert.match(read(t, LOAF), /broken: "half"/);
+    // The line around it can't be typed, so the text of the page can't end up in it.
+    await line('broken: "half"').click();
+    await page.keyboard.press('End');
+    await page.keyboard.type('\n---last: one');
+    await line(/^last: one$/).waitFor();
+    await append(t, '\n\nThe quick brown fox jumps over the lazy dog, twice.');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.getByRole('status').filter({ hasText: /^Saved\.$/ }).waitFor();
+    const after = read(t, LOAF);
+    assert.match(after, /twice\.\s*$/);
+    assert.match(after, /description: From the field/);
+    assert.match(after, /\nbroken: "half"\r?\nlast: one\r?\ndescription: /);
+    assert.equal(after.match(/^---\r?$/gm).length, before.match(/^---\r?$/gm).length);
     // It is remembered, and goes off again.
     await page.reload();
     await text.waitFor();
     await raw.click();
-    await page.getByLabel('Title *').waitFor();
-    assert.doesNotMatch(await page.locator('.cm-content').innerText(), /mood: happy/);
+    await about.waitFor();
+    assert.equal(await text.count(), 0);
   },
 
   async 'raw: pages that save themselves wait for a line that is not finished'(t) {
     const { page } = t;
     await openLoaf(t);
     await page.getByRole('button', { name: 'Raw', exact: true }).click();
-    const line = (name) => page.locator('.cm-line').filter({ hasText: name }).first();
+    const line = (name) => page.locator('.raw .cm-line').filter({ hasText: name }).first();
     await line(/^title:/).click();
     await page.keyboard.press('End');
     await page.keyboard.type('\nextra: "half');
@@ -4269,6 +4310,30 @@ const scenarios = {
     // The cursor is where it was, also when the save filled in a date.
     await page.keyboard.type(' # more');
     await line('extra: "half done" # more').waitFor();
+  },
+
+  async 'raw: its button is at the end of the row with the tabs, also in a small panel'(t) {
+    const { page } = t;
+    await openLoaf(t);
+    const tabs = page.getByRole('group', { name: 'Side' });
+    await tabs.getByRole('button', { name: 'Assistant' }).waitFor();
+    const raw = page.getByRole('button', { name: 'Raw', exact: true });
+    const bar = page.getByRole('separator');
+    for (const size of ['usual', 'small']) {
+      if (size === 'small') {
+        await bar.focus();
+        for (let i = 0; i < 30; i++) {
+          await page.keyboard.press('ArrowRight');
+        }
+      }
+      const [first, last, button, panel] = await Promise.all([tabs.getByRole('button').first(), tabs.getByRole('button').last(), raw, page.getByRole('complementary', { name: 'Details' })].map((l) => l.boundingBox()));
+      await page.screenshot({ path: `${OUT}local-raw-${size}.png` });
+      assert.ok(Math.abs(first.y - last.y) < 2, `${size}: the tabs are on one row`);
+      assert.ok(Math.abs(first.y + first.height / 2 - button.y - button.height / 2) < 2, `${size}: the button is on it too`);
+      assert.ok(button.x >= last.x + last.width && button.x + button.width <= panel.x + panel.width, `${size}: it is after them, and in the panel`);
+    }
+    await tabs.getByRole('button', { name: /^Check/ }).click();
+    assert.equal(await raw.count(), 0, 'it is about the details');
   },
 
   async 'languages: turned on, translated with AI, found in the list, and renamed together'(t) {
@@ -4285,6 +4350,27 @@ const scenarios = {
     assert.equal(await start.getByRole('button', { name: 'Turn on' }).isDisabled(), true);
     await start.getByLabel('You write in').selectOption('English');
     await page.screenshot({ path: `${OUT}local-languages-start.png` });
+    // The boxes are our own, and still work with the keyboard.
+    const box = start.getByRole('group', { name: 'Folders with translations' }).getByRole('checkbox').first();
+    assert.equal(await box.evaluate((el) => getComputedStyle(el).appearance), 'none');
+    const { width, height } = await box.boundingBox();
+    assert.deepEqual([width, height], [18, 18]);
+    const was = await box.isChecked();
+    await box.press('Space');
+    assert.equal(await box.isChecked(), !was);
+    await box.press('Space');
+    // One that can't be changed still shows that it is on, and a switch keeps its knob.
+    const [off, on, knob] = await page.evaluate(() => {
+      const holder = document.createElement('div');
+      holder.innerHTML = '<input type="checkbox" checked disabled><input type="checkbox" checked><label class="switch"><input type="checkbox" role="switch" checked></label>';
+      document.body.append(holder);
+      const [one, two, three] = holder.querySelectorAll('input');
+      const seen = [getComputedStyle(one).backgroundColor, getComputedStyle(two).backgroundColor, getComputedStyle(three, '::before').clipPath];
+      holder.remove();
+      return seen;
+    });
+    assert.equal(off, on);
+    assert.equal(knob, 'none');
     await start.getByRole('button', { name: 'Turn on' }).click();
     const list = page.getByRole('list', { name: 'Languages', exact: true });
     assert.match(await list.getByRole('listitem').first().innerText(), /English[\s\S]*Main language/);
@@ -5266,6 +5352,8 @@ const scenarios = {
 
 const options = {
   ...editingOptions,
+  ...easierOptions,
+  ...fieldsOptions,
   'app update: a message for every step, and the preferences': { updates: true },
   'home: goes on where I left off, and says what is next': { home: true },
   'autosave: what I write is in the file, and I publish one page from its own screen': { remote: true, autosave: true },
@@ -5276,6 +5364,7 @@ const options = {
   'look: sees what others published, unless that is turned off': { remote: true },
   'start: get a site from another place': { remote: true },
   'raw: pages that save themselves wait for a line that is not finished': { autosave: true },
+  'raw: its button is at the end of the row with the tabs, also in a small panel': { ai: true },
   'languages: turned on, translated with AI, found in the list, and renamed together': { ai: true },
   'languages: a translation that is cut off is not made, and unsaved words go along': {
     ai: true,
@@ -5492,7 +5581,7 @@ while [ ! -f "${dir}/approved" ]; do sleep 0.1; done
   };
 }
 const wanted = process.argv[2] ?? '';
-const chosen = Object.entries({ ...scenarios, ...editing }).filter(([name]) => wanted.split('|').some((w) => name.includes(w)));
+const chosen = Object.entries({ ...scenarios, ...editing, ...easier, ...fields }).filter(([name]) => wanted.split('|').some((w) => name.includes(w)));
 const started = Date.now();
 const base = mkdtempSync(join(tmpdir(), 'frontmatter-local-'));
 const browser = await chromium.launch({ channel: 'chrome' });
@@ -5549,7 +5638,7 @@ async function runOne([name, run], index) {
   } catch (e) {
     failed++;
     await page.screenshot({ path: `${OUT}local-failed-${index}.png` }).catch(() => {});
-    const line = /(?:local|editing)\.mjs:\d+/.exec(e.stack ?? '')?.[0];
+    const line = /(?:local|editing|easier|fields)\.mjs:\d+/.exec(e.stack ?? '')?.[0];
     console.log(`✗ ${name}${line ? ` (${line})` : ''}\n  ${String(e.message).split('\n').slice(0, 14).join('\n  ')}\n  ${problems.join('\n  ')}`);
   } finally {
     await context.close();

@@ -259,7 +259,7 @@ function Usage({ site, name, folders }: { site: Site; name: string; folders: str
 }
 
 /** The form as writers get it. What is filled in goes nowhere. */
-function FormPreview({ site, fields }: { site: Site; fields: Field[] }) {
+export function FormPreview({ site, fields }: { site: Site; fields: Field[] }) {
   const [data, setData] = useState<FrontMatterData>({});
   const images = { urlFor: () => null, choose: () => {}, add: () => Promise.reject(new Error('This is only an example.')) };
   return (
@@ -267,7 +267,7 @@ function FormPreview({ site, fields }: { site: Site; fields: Field[] }) {
       <h3>What writers see</h3>
       <div className="fields">
         <ImagesContext.Provider value={images}>
-          <Fields key={JSON.stringify(fields.map((f) => [f.name, f.type, f.multiple]))} fields={fields} data={data} config={site.config} disabled={false} onChange={(name, v) => setData((d) => ({ ...d, [name]: v }))} />
+          <Fields key={JSON.stringify(fields.map((f) => [f.name, f.type, f.multiple]))} fields={fields} data={data} config={site.config} disabled={false} onChange={(changes) => setData((d) => ({ ...d, ...changes }))} />
         </ImagesContext.Provider>
       </div>
     </aside>

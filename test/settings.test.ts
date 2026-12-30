@@ -140,8 +140,9 @@ describe('Astro collections', () => {
 describe('fields from pages', () => {
   it('are told from the values', () => {
     const fields = fieldsFromPages(['---\ntitle: A\ndate: 2026-01-02\ntags: [x]\ndraft: true\ncover: /a.png\n---', '---\ntitle: B\ndate: 2026-01-03\nweight: 1.5\nseo:\n  hide: true\nlinks:\n  - url: x\n---']);
-    expect(fields.map((f) => [f.name, f.type])).toEqual([['title', 'string'], ['date', 'datetime'], ['tags', 'tags'], ['weight', 'number'], ['draft', 'draft'], ['seo', 'fields'], ['cover', 'image']]);
-    expect(missingFields([{ name: 'title', type: 'string' }], fields)).toHaveLength(6);
+    expect(fields.map((f) => [f.name, f.type])).toEqual([['title', 'string'], ['date', 'datetime'], ['tags', 'tags'], ['weight', 'number'], ['draft', 'draft'], ['seo', 'fields'], ['cover', 'image'], ['links', 'block']]);
+    expect(fields.at(-1)).toEqual({ title: 'Links', name: 'links', type: 'block', fields: [{ title: 'Url', name: 'url', type: 'string', single: true }] });
+    expect(missingFields([{ name: 'title', type: 'string' }], fields)).toHaveLength(7);
     expect(titleFor('pubDate_time')).toBe('Pub date time');
   });
 });

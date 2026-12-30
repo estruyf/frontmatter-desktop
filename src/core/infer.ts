@@ -84,6 +84,12 @@ function fieldFor(name: string, values: unknown[], depth: number): (Partial<Fiel
   }
   if (all(Array.isArray)) {
     const items = (values as unknown[][]).flat();
+    // Blocks say themselves which kind they are, and those are made in another place.
+    const groups = items.filter((v): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Date) && !('fieldGroup' in v));
+    if (items.length > 0 && groups.length === items.length) {
+      const fields = depth < 3 ? fieldsFromData(groups, depth + 1) : [];
+      return fields.length > 0 ? { type: 'block', fields } : null;
+    }
     return items.every((v) => typeof v === 'string' || typeof v === 'number') ? { type: listType(name) } : null;
   }
   if (all((v) => typeof v === 'object' && !Array.isArray(v) && !(v instanceof Date))) {

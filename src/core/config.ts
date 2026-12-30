@@ -199,6 +199,7 @@ export function buildConfig(configPath: string, files: Record<string, string>, d
       freshDays: Number(get('contentHealth.freshnessThreshold') ?? 180) || 0,
       minReadability: Number(get('contentHealth.minReadability') ?? 0) || 0,
     },
+    validate: get<boolean>('validation.enabled') ?? true,
     commaSeparatedFields: array(get('taxonomy.commaSeparatedFields')),
     indentArrays: get<boolean>('taxonomy.indentArrays') ?? true,
     quoteStrings: get<boolean>('taxonomy.quoteStringValues') ?? false,
@@ -249,6 +250,7 @@ export function buildConfig(configPath: string, files: Record<string, string>, d
     snippets: snippets(get('content.snippets')),
     wrapSnippets: get<boolean>('snippets.wrapper.enabled'),
     ...dataFiles(array(get('data.files')), array(get('data.folders')), array(get('data.types')), root),
+    dataTypes: array<Raw>(get('data.types')).flatMap((t) => (typeof t?.id === 'string' && t.id && t.schema && typeof t.schema === 'object' ? [{ id: t.id, schema: t.schema as Schema }] : [])),
     cards: readCards(get),
     scripts: scripts(array(get('custom.scripts'))),
     postScripts: scripts(array(get('custom.scripts')), true).filter((s) => s.id && s.type === 'content'),
@@ -471,13 +473,29 @@ function extend(raw: Raw, own: Raw, extra: Raw) {
   }
 }
 
-/** Replace `fieldCollection` entries with the fields of the group they point at. */
-export function expandFields(fields: Field[], config: SiteConfig, depth = 0): Field[] {
+/** Replace `fieldCollection` entries with the fields of the group they point at, and give a group
+ *  of fields the ones it takes from elsewhere. At every depth, like `mergeFields` in the extension. */
+export function expandFields(fields: Field[], config: SiteConfig): Field[] {
+  // Asked for every page of the site, and the settings stay the same until they are read again.
+  const done = expanded.get(config) ?? new WeakMap<Field[], Field[]>();
+  expanded.set(config, done);
+  const found = done.get(fields) ?? expand(fields, config, 0);
+  done.set(fields, found);
+  return found;
+}
+const expanded = new WeakMap<SiteConfig, WeakMap<Field[], Field[]>>();
+
+function expand(fields: Field[], config: SiteConfig, depth: number): Field[] {
   return fields.flatMap((f) => {
-    if (f.type !== 'fieldCollection') {
+    if (f?.type === 'fieldCollection') {
+      return depth > 5 ? [] : expand(groupFields(f, config), config, depth + 1);
+    }
+    if (f?.type !== 'fields' && !(f?.type === 'block' && f.fields)) {
       return [f];
     }
-    return depth > 5 ? [] : expandFields(groupFields(f, config), config, depth + 1);
+    // A group that is inside itself ends here.
+    const inner = depth > 5 ? [] : f.type === 'fields' ? groupFields(f, config) : f.fields!;
+    return [inner.length > 0 ? { ...f, fields: expand(inner, config, depth + 1) } : f];
   });
 }
 

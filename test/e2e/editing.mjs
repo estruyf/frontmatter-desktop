@@ -84,7 +84,7 @@ const cards = async ({ page }) => {
   await page.getByRole('button', { name: 'Cards', exact: true }).click();
   await page.locator('.pages li').first().waitFor();
 };
-/** The changed lines are shown before settings are saved. */
+/** What changes is shown before settings are saved. */
 const confirmSave = ({ page }) => page.getByRole('dialog', { name: 'Save the settings' }).getByRole('button', { name: 'Save', exact: true }).click();
 const script = async ({ page }, name) => {
   await more({ page }, name);
@@ -364,7 +364,7 @@ export const editing = {
     await saved(t);
     const { gone, added } = lines(files[LOAF], t.disk.read(LOAF));
     assert.deepEqual(added, ['date: 2026-12-24', `lastmod: ${today()}`, '  - winter', 'kind: Story', '  noindex: true']);
-    assert.deepEqual(gone, ['date: 2026-11-18', 'lastmod: 2026-11-18', '  - rye # a little', 'kind: Recipe', '  noindex: false']);
+    assert.deepEqual(gone, ['date: 2026-11-18', 'lastmod: 2026-11-18', '  - rye # a little', 'kind: Recipe', 'minutes: 45', '  noindex: false'], 'what is no longer shown goes along, as in the extension');
   },
 
   async 'list: search, folders, unsaved marker, back button, locked formats'(t) {
@@ -433,6 +433,7 @@ export const editing = {
     await tab(t, 'Media');
     await tab(t, 'Site settings');
     await saveButton.click();
+    await page.getByRole('dialog').getByText('Show details').click();
     await page.getByRole('dialog').getByText('"News"').waitFor();
     await page.waitForTimeout(200);
     await page.screenshot({ path: `${OUT}settings-save.png` });
@@ -570,7 +571,9 @@ export const editing = {
     await page.reload();
     await checked(t);
     assert.equal(await page.locator('.pages li').count(), 3);
-    assert.equal(await page.locator('.notice').count(), 0);
+    // The only thing to say is that these settings leave the other folder out.
+    await page.getByRole('group', { name: 'Pages in content/pages' }).waitFor();
+    assert.equal(await page.locator('.notice').count(), 1);
   },
 
   async 'a script asks questions and fills in a field'(t) {

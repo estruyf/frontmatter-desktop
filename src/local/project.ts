@@ -8,6 +8,7 @@ import { setAt } from '../core/jsonc';
 import { clean, copyMediaMeta, holdsMedia, mediaMeta, setMediaMeta } from '../core/media';
 import { afterMove, holdsPages } from '../core/move';
 import { basename, dirname, extname, isImage, isInside, isMedia, isSafePath, isScriptPath, isWritablePath, join } from '../core/paths';
+import { addressOfPage, linksTo, pageMove, rebase, repointPages } from '../core/pageLinks';
 import { mentions, repoint } from '../core/references';
 import { readSettings } from '../core/settings';
 import { gatherSettings } from '../core/settingsInfo';
@@ -204,8 +205,9 @@ export class Project {
     return { commitSha: '', shas };
   }
 
-  /** Rename or move a page, or the folder it is the index of. Never over something else. */
-  async move(from: string, to: string): Promise<void> {
+  /** Rename or move a page, or the folder it is the index of. Never over something else.
+   *  `links`: what points at it follows, and what it points at from its own folder too. */
+  async move(from: string, to: string, links = false): Promise<{ changed: string[] }> {
     const isPage = (p: string) => isWritablePath(p) && !isMedia(p);
     if (!isSafePath(from) || !isSafePath(to) || !from || !to || from === to) {
       throw new BadRequest('This name can not be used.');
@@ -226,13 +228,60 @@ export class Project {
     if (there && !(there.ino === is.ino && there.dev === is.dev && from.toLowerCase() === to.toLowerCase())) {
       throw new BadRequest(`There already is something named “${basename(to)}” in that folder.`);
     }
+    // All of it is worked out before anything is moved.
+    const edits = links ? await this.followers(opened, config, from, to, single) : [];
     await mkdir(folderOf(target), { recursive: true });
     await rename(source, target);
+    for (const f of edits) {
+      await writeBytes(this.root, f.path, Buffer.from(f.text, 'utf8'));
+    }
     const { pins } = await this.pinned(config);
     const next = pins.map((p) => afterMove(p, from, to));
     if (next.some((p, i) => p !== pins[i])) {
       await this.writePins(config, next);
     }
+    return { changed: edits.map((f) => f.path) };
+  }
+
+  /** The files that have to change when a page moves, by where they are after that. */
+  private async followers(opened: Awaited<ReturnType<Project['open']>>, config: SiteConfig, from: string, to: string, single: boolean): Promise<Array<{ path: string; text: string }>> {
+    const files = await this.written(opened, config);
+    const pages = new Set(pagesOf(opened.entries, config).map((p) => p.path));
+    const there = new Set(opened.paths);
+    const goes = (path: string) => path === from || (!single && isInside(from, path));
+    const moves = files.filter((f) => pages.has(f.path) && goes(f.path)).map((f) => pageMove(f.text, f.path, afterMove(f.path, from, to), config));
+    // An address that another page has too says nothing about which of them a link is for.
+    const taken = new Set(files.filter((f) => pages.has(f.path) && !goes(f.path)).map((f) => addressOfPage(f.text, f.path, config)));
+    const known = moves.map((m) => (taken.has(m.before) ? { ...m, before: '' } : m));
+    return files.flatMap(({ path, text }) => {
+      const at = goes(path) ? afterMove(path, from, to) : path;
+      const own = at === path ? text : rebase(text, path, at, single ? '' : from, (p) => there.has(p)).text;
+      const next = repointPages(own, at, known, config).text;
+      return next === text ? [] : [{ path: at, text: next }];
+    });
+  }
+
+  /** The pages and data files with a link to this page, and how many each has. */
+  async linksTo(path: string): Promise<Array<{ path: string; count: number }>> {
+    const opened = await this.open();
+    const config = await this.config(opened);
+    const files = await this.written(opened, config);
+    const own = files.find((f) => f.path === path);
+    if (!own) {
+      return [];
+    }
+    const page = pageMove(own.text, path, path, config);
+    // The last part of each way to write it first: that is quick, and rules out nearly every page.
+    const names = [basename(path), page.slugBefore, page.before.slice(page.before.lastIndexOf('/') + 1)].filter(Boolean).flatMap((n) => [n, encodeURIComponent(n)]);
+    return files.filter((f) => f !== own && names.some((n) => f.text.includes(n))).map((f) => ({ path: f.path, count: linksTo(f.text, f.path, page, config) })).filter((f) => f.count > 0);
+  }
+
+  /** Every page with its whole text, to look all of them over. */
+  async allTexts(): Promise<Record<string, string>> {
+    const opened = await this.open();
+    const config = await this.config(opened);
+    const pages = new Set(pagesOf(opened.entries, config).map((p) => p.path));
+    return Object.fromEntries((await this.written(opened, config)).filter((f) => pages.has(f.path)).map((f) => [f.path, f.text]));
   }
 
   /** Give an image the title, alt text and caption of another one, in the extension's database. */

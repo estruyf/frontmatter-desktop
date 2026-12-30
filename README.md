@@ -10,6 +10,10 @@
   <a href="https://github.com/estruyf/frontmatter-desktop/releases/latest"><b>Download for Mac</b></a> · <code>brew install --cask estruyf/tap/front-matter</code> · <a href="https://frontmatter.codes">frontmatter.codes</a>
 </p>
 
+<p align="center">
+  <a href="https://visitorbadge.io/status?path=https%3A%2F%2Fgithub.com%2Festruyf%2Ffrontmatter-desktop"><img src="https://api.visitorbadge.io/api/visitors?path=https%3A%2F%2Fgithub.com%2Festruyf%2Ffrontmatter-desktop&countColor=%23263759" height="25" alt="Visitors"></a>
+</p>
+
 ![The pages of a web studio's blog in the app, as cards with a cover image, tags and status](docs/screenshots/pages.webp)
 
 Front Matter is a CMS for sites whose pages are Markdown files. You open the folder of your site, and get a list of your pages, forms for their details, an editor and a publish button. You don't need a code editor, an account or a database: your content stays in the files you already have.
@@ -42,7 +46,7 @@ Look back at what you published, and give a draft a day of its own.
 ### And also
 
 - **Media**: upload, crop and rename images, write their alt text, and see which pages use them. Images can be made smaller, or a fixed size per field, when you add them.
-- **Page check**: finds empty required fields, broken links and missing images.
+- **Page check**: finds empty required fields, broken links and missing images, for one page or the whole site. Links follow when you rename a page.
 - **History**: see every published version of a page, compare it with today, and go back to it.
 - **Snippets and site data**: reuse blocks of text, and edit data files with a form.
 - **Languages**: see which languages a page is in, and what is not translated yet.
@@ -102,7 +106,7 @@ The app looks for a new version when it starts and every few hours, and tells yo
 ## Not supported yet
 
 - Windows, Linux and Macs with an Intel processor.
-- Editing fields in TOML or JSON front matter. The whole file can be edited by hand.
+- Editing fields in TOML or JSON front matter. You can change it by hand: TOML under **Raw** in the details, and JSON in the text.
 - Scripts that ask for Copilot (`promptCopilot`).
 - Page folders with `{{placeholders}}`, and Hexo post asset folders.
 - Content files over 1 MB: they are not listed.

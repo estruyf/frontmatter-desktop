@@ -7,6 +7,7 @@ import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
 import { EditorSelection, EditorState, type Extension, Prec, type Range, RangeSet, StateEffect, StateField } from '@codemirror/state';
 import { Decoration, type DecorationSet, EditorView, keymap, showTooltip, type Tooltip, WidgetType } from '@codemirror/view';
 import { wrappedSnippets } from '../core/snippetFind';
+import { addColumn, addRow, alignColumn, cellsOf, moveColumn, moveRow, readTable, removeColumn, removeRow, type Side, sideOf, sortRows, type TableText, writeTable } from '../core/table';
 import type { Snippet } from '../core/types';
 import { LINE_MARK } from './formatting';
 import type { Images } from './images';
@@ -266,21 +267,52 @@ class Card extends WidgetType {
 /** What can be in a caption: one line, and no mark that ends it. */
 const tidy = (text: string) => text.replace(/[[\]\n\\]/g, '');
 
-/** The cells of a line of a table, without the spaces around them. */
-export function cellsOf(line: string): Array<{ from: number; to: number }> {
-  const edges = [...line.matchAll(/\\.|\|/g)].filter((m) => m[0] === '|').map((m) => m.index);
-  const starts = /^\s*\|/.test(line) ? edges : [-1, ...edges];
-  const cells = starts.map((at, i) => ({ from: at + 1, to: starts[i + 1] ?? line.length }));
-  return /\|\s*$/.test(line) && cells.length > 1 ? cells.slice(0, -1) : cells;
-}
 const cellText = (raw: string) => raw.trim().replace(/\\\|/g, '|');
 const cellRaw = (text: string) => ` ${text.trim().replace(/\s*\n\s*/g, ' ').replace(/\|/g, '\\|')} `;
 
+type Choice = [name: string, run: () => void];
+/** A button with a menu in the top layer, so that the table does not cut it off. */
+const menuButton = (name: string, about: () => string, choices: () => Choice[], onOpen: () => void, onClose: () => void) => {
+  const el = button(`${name} ▾`, () => {
+    onOpen();
+    const box = make('div', { className: 'page-menu', label: about() }, make('p', { className: 'hint', textContent: about() }), ...choices().map(([label, run]) => {
+      const item = make('button', { type: 'button', textContent: label });
+      item.addEventListener('click', () => (box.hidePopover(), run()));
+      return item;
+    }));
+    box.setAttribute('role', 'group');
+    box.popover = 'auto';
+    box.addEventListener('toggle', (e) => {
+      if ((e as ToggleEvent).newState === 'closed') {
+        box.remove();
+        onClose();
+      }
+    });
+    el.after(box);
+    box.showPopover();
+    const place = el.getBoundingClientRect();
+    const below = place.bottom + 4 + box.offsetHeight <= innerHeight - 8;
+    box.style.top = `${below ? place.bottom + 4 : Math.max(8, place.top - box.offsetHeight - 4)}px`;
+    box.style.left = `${Math.max(8, Math.min(place.left, innerWidth - box.offsetWidth - 8))}px`;
+    box.querySelector('button')?.focus({ preventScroll: true });
+  });
+  el.setAttribute('aria-label', name);
+  el.setAttribute('aria-haspopup', 'true');
+  return el;
+};
+
 class Table extends WidgetType {
   readonly rows: string[][];
+  /** On which side the words of each column are. */
+  readonly sides: Array<Side | null>;
   constructor(readonly source: string) {
     super();
     this.rows = source.split('\n').filter((_, i) => i !== 1).map((line) => cellsOf(line).map(({ from, to }) => cellText(line.slice(from, to))));
+    const rule = source.split('\n')[1] ?? '';
+    this.sides = cellsOf(rule).map(({ from, to }) => sideOf(rule.slice(from, to).trim()));
+  }
+  private lineUp(dom: HTMLElement) {
+    dom.querySelectorAll('textarea').forEach((cell, i) => (cell.style.textAlign = this.sides[i % this.width] ?? ''));
   }
   eq(other: Table) {
     return other.source === this.source;
@@ -299,11 +331,14 @@ class Table extends WidgetType {
         cell.value = text;
       }
     });
+    this.lineUp(dom);
     return true;
   }
   toDOM(view: EditorView) {
     const { readOnly } = view.state;
     const wrap = make('div', { className: 'cm-card cm-table' });
+    /** The cell someone was in last: what the menus of rows and columns are about. */
+    let at = { row: this.rows.length - 1, column: this.width - 1 };
     wrap.dataset.size = `${this.rows.length}x${this.width}`;
     const change = (edit: (lines: string[]) => void) => {
       const item = itemOf(view, wrap);
@@ -317,6 +352,43 @@ class Table extends WidgetType {
         }
       }
     };
+    /** Change the shape of the table, and go to a cell of what comes of it. */
+    const reshape = (edit: (table: TableText) => TableText, row: number, column: number) => {
+      // It is drawn anew, in the same place among the other tables.
+      const index = [...view.dom.querySelectorAll('.cm-table')].indexOf(wrap);
+      change((lines) => {
+        const lead = /^\s*/.exec(lines[1] ?? '')![0];
+        lines.splice(0, lines.length, ...writeTable(edit(readTable(lines))).map((l, i) => (i === 0 ? l : lead + l)));
+      });
+      const now = view.dom.querySelectorAll('.cm-table')[index];
+      const last = now?.querySelectorAll('tr').length - 1;
+      now?.querySelectorAll('tr')[Math.max(0, Math.min(row, last))]?.querySelectorAll('textarea')[Math.max(0, column)]?.focus();
+    };
+    const rowMenu = (): Choice[] => {
+      const { row, column } = at;
+      return [
+        ...(row > 0 ? [['Add a row above', () => reshape((t) => addRow(t, row), row, column)] as Choice] : []),
+        ['Add a row below', () => reshape((t) => addRow(t, row + 1), row + 1, column)],
+        ...(row > 1 ? [['Move up', () => reshape((t) => moveRow(t, row, row - 1), row - 1, column)] as Choice] : []),
+        ...(row > 0 && row < this.rows.length - 1 ? [['Move down', () => reshape((t) => moveRow(t, row, row + 1), row + 1, column)] as Choice] : []),
+        ...(row > 0 ? [['Remove this row', () => reshape((t) => removeRow(t, row), row, column)] as Choice] : []),
+      ];
+    };
+    const columnMenu = (): Choice[] => {
+      const { row, column } = at;
+const side = wrap.querySelectorAll('textarea')[column]?.style.textAlign;
+      const align = (name: string, to: Side): Choice[] => (side === to ? [] : [[name, () => reshape((t) => alignColumn(t, column, to), row, column)]]);
+      return [
+        ['Add a column to the left', () => reshape((t) => addColumn(t, column), row, column)],
+        ['Add a column to the right', () => reshape((t) => addColumn(t, column + 1), row, column + 1)],
+        ...(column > 0 ? [['Move to the left', () => reshape((t) => moveColumn(t, column, column - 1), row, column - 1)] as Choice] : []),
+        ...(column < this.width - 1 ? [['Move to the right', () => reshape((t) => moveColumn(t, column, column + 1), row, column + 1)] as Choice] : []),
+        ...(this.rows.length > 2 ? [['Sort from low to high', () => reshape((t) => sortRows(t, column), 0, column)], ['Sort from high to low', () => reshape((t) => sortRows(t, column, true), 0, column)]] as Choice[] : []),
+        ...align('Align to the left', 'left'), ...align('Align to the middle', 'center'), ...align('Align to the right', 'right'),
+        ...(this.width > 1 ? [['Remove this column', () => reshape((t) => removeColumn(t, column), row, column - 1)] as Choice] : []),
+      ];
+    };
+    const mark = (cells: 'row' | 'column' | null) => [...wrap.querySelectorAll('tr')].forEach((tr, r) => [...tr.children].forEach((td, c) => td.classList.toggle('picked', (cells === 'row' && r === at.row) || (cells === 'column' && c === at.column))));
     /** The line of the file: the second one has only dashes. */
     const lineOf = (row: number) => (row === 0 ? 0 : row + 1);
     const cell = (row: number, column: number) => {
@@ -328,6 +400,7 @@ class Table extends WidgetType {
         // A row can have fewer cells than there are columns.
         lines[lineOf(row)] = at ? line.slice(0, at.from) + cellRaw(box.value) + line.slice(at.to) : `${line.replace(/\|?\s*$/, '')}|${' |'.repeat(column - cells.length)}${cellRaw(box.value)}|`;
       }));
+      box.addEventListener('focus', () => (at = { row, column }));
       box.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') {
           e.preventDefault();
@@ -338,10 +411,13 @@ class Table extends WidgetType {
     };
     const line = (row: number) => make('tr', {}, ...Array.from({ length: this.width }, (_, c) => cell(row, c)));
     wrap.append(make('table', {}, make('thead', {}, line(0)), make('tbody', {}, ...this.rows.slice(1).map((_, i) => line(i + 1)))));
+    this.lineUp(wrap);
     if (!readOnly) {
       wrap.append(make('span', { className: 'cm-card-bar' },
-        button('Add row', () => change((lines) => void lines.push(`|${'  |'.repeat(this.width)}`))),
-        button('Add column', () => change((lines) => lines.forEach((l, i) => (lines[i] = `${l.replace(/\|?\s*$/, '')}|${i === 1 ? ' --- ' : i === 0 ? ' New ' : '  '}|`)))),
+        button('Add row', () => reshape((t) => addRow(t, t.rows.length), this.rows.length, 0)),
+        button('Add column', () => reshape((t) => addColumn(t, t.rules.length), 0, this.width)),
+        menuButton('Row', () => `Row ${at.row === 0 ? 'with the names' : at.row}`, rowMenu, () => mark('row'), () => mark(null)),
+        menuButton('Column', () => `Column ${at.column + 1}`, columnMenu, () => mark('column'), () => mark(null)),
         button('Edit as Markdown', () => showRaw(view, wrap)),
         button('Remove', () => remove(view, wrap))));
     }

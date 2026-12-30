@@ -3,6 +3,8 @@
 
 import { align } from './diff';
 import { findNodeAtLocation, parse, type ParseError, parseTree, printParseErrorCode } from 'jsonc-parser';
+import { ruleProblem } from './fieldRules';
+import { isOwnList } from './fields';
 import { readJsonc, setAt } from './jsonc';
 import { renderSnippet } from './snippets';
 import type { ContentType, Field, Snippet } from './types';
@@ -11,6 +13,7 @@ export type Raw = Record<string, unknown>;
 
 export const TYPES = 'frontMatter.taxonomy.contentTypes';
 export const FOLDERS = 'frontMatter.content.pageFolders';
+export const FIELD_GROUPS = 'frontMatter.taxonomy.fieldGroups';
 export const SNIPPETS = 'frontMatter.content.snippets';
 export const SCRIPTS = 'frontMatter.custom.scripts';
 export const MEDIA_TYPES = 'frontMatter.media.contentTypes';
@@ -53,6 +56,13 @@ export function placeOf(text: string, key: string): number | undefined {
 const list = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
 export const ownTypes = (raw: Raw) => list<ContentType>(raw[TYPES]);
 export const ownFolders = (raw: Raw) => list<Raw>(raw[FOLDERS]);
+export interface FieldGroup {
+  id: string;
+  title?: string;
+  description?: string;
+  fields: Field[];
+}
+export const ownGroups = (raw: Raw) => list<FieldGroup>(raw[FIELD_GROUPS]);
 export const ownScripts = (raw: Raw) => list<Raw>(raw[SCRIPTS]).filter((s) => s && typeof s === 'object');
 /** The file a setting is in: the main one first, then the last one it extends that has it. */
 export function originOf<T extends { raw: Raw }>([main, ...extended]: T[], key: string): T | undefined {
@@ -111,6 +121,33 @@ export function removeType(text: string, index: number): string {
   return next;
 }
 
+type Path = Array<string | number>;
+/** Every field in the settings that names a field group, and where it says so. */
+export function usesOfGroup(raw: Raw, id: string): Path[] {
+  const out: Path[] = [];
+  const look = (fields: Field[], path: Path) => fields.forEach((f, i) => {
+    if (!f || typeof f !== 'object') {
+      return;
+    }
+    if (Array.isArray(f.fieldGroup)) {
+      f.fieldGroup.forEach((g, n) => g === id && out.push([...path, i, 'fieldGroup', n]));
+    } else if (f.fieldGroup === id) {
+      out.push([...path, i, 'fieldGroup']);
+    }
+    look(list(f.fields), [...path, i, 'fields']);
+  });
+  if (id) {
+    ownTypes(raw).forEach((t, i) => look(list(t?.fields), [TYPES, i, 'fields']));
+    ownGroups(raw).forEach((g, i) => look(list(g?.fields), [FIELD_GROUPS, i, 'fields']));
+  }
+  return out;
+}
+/** Take a field group out of the fields that name it. */
+export function forgetGroup(text: string, id: string): string {
+  // The last first, so that the places of the others stay right.
+  return usesOfGroup(readSettings(text) ?? {}, id).reverse().reduce((t, path) => setAt(t, path, undefined), text);
+}
+
 export interface Problem {
   text: string;
   /** Front Matter can't work with this, so it must be fixed before saving. */
@@ -139,8 +176,20 @@ export function findProblems(raw: Raw, known: string[], exists: (folder: string)
       if (f.type === 'choice' && list(f.choices).length === 0) {
         missing(`“${f.title || f.name}” in ${where} has no choices yet.`, false);
       }
-      if (f.type === 'fields') {
+      if (f.type === 'fields' || isOwnList(f)) {
         checkFields(list(f.fields), `${where} → ${f.title || f.name}`);
+      }
+      if (isOwnList(f) && list(f.fields).length === 0) {
+        missing(`“${f.title || f.name}” in ${where} has no fields yet.`, false);
+      } else if (f.type === 'block' && !isOwnList(f) && list([f.fieldGroup ?? []].flat()).length === 0) {
+        missing(`“${f.title || f.name}” in ${where} has no kinds of blocks yet.`, false);
+      }
+      if (f.type === 'dataFile' && !(f.dataFileId && f.dataFileKey)) {
+        missing(`“${f.title || f.name}” in ${where} does not say which data it takes.`, false);
+      }
+      const rule = ruleProblem(f);
+      if (rule) {
+        add(false, `“${f.title || f.name}” in ${where} ${rule}.`);
       }
       if (f.when && !fields.some((x) => x.name === f.when!.fieldRef)) {
         add(false, `“${f.title || f.name}” in ${where} depends on “${f.when.fieldRef}”, which isn’t there.`);
@@ -157,6 +206,12 @@ export function findProblems(raw: Raw, known: string[], exists: (folder: string)
   }
   twice(names).forEach((n) => add(true, `There are two page types named “${n}”.`));
   types.forEach((t) => checkFields(list(t.fields), `“${t.name}”`));
+  const groups = ownGroups(raw);
+  if (groups.some((g) => !g?.id?.trim())) {
+    missing('A block has no name.');
+  }
+  twice(groups.map((g) => g?.id)).forEach((n) => add(true, `There are two blocks named “${n}”.`));
+  groups.forEach((g) => checkFields(list(g?.fields), `the block “${g?.title || g?.id}”`));
   for (const name of Object.keys(ownSnippets(raw))) {
     try {
       renderSnippet(snippetFrom(raw, name), {});

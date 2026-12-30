@@ -18,9 +18,11 @@ import { Confirm } from './Confirm';
 import { useHasCards } from './extensibility';
 import { PageCard, PartOfCard } from './PageCard';
 import { type Move, MovePage, PageMenu } from './PageActions';
+import { pageCount, useLinksTo } from './LinkedFrom';
 import { Pager } from './Pager';
 import { SelectionBar, useSelection } from './Selection';
 import { imageUrl, type Saved, store, stored } from './site';
+import { Unshown } from './Unshown';
 
 /** Cards are large, and each has a picture to load. */
 const PER_PAGE = { cards: 24, list: 50 };
@@ -152,10 +154,13 @@ interface Props {
   /** Several pages were changed: what to say about it. */
   onChanged: (said: string) => void;
   onPins: (pins: string[]) => void;
-  onMoved: (moves: Move[]) => Promise<void>;
+  onMoved: (moves: Move[], changed?: string[]) => Promise<void>;
+  /** The settings changed, and whether there are changes in them that wait to be saved. */
+  onSettings: () => Promise<void>;
+  settingsWait: boolean;
 }
 
-export function ContentList({ site, pages: files, query, onQuery, unsaved, offline, online, onOpen, onTab, onTranslate, onNew, canRun, onRun, onDeleted, onSaved, onChanged, onPins, onMoved }: Props) {
+export function ContentList({ site, pages: files, query, onQuery, unsaved, offline, online, onOpen, onTab, onTranslate, onNew, canRun, onRun, onDeleted, onSaved, onChanged, onPins, onMoved, onSettings, settingsWait }: Props) {
   const { q = '', folder = '', lang = '', tag = '', status = '', sort = 'date', by = '' } = query;
   const { filters } = site.config;
   const [layout, setLayout] = useState<'cards' | 'list'>(() => stored('layout', 'cards'));
@@ -338,6 +343,7 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, offli
           <ul>{site.config.notices.map((n) => <li key={n}>{n}</li>)}</ul>
         </details>
       )}
+      <Unshown key={site.repo} site={site} waiting={settingsWait} onSettings={onSettings} />
       <div className="filters">
         <div className="tabs" role="group" aria-label="Status">
           {[...states].filter(([s, { all }]) => !s || all > 0 || s === status).map(([s, { found: { length } }]) => (
@@ -502,9 +508,16 @@ export function ContentList({ site, pages: files, query, onQuery, unsaved, offli
           }}
         >
           <ul className="changed">{deleting.slice(0, 8).map((p) => <li key={p.path}>{p.title} <code>{p.path}</code></li>)}{deleting.length > 8 && <li>and {deleting.length - 8} more</li>}</ul>
+          <StillLinked site={site} paths={deleting.map((p) => p.path)} />
           <p>The files are removed from the folder. Pages you never published can’t be brought back.</p>
         </Confirm>
       )}
     </main>
   );
+}
+
+/** Links to what goes away would lead nowhere. */
+function StillLinked({ site, paths }: { site: Site; paths: string[] }) {
+  const linking = useLinksTo(site, paths);
+  return linking && linking.length > 0 ? <p className="notice">{pageCount(linking.length)} {linking.length === 1 ? 'links' : 'link'} to {paths.length === 1 ? 'it' : 'them'}: {linking.slice(0, 3).map((l) => l.path).join(', ')}{linking.length > 3 ? ` and ${linking.length - 3} more` : ''}. {linking.length === 1 ? 'That link stops' : 'Those links stop'} working.</p> : null;
 }

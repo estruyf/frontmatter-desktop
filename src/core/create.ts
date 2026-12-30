@@ -5,7 +5,8 @@
 import { Document, visit } from 'yaml';
 import { formatInTimeZone } from 'date-fns-tz';
 import { formatDate, parseDate, tokens } from './dates';
-import { isVisible } from './fields';
+import { encodeEmoji } from './emoji';
+import { isOwnList, isVisible } from './fields';
 import { basename, dirname, extname, isInside, join } from './paths';
 import { CHARACTERS, STOP_WORDS } from './slug-tables';
 import type { ContentType, Field, FrontMatterData, PageFolder, Placeholder, SiteConfig } from './types';
@@ -171,6 +172,7 @@ const filler = (title: string, type: ContentType, path: string, config: SiteConf
       config,
       format || config.dateFormat,
     );
+    text = datePlaceholders(fieldPlaceholders(text, data, config), config);
     for (const { id } of config.placeholders.filter((p) => p.script)) {
       const value = printed[id] ?? '';
       if (text === `{{${id}}}`) {
@@ -193,6 +195,7 @@ export function newFields(title: string, type: ContentType, path: string, config
       case 'boolean': return type.clearEmpty ? undefined : false;
       case 'number': return type.clearEmpty ? undefined : 0;
       case 'datetime': return type.clearEmpty ? undefined : null;
+      case 'block': return type.clearEmpty ? undefined : isOwnList(f) ? [] : '';
       case 'list': case 'tags': case 'categories': case 'taxonomy': return type.clearEmpty ? undefined : [];
       default: return type.clearEmpty ? undefined : '';
     }
@@ -213,7 +216,7 @@ export function newFields(title: string, type: ContentType, path: string, config
       } else if (f.default !== undefined) {
         set(f.default);
       } else if (root && f.name === titleField) {
-        set(title);
+        set(f.encodeEmoji ? encodeEmoji(title) : title);
       } else {
         set(empty(f));
       }
@@ -225,6 +228,12 @@ export function newFields(title: string, type: ContentType, path: string, config
     data.fmContentType = type.name;
   }
   return data;
+}
+
+/** What a new block or a new item in a list starts with: only what its fields have a default for. */
+export function newItem(fields: Field[], title: string, path: string, config: SiteConfig): FrontMatterData {
+  const wanted = (list: Field[]): Field[] => list.flatMap((f) => (f.type === 'fields' ? [{ ...f, fields: wanted(f.fields ?? []) }] : f.default !== undefined && f.default !== '' && scriptsNeeded([f], config).length === 0 ? [f] : []));
+  return newFields(title, { name: 'default', fields: wanted(fields), clearEmpty: true }, path, config);
 }
 
 /** The scripts of placeholders that a template needs. */

@@ -4,7 +4,7 @@ import { HighlightStyle, syntaxHighlighting, syntaxTree } from '@codemirror/lang
 import { Compartment, EditorState } from '@codemirror/state';
 import { EditorView, keymap, placeholder } from '@codemirror/view';
 import { tags as t } from '@lezer/highlight';
-import { Bold, Code, Heading1, Heading2, Heading3, Heading4, ChevronDown, FileCode2, Heading, Image, Italic, Link, List, ListChecks, ListOrdered, Minimize2, Redo2, Undo2, Minus, Plus, Quote, Sparkles, SquareCode, Strikethrough, Table, TextQuote, Type } from 'lucide-react';
+import { Bold, Code, Heading1, Heading2, Heading3, Heading4, ChevronDown, Heading, Image, Italic, Link, List, ListChecks, ListOrdered, Minimize2, Redo2, Undo2, Minus, Plus, Quote, Sparkles, SquareCode, Strikethrough, Table, TextQuote, Type } from 'lucide-react';
 import { type ReactNode, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { forPage } from '../core/snippetFind';
 import { renderSnippet } from '../core/snippets';
@@ -46,7 +46,7 @@ interface Tool {
 /** Around marks that can't be seen, it takes more to do what someone expects. */
 const mark = (v: EditorView, with_: string) => (isFormatted(v.state) ? toggleMark(v, with_) : wrap(v, with_));
 
-const formatting = (link: (v: EditorView) => void): Tool[] => [
+export const formatting = (link: (v: EditorView) => void): Tool[] => [
   ...[Heading1, Heading2, Heading3, Heading4].map((Icon, index) => ({
     label: `Heading ${index + 1}`, Icon, key: `Mod-Alt-${index + 1}`,
     run: (v: EditorView) => prefixLines(v, '#'.repeat(index + 1) + ' '),
@@ -78,12 +78,9 @@ const inserter = (v: EditorView): InsertText => (text, wrapped) => {
 };
 
 export type PageSteps = Record<'Undo' | 'Redo', { what: string; run?: () => void }>;
-export const Steps = ({ steps }: { steps: PageSteps }) => ([['Undo', Undo2, 'Ctrl/Cmd+Z'], ['Redo', Redo2, 'Ctrl/Cmd+Shift+Z']] as const).map(([name, Icon, key]) => (
+const Steps = ({ steps }: { steps: PageSteps }) => ([['Undo', Undo2, 'Ctrl/Cmd+Z'], ['Redo', Redo2, 'Ctrl/Cmd+Shift+Z']] as const).map(([name, Icon, key]) => (
   <button key={name} className="ghost" aria-label={name} title={`${name}${steps[name].what && `: ${steps[name].what}`} (${key})`} disabled={!steps[name].run} onMouseDown={(e) => e.preventDefault()} onClick={steps[name].run}><Icon size={17} /></button>
 ));
-export const RawToggle = ({ on, onToggle }: { on: boolean; onToggle: () => void }) => (
-  <button className="ghost markdown-toggle" aria-pressed={on} title={on ? 'Go back to only the text' : 'Show the whole file, with the front matter, and change it by hand'} onMouseDown={(e) => e.preventDefault()} onClick={onToggle}><FileCode2 size={16} aria-hidden /> Raw</button>
-);
 
 interface Props {
   site: Site;
@@ -100,8 +97,6 @@ interface Props {
   /** Show the text without its Markdown. */
   formatted: boolean;
   onFormatted: (formatted: boolean) => void;
-  /** Show the whole file. */
-  onRaw: () => void;
   value: string;
   readOnly: boolean;
   nonce: string;
@@ -122,7 +117,7 @@ interface Props {
 }
 
 /** Give the component a new key to replace the text from outside. */
-export function MarkdownEditor({ site, path, steps, above, focus, onFocus, typing, onTyping, formatted, onFormatted, onRaw, value, readOnly, nonce, onChange, onError, onMedia, onSnippet, onChangeSnippet, onMakeSnippet, onAsk, title }: Props) {
+export function MarkdownEditor({ site, path, steps, above, focus, onFocus, typing, onTyping, formatted, onFormatted, value, readOnly, nonce, onChange, onError, onMedia, onSnippet, onChangeSnippet, onMakeSnippet, onAsk, title }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const images = useImages();
@@ -422,7 +417,6 @@ export function MarkdownEditor({ site, path, steps, above, focus, onFocus, typin
           {more('More formatting', ['Numbered list', 'Task list', 'Strikethrough', 'Code', 'Code block', 'Table', 'Divider'], <><Plus size={17} aria-hidden /> <ChevronDown size={13} aria-hidden /></>)}
           <span className="grow" />
           <button className="ghost markdown-toggle" aria-pressed={!formatted} title={formatted ? 'Show the Markdown the text is written in' : 'Hide the Markdown, and see the text as it reads'} onMouseDown={(e) => e.preventDefault()} onClick={() => onFormatted(!formatted)}><Code size={16} aria-hidden /> Markdown</button>
-          <RawToggle on={false} onToggle={onRaw} />
           {focus && <button className="ghost focus-toggle" aria-label="Typewriter mode" title="Typewriter mode: the line you write stays in the middle, and the rest fades" aria-pressed={typing} onClick={() => onTyping(!typing)}><Type size={16} /></button>}
           {focus && <button className="ghost focus-toggle" aria-label="Leave focus" title="Leave focus (Esc)" onClick={onFocus}><Minimize2 size={16} /></button>}
         </div>

@@ -38,7 +38,7 @@ Releases work as those of Seshboard. You publish a release on GitHub, and [relea
 
 On `dev`:
 
-1. In [CHANGELOG.md](../CHANGELOG.md), rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD`, and set `version` in `package.json` to the same.
+1. In [CHANGELOG.md](../CHANGELOG.md), rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD`, put a new, empty `## [Unreleased]` above it, and set `version` in `package.json` to the same. Leave the parts of its test versions: the notes of the release include them.
 1. Run the [checks](../docs/development.md#checks). Also run `npm run test:update` when Electron, electron-updater or the packaging changed: people whose app can't update can't get the repair either.
 1. Merge `dev` into `main` and push both.
 1. Publish a release on GitHub with the tag `vX.Y.Z` on `main`. Leave the notes empty to get them from the changelog.
@@ -47,7 +47,7 @@ On `dev`:
 
 A repair that can't wait: commit it on `main`, release it from there, and merge `main` back into `dev`.
 
-**A test version** goes only to people who chose **Test versions too** in the preferences, or who installed one themselves: from the releases page, or with the cask `front-matter@beta`. Publish a *pre-release* with a tag like `v0.2.0-beta.1` on `dev`, of a version that is not released yet. Leave the changelog and `package.json` as they are: the version comes from the tag, and the notes from Unreleased.
+**A test version** goes only to people who chose **Test versions too** in the preferences, or who installed one themselves: from the releases page, or with the cask `front-matter@beta`. Publish a *pre-release* with a tag like `v0.2.0-beta.1` on `dev`, of a version that is not released yet. First rename `## [Unreleased]` in the changelog to `## [0.2.0-beta.1] - YYYY-MM-DD`, put a new, empty `## [Unreleased]` above it, and push that. Its notes are that part only, or what is under Unreleased when you forgot. Leave `package.json` as it is: the version comes from the tag.
 
 ## How updates work
 

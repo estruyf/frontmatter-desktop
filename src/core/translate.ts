@@ -2,7 +2,7 @@
 // it becomes. Which fields go along is as in the extension: the title and the description
 // unless a field says no, and others only when they say yes.
 
-import { contentTypeFor } from './fields';
+import { contentTypeFor, fieldsOfItem } from './fields';
 import { parseFile, updateFile } from './frontmatter';
 import { basename, dirname, isMedia, join, relative } from './paths';
 import type { Field, FieldType, FrontMatterData, SiteConfig } from './types';
@@ -43,9 +43,9 @@ export function wordsIn(data: FrontMatterData, fields: Field[], config: SiteConf
         const groups = [f.fieldGroup ?? []].flat();
         (Array.isArray(value) ? value : []).forEach((item, i) => {
           const group = isGroup(item) ? config.fieldGroups.find((g) => g.id === (item.fieldGroup || (groups.length === 1 ? groups[0] : undefined))) : undefined;
-          visit(group?.fields ?? [], [...here, i]);
+          visit(group?.fields ?? (isGroup(item) ? fieldsOfItem(f, item, config) : null) ?? [], [...here, i]);
         });
-      } else if (f.translate && !FIXED.includes(f.type)) {
+      } else if (f.translate && !f.format && !FIXED.includes(f.type)) {
         (Array.isArray(value) ? value.map((_, i) => [...here, i]) : [here]).forEach(add);
       }
     }
@@ -128,6 +128,8 @@ function translated(page: Translation, body: string, words: Array<[Place, string
         }
       } else if (f.type === 'fields' && isGroup(value)) {
         images(f.fields ?? [], value);
+      } else if (f.type === 'block' && Array.isArray(value)) {
+        value.forEach((item) => isGroup(item) && images(fieldsOfItem(f, item, page.config) ?? [], item));
       }
     }
   };

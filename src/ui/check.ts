@@ -14,7 +14,10 @@ import { summarise } from './ContentList';
 import { mediaIndex } from './site';
 import { writingStats } from './writing';
 
+/** What it is about, to look at one thing for the whole site. */
+export type FindingKind = 'link' | 'image' | 'alt' | 'field' | 'text';
 export interface Finding {
+  kind?: FindingKind;
   /** `bad`: visitors run into it. `warn`: worth a look. `info`: could not be decided here. */
   level: 'bad' | 'warn' | 'info';
   text: string;
@@ -116,7 +119,7 @@ export function checkPage(site: Site, path: string, data: FrontMatterData, body:
   const type = contentTypeFor(data, path, config);
   const findings: Finding[] = [];
   const nameOf = (field: string) => type.fields.find((f) => f.name === field)?.title || field;
-  const say = (level: Finding['level'], text: string, at?: Finding['at'], field?: string) => findings.push({ level, text, at, ...(field && { field }) });
+  const say = (level: Finding['level'], text: string, at?: Finding['at'], field?: string, kind: FindingKind = field ? 'field' : 'text') => findings.push({ level, text, at, kind, ...(field && { field }) });
 
   const missing = missingRequired(type.fields, data);
   if (missing.length > 0) {
@@ -124,11 +127,11 @@ export function checkPage(site: Site, path: string, data: FrontMatterData, body:
   }
   const fit = fitOf(data, path, config);
   if (fit.unknown) {
-    say('warn', `This page asks for the page type “${fit.unknown}”, which this site doesn’t have. It gets the fields of “${type.name}”.`);
+    say('warn', `This page asks for the page type “${fit.unknown}”, which this site doesn’t have. It gets the fields of “${type.name}”.`, undefined, undefined, 'field');
   }
   for (const { title, text, field, fix } of fit.misfits) {
     // A correction inside a group is done at the field itself.
-    findings.push({ level: 'warn', text: `${title}: ${text}`, field, ...(fix && type.fields.some((f) => f.name === field && (f.title || f.name) === title) ? { fix } : {}) });
+    findings.push({ level: 'warn', kind: 'field', text: `${title}: ${text}`, field, ...(fix && type.fields.some((f) => f.name === field && (f.title || f.name) === title) ? { fix } : {}) });
   }
   const { titleField, descriptionField } = config.seo;
   for (const [field, limit] of [[titleField, config.seo.title], [descriptionField, config.seo.description]] as const) {
@@ -160,7 +163,7 @@ export function checkPage(site: Site, path: string, data: FrontMatterData, body:
   for (const { url: given, text, image, at } of pointersIn(body)) {
     let url = given.trim();
     if (image && !text.trim()) {
-      say('warn', `This image has no description for people who can’t see it: ${short(decoded(url))}`, at);
+      say('warn', `This image has no description for people who can’t see it: ${short(decoded(url))}`, at, undefined, 'alt');
     }
     if (site_ && (url.toLowerCase() === site_ || url.toLowerCase().startsWith(`${site_}/`))) {
       url = url.slice(site_.length) || '/';
@@ -179,7 +182,7 @@ export function checkPage(site: Site, path: string, data: FrontMatterData, body:
     if (url.startsWith('#')) {
       const anchor = decoded(url.slice(1)).toLowerCase();
       if (anchor && !headings.some((h) => h.anchor === anchor) && !new RegExp(`(?:id|name)=["']?${anchor.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b|\\{#${anchor.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\}`, 'i').test(body)) {
-        say('warn', `There is no heading for the link to ${short(url)} on this page.`, at);
+        say('warn', `There is no heading for the link to ${short(url)} on this page.`, at, undefined, 'link');
       }
       continue;
     }
@@ -189,10 +192,10 @@ export function checkPage(site: Site, path: string, data: FrontMatterData, body:
         // An alias such as `@images/` is something only the site itself can follow.
         if (!image && (isAudio(file) || isPdf(file))) {
           // The site can make one by itself, or send visitors on.
-          say('info', `This file is not under Media, so check the link yourself: ${short(file)}`, at);
+          say('info', `This file is not under Media, so check the link yourself: ${short(file)}`, at, undefined, 'link');
           continue;
         }
-        say(/^[@~]/.test(file) ? 'info' : 'bad', /^[@~]/.test(file) ? `This image can’t be checked here: ${short(file)}` : `This image is not in the site: ${short(file)}`, at);
+        say(/^[@~]/.test(file) ? 'info' : 'bad', /^[@~]/.test(file) ? `This image can’t be checked here: ${short(file)}` : `This image is not in the site: ${short(file)}`, at, undefined, 'image');
       }
       continue;
     }
@@ -201,7 +204,7 @@ export function checkPage(site: Site, path: string, data: FrontMatterData, body:
     if (/^(md|mdx|markdown)$/.test(extension)) {
       const target = file.startsWith('/') ? join(config.root, file) : join(dirname(path), file);
       if (!target || !index.paths.has(target)) {
-        say('bad', `The page this links to is not there: ${short(file)}`, at);
+        say('bad', `The page this links to is not there: ${short(file)}`, at, undefined, 'link');
       }
       continue;
     }
@@ -217,7 +220,7 @@ export function checkPage(site: Site, path: string, data: FrontMatterData, body:
     address = plain(address);
     if (!index.addresses.has(address)) {
       const near = index.folders.has(address.slice(0, address.lastIndexOf('/')));
-      say(near ? 'bad' : 'info', near ? `You have no page at this address: ${short(file)}` : `Not one of your pages, so check it yourself: ${short(file)}`, at);
+      say(near ? 'bad' : 'info', near ? `You have no page at this address: ${short(file)}` : `Not one of your pages, so check it yourself: ${short(file)}`, at, undefined, 'link');
     }
   }
 

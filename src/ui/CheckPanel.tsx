@@ -20,6 +20,8 @@ interface Props {
 
 const ICONS = { bad: CircleX, warn: AlertTriangle, info: Info };
 const NAMES = { bad: 'Problem', warn: 'Worth a look', info: 'Good to know' };
+/** Above the findings of each kind. */
+const TITLES = { bad: 'Needs fixing', warn: 'Worth a look', info: 'Good to know' };
 type State = 'ok' | 'gone' | 'unsure';
 
 /** What could be better about the page, and how others will see it. */
@@ -62,18 +64,26 @@ export function CheckPanel({ site, check, share, onJump, onField, onFix, childre
   const { reading, keywords } = check;
   return (
     <div className="stack check">
-      <section className="stack tight" aria-label="Findings">
+      <section className="stack" aria-label="Findings">
         {findings.length === 0 && <p className="row"><CircleCheck size={17} className="saved" aria-hidden /> Nothing to improve was found.</p>}
-        <ul>
-          {findings.map((f, i) => {
-            const Icon = ICONS[f.level];
-            const inside = <><Icon size={16} role="img" aria-label={NAMES[f.level]} /><span>{f.text}</span></>;
-            const key = `${i} ${f.text}`;
-            return <li key={key} className={f.level}>{f.at || f.field ? <button title={f.at ? 'Show it in the text' : 'Go to this field'} aria-current={shown === key || undefined} onClick={() => (setShown(key), f.at ? onJump(f.at) : onField(f.field!))}>{inside}</button> : <div>{inside}</div>}
-              {f.fix && f.field && onFix && <p className="fix"><button className="button" onClick={() => onFix(f.field!, f.fix!.value)}>{f.fix.label}</button></p>}
-            </li>;
-          })}
-        </ul>
+        {(['bad', 'warn', 'info'] as const).map((level) => {
+          const group = findings.filter((f) => f.level === level);
+          const Icon = ICONS[level];
+          return group.length > 0 && (
+            <div key={level} className="stack tight" role="group" aria-label={TITLES[level]}>
+              <h3>{TITLES[level]} <span className="muted">{group.length}</span></h3>
+              <ul>
+                {group.map((f, i) => {
+                  const inside = <><Icon size={16} role="img" aria-label={NAMES[level]} /><span>{f.text}</span></>;
+                  const key = `${level} ${i} ${f.text}`;
+                  return <li key={key} className={level}>{f.at || f.field ? <button title={f.at ? 'Show it in the text' : 'Go to this field'} aria-current={shown === key || undefined} onClick={() => (setShown(key), f.at ? onJump(f.at) : onField(f.field!))}>{inside}</button> : <div>{inside}</div>}
+                    {f.fix && f.field && onFix && <p className="fix"><button className="button" onClick={() => onFix(f.field!, f.fix!.value)}>{f.fix.label}</button></p>}
+                  </li>;
+                })}
+              </ul>
+            </div>
+          );
+        })}
       </section>
       {children}
       {(urls.length > 0) && (

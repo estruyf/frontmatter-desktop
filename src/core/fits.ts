@@ -3,7 +3,10 @@
 
 import { newFields, scriptsNeeded } from './create';
 import { parseDate } from './dates';
-import { asList, choicesOf, contentTypeFor, isEditableType, isEmpty, isVisible, optionsOf } from './fields';
+import { addressProblem, breaksRule, colorProblem } from './fieldRules';
+import { isKeptEntry } from './records';
+import { asList, choicesOf, contentTypeFor, fieldsOfItem, isEditableType, isEmpty, isVisible, optionsOf } from './fields';
+import { groupFields } from './config';
 import type { ContentType, Field, FrontMatterData, SiteConfig } from './types';
 
 export interface Misfit {
@@ -24,7 +27,7 @@ const take = (value: unknown): Misfit['fix'] => ({ label: `Use ${shown(value)}`,
 
 /** Null when the value is fine, or when there is none: an empty field is something else. */
 export function misfitOf(field: Field, value: unknown, config: SiteConfig): Misfit | null {
-  if (isEmpty(value) || field.type === 'json' || field.type === 'customField') {
+  if (config.validate === false || isEmpty(value) || field.type === 'json' || field.type === 'customField') {
     return null;
   }
   const alone = Array.isArray(value) && value.length === 1 && typeof value[0] !== 'object' ? value[0] : undefined;
@@ -39,7 +42,7 @@ export function misfitOf(field: Field, value: unknown, config: SiteConfig): Misf
       if (typeof value === 'object') {
         return Array.isArray(value) ? one('This should be one text, not a list.') : { text: 'This should be a text.' };
       }
-      return typeof value === 'boolean' ? { text: 'This should be a text, and now it is a yes or no.', fix: { label: `Use the word “${value}”`, value: String(value) } } : null;
+      return typeof value === 'boolean' ? { text: 'This should be a text, and now it is a yes or no.', fix: { label: `Use the word “${value}”`, value: String(value) } } : ofFormat(field, String(value)) ?? broken(field, String(value));
     case 'number': {
       if (Array.isArray(value)) {
         return one('This should be one number, not a list.');
@@ -70,7 +73,7 @@ export function misfitOf(field: Field, value: unknown, config: SiteConfig): Misf
       }
       return parseDate(value, { format: field.dateFormat || config.dateFormat, timezone: config.timezone }) ? null : { text: `“${shown(value)}” is not a date that can be read.` };
     case 'choice':
-      return ofChoices(value, choicesOf(field, config).map((c) => c.id), !!field.multiple);
+      return ofChoices(value, field.freeform ? [] : choicesOf(field, config).map((c) => c.id), !!field.multiple);
     case 'tags':
     case 'categories':
     case 'taxonomy': {
@@ -91,7 +94,10 @@ export function misfitOf(field: Field, value: unknown, config: SiteConfig): Misf
       return { text: `${names(other)} ${other.length === 1 ? 'is' : 'are'} not in the list of this site.`, ...(near.every((v) => v !== undefined) ? { fix: { label: `Use ${near.filter((v) => !list.includes(v!)).join(', ')}`, value: Array.isArray(value) ? near : near[0] } } : {}) };
     }
     case 'list':
-      return plainObject(value) || (Array.isArray(value) && value.some((v) => v && typeof v === 'object')) ? { text: 'This should be a list of texts.' } : null;
+      if (plainObject(value) || (Array.isArray(value) && value.some((v) => v && typeof v === 'object'))) {
+        return { text: 'This should be a list of texts.' };
+      }
+      return asList(value).map((v) => ({ v, wrong: broken(field, v) })).filter(({ wrong }) => wrong).map(({ v, wrong }) => ({ text: `“${shown(v)}”: ${wrong!.text}` }))[0] ?? null;
     case 'image':
     case 'file':
       if (plainObject(value) || typeof value === 'boolean') {
@@ -102,9 +108,23 @@ export function misfitOf(field: Field, value: unknown, config: SiteConfig): Misf
       return plainObject(value) ? null : { text: 'This should be a group of fields.' };
     case 'block':
       return Array.isArray(value) && value.every(plainObject) ? null : { text: 'This should be a list of groups of fields.' };
+    case 'dataFile':
+      return [value].flat().every((v) => typeof v !== 'object' || isKeptEntry(field, v)) ? null : { text: 'This should be an entry of the data file.' };
     default:
       return null;
   }
+}
+
+/** A web address or a color that can't be one. */
+function ofFormat(field: Field, value: string): Misfit | null {
+  const wrong = field.format === 'url' ? addressProblem(value) : field.format === 'color' ? colorProblem(value) : null;
+  return wrong && { text: wrong.text, ...(wrong.meant ? { fix: take(wrong.meant) } : {}) };
+}
+
+/** The site's own rule for a text. */
+function broken(field: Field, value: string): Misfit | null {
+  const text = breaksRule(field.validation, value);
+  return text ? { text } : null;
 }
 
 function yesOrNo(value: unknown): Misfit | null {
@@ -159,7 +179,9 @@ export function fitOf(data: FrontMatterData, path: string, config: SiteConfig): 
       if (found) {
         misfits.push({ ...found, field: top ?? f.name, title });
       } else if (f.type === 'fields' && plainObject(values[f.name]) && depth < 5) {
-        look(f.fields ?? [], values[f.name] as FrontMatterData, top ?? f.name, `${title} → `, depth + 1);
+        look(groupFields(f, config), values[f.name] as FrontMatterData, top ?? f.name, `${title} → `, depth + 1);
+      } else if (f.type === 'block' && Array.isArray(values[f.name]) && depth < 5) {
+        (values[f.name] as FrontMatterData[]).forEach((block, i) => look(fieldsOfItem(f, block, config) ?? [], block, top ?? f.name, `${title} ${i + 1} → `, depth + 1));
       }
     }
   };

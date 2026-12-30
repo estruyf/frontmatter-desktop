@@ -1,6 +1,7 @@
 // The slice of the extension's settings the web editor understands. Names follow
 // vscode-front-matter's `models/PanelSettings.ts` so the two stay easy to compare.
 
+import type { TextRule } from './fieldRules';
 import type { ImageRules, NamedSize } from './imageRules';
 
 export type FieldType =
@@ -26,23 +27,37 @@ export interface Field {
   name: string;
   type: FieldType;
   choices?: Array<string | Choice>;
+  /** For `choice`: always with a box to search in. A long list has one anyway. */
+  searchable?: boolean;
+  /** For `choice`: something that is not in the list may be filled in too. Only this app reads it. */
+  freeform?: boolean;
   single?: boolean;
+  /** For a text: written with its formatting, and kept as Markdown or (also for `true`) as HTML. */
   wysiwyg?: boolean | string;
+  /** For a text: what it is, when that needs more than a box to type in. Only this app reads it. */
+  format?: 'url' | 'color';
   multiple?: boolean;
   hidden?: boolean;
   taxonomyId?: string;
   default?: unknown;
+  /** For `fields`, and for a `block` that is a list of groups with fields of its own, without a
+   *  `fieldGroup`. The extension shows such a list, but only this app can fill it in. */
   fields?: Field[];
   fieldGroup?: string | string[];
   taxonomyLimit?: number;
   singleValueAsString?: boolean;
+  /** For `slug`: `false` when it only comes from the title. The extension ignores it elsewhere. */
   editable?: boolean;
+  /** Emoji are written as `\u1F35E` in the file. Only for a field at the top of the page. */
+  encodeEmoji?: boolean;
   required?: boolean;
   isPublishDate?: boolean;
   isModifiedDate?: boolean;
   isPreviewImage?: boolean;
   /** For `image`, in pixels: what an added image is cut and made smaller to. Only this app reads it. */
   imageSize?: { width?: number; height?: number };
+  /** For a text: what it has to look like, and what to say when it doesn't. Only this app reads it. */
+  validation?: TextRule;
   dateFormat?: string;
   numberOptions?: { isDecimal?: boolean; min?: number; max?: number; step?: number };
   when?: WhenClause;
@@ -56,6 +71,10 @@ export interface Field {
   dataFileId?: string;
   dataFileKey?: string;
   dataFileValue?: string;
+  /** Other properties to keep: the page then gets a group with these and the key. */
+  dataFileAdditionalFields?: string[];
+  /** For `json`: the ids of the data types it has records of. */
+  dataType?: string | string[];
   /** For `file`. */
   fileExtensions?: string[];
   /** For `customField`: the name the site's script registered the field under. */
@@ -130,6 +149,12 @@ export interface Schema {
   default?: unknown;
   multiline?: boolean;
   format?: string;
+}
+
+/** A form that several data files, and fields, can have: `frontMatter.data.types`. */
+export interface DataType {
+  id: string;
+  schema: Schema;
 }
 
 export interface DataFile {
@@ -216,6 +241,8 @@ export interface SiteConfig {
   seo: { titleField: string; title: number; descriptionField: string; description: number };
   /** What the page check looks at: the extension's `frontMatter.contentHealth.*` settings. */
   health: { enabled: boolean; external: boolean; freshDays: number; minReadability: number };
+  /** `frontMatter.validation.enabled`: false when nothing is said about values that don't fit. */
+  validate?: boolean;
   commaSeparatedFields: string[];
   indentArrays: boolean;
   quoteStrings: boolean;
@@ -240,6 +267,7 @@ export interface SiteConfig {
   /** Whether a snippet in a text gets the extension's comments around it. Undefined: when it needs them. */
   wrapSnippets?: boolean;
   dataFiles: DataFile[];
+  dataTypes: DataType[];
   dataFolders: DataFolder[];
   scripts: Script[];
   /** The ones a page type can run for a new page, also those that are hidden. All have an id. */
