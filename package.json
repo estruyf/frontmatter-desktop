@@ -1,7 +1,7 @@
 {
   "name": "frontmatter-desktop",
   "type": "module",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "license": "MIT",
   "description": "Front Matter CMS as an app of its own: write, manage and publish the pages of a site in a folder on your computer.",

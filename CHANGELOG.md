@@ -4,6 +4,8 @@ What changed for people who use the app. The part of a version becomes the notes
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-31
+
 - When an answer to a review is not taken, such as when something was added since you opened it, the reason stays on the screen. It went away after a moment.
 
 ## [0.2.0-beta.3] - 2026-12-30
