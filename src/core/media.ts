@@ -35,16 +35,28 @@ export const fileMarkdown = (value: string, text: string) => `[${text.replace(/[
 
 export const imageMarkdown = (value: string, alt = '') => `![${alt.replace(/[[\]]/g, '')}](${value.replace(/ /g, '%20').replace(/\(/g, '%28').replace(/\)/g, '%29')})`;
 
-export function mediaFolders(images: string[], filePath: string, type: ContentType, config: SiteConfig): { folders: string[]; preferred: string } {
-  const here = dirname(filePath);
-  const bundle = !!type.pageBundle && /^_?index\./i.test(basename(filePath));
+/** The order of folders: by name, but years and months with the latest first. A folder comes before what is in it. */
+export function byFolder(a: string, b: string): number {
+  const [x, y] = [a.split('/'), b.split('/')];
+  const at = x.findIndex((name, i) => name !== y[i]);
+  if (at < 0 || y[at] === undefined) {
+    return x.length - y.length;
+  }
+  const dated = (name: string) => /^\d/.test(name);
+  return Number(dated(y[at])) - Number(dated(x[at])) || x[at].localeCompare(y[at], undefined, { numeric: true }) * (dated(x[at]) ? -1 : 1);
+}
+
+/** The folder of a page, when its images belong next to it. */
+export const bundleOf = (filePath: string, type: ContentType) => (type.pageBundle && /^_?index\./i.test(basename(filePath)) ? dirname(filePath) : undefined);
+
+/** Where an image goes that is pasted or dropped in the text. */
+export function mediaFolder(images: string[], filePath: string, type: ContentType, config: SiteConfig): string {
   const counts = new Map<string, number>();
   for (const i of images.filter((x) => isMedia(x) && isInside(config.staticFolder, x))) {
     counts.set(dirname(i), (counts.get(dirname(i)) ?? 0) + 1);
   }
   const busiest = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0];
-  const folders = [...new Set([...(bundle ? [here] : []), config.staticFolder, ...counts.keys()])];
-  return { folders: folders.sort((a, b) => a.localeCompare(b)), preferred: bundle ? here : (busiest ?? config.staticFolder) };
+  return bundleOf(filePath, type) ?? busiest ?? config.staticFolder;
 }
 
 /** The folder that holds all of these. */
@@ -97,10 +109,17 @@ export function listFolder(media: string[], folder: string, empty: string[] = []
     const path = common(inside);
     return { path, name: path.slice(folder ? folder.length + 1 : 0), count };
   });
-  // Years and months: the latest first.
-  const dated = (f: MediaFolder) => /^\d/.test(f.name);
-  folders.sort((a, b) => Number(dated(b)) - Number(dated(a)) || a.name.localeCompare(b.name, undefined, { numeric: true }) * (dated(a) ? -1 : 1));
+  folders.sort((a, b) => byFolder(a.name, b.name));
   return { folders, files };
+}
+
+export const MEDIA_ORDERS = [['modified', 'Last modified first'], ['name', 'Name, A to Z'], ['name-down', 'Name, Z to A']] as const;
+export type MediaOrder = (typeof MEDIA_ORDERS)[number][0];
+
+/** Files in the order someone asks for. Changed at the same moment, a higher number or date in the name is first. */
+export function sortMedia(paths: string[], order: MediaOrder, modified: (path: string) => number): string[] {
+  const byName = (a: string, b: string) => basename(a).localeCompare(basename(b), undefined, { numeric: true }) || a.localeCompare(b, undefined, { numeric: true });
+  return [...paths].sort((a, b) => (order === 'name' ? byName(a, b) : order === 'name-down' ? byName(b, a) : modified(b) - modified(a) || byName(b, a)));
 }
 
 /** The path of a new folder; the name may have a `/` for a folder in a folder. */

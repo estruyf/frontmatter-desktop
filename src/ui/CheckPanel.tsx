@@ -1,19 +1,27 @@
 import { AlertTriangle, CircleCheck, CircleX, Info } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
+import type { Issue } from '../core/proof';
 import type { Site } from '../core/types';
 import { checkLinks } from './api';
 import type { Finding, PageCheck } from './check';
+import type { Proof } from './proof';
 
 interface Props {
   site: Site;
   check: PageCheck | null;
   /** How the page is shown elsewhere. */
   share: { title: string; description: string; path: string; image: string | null };
+  /** Spelling, grammar and style. Null when the text is not looked at. */
+  proof: Proof | null;
+  /** Show one in the text, with what it can be instead. */
+  onIssue: (issue: Issue) => void;
   onJump: (at: NonNullable<Finding['at']>) => void;
   /** Show a field. */
   onField: (name: string) => void;
   /** Correct one. Absent when the page can't be changed. */
   onFix?: (name: string, value: unknown) => void;
+  /** Have the AI tool look at the text. */
+  review?: ReactNode;
   /** How the page and its page type differ. */
   children?: ReactNode;
 }
@@ -25,7 +33,7 @@ const TITLES = { bad: 'Needs fixing', warn: 'Worth a look', info: 'Good to know'
 type State = 'ok' | 'gone' | 'unsure';
 
 /** What could be better about the page, and how others will see it. */
-export function CheckPanel({ site, check, share, onJump, onField, onFix, children }: Props) {
+export function CheckPanel({ site, check, share, proof, onIssue, onJump, onField, onFix, review, children }: Props) {
   const [links, setLinks] = useState<Record<string, State>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -65,7 +73,7 @@ export function CheckPanel({ site, check, share, onJump, onField, onFix, childre
   return (
     <div className="stack check">
       <section className="stack" aria-label="Findings">
-        {findings.length === 0 && <p className="row"><CircleCheck size={17} className="saved" aria-hidden /> Nothing to improve was found.</p>}
+        {findings.length === 0 && !proof?.issues.length && <p className="row"><CircleCheck size={17} className="saved" aria-hidden /> Nothing to improve was found.</p>}
         {(['bad', 'warn', 'info'] as const).map((level) => {
           const group = findings.filter((f) => f.level === level);
           const Icon = ICONS[level];
@@ -85,6 +93,8 @@ export function CheckPanel({ site, check, share, onJump, onField, onFix, childre
           );
         })}
       </section>
+      <Corrections proof={proof} onIssue={onIssue} />
+      {review}
       {children}
       {(urls.length > 0) && (
         <section className="stack tight" aria-label="Links to other sites">
@@ -111,6 +121,30 @@ export function CheckPanel({ site, check, share, onJump, onField, onFix, childre
       )}
       <SharePreview site={site} {...share} />
     </div>
+  );
+}
+
+/** What there is to correct in the text itself. */
+function Corrections({ proof, onIssue }: Pick<Props, 'proof' | 'onIssue'>) {
+  const [all, setAll] = useState(false);
+  if (!proof || (proof.status === 'off' && proof.issues.length === 0)) {
+    return null;
+  }
+  const { status, issues } = proof;
+  return (
+    <section className="stack tight" aria-label="Corrections">
+      <h3>Corrections {issues.length > 0 && <span className="muted">{issues.length}</span>}</h3>
+      {status === 'other' && issues.length === 0 && <p className="hint">Spelling and grammar are only for pages in English.</p>}
+      {status === 'failed' && <p className="hint">The text could not be checked. It is tried again after your next change.</p>}
+      {status === 'ready' && issues.length === 0 && <p className="row"><CircleCheck size={17} className="saved" aria-hidden /> Nothing to correct was found.</p>}
+      <ul>
+        {(all ? issues : issues.slice(0, 20)).map((issue) => {
+          const Icon = issue.level === 'mistake' ? CircleX : Info;
+          return <li key={`${issue.from} ${issue.to} ${issue.message}`} className={issue.level === 'mistake' ? 'bad' : 'info'}><button title="Show it in the text" onClick={() => onIssue(issue)}><Icon size={16} role="img" aria-label={issue.level === 'mistake' ? 'Mistake' : 'Can be better'} /><span>{issue.message}</span></button></li>;
+        })}
+      </ul>
+      {!all && issues.length > 20 && <div><button className="button" onClick={() => setAll(true)}>Show all {issues.length}</button></div>}
+    </section>
   );
 }
 

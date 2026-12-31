@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { holdsMedia, listFolder, mediaTop, newFolder } from '../src/core/media';
+import { byFolder, holdsMedia, listFolder, mediaTop, newFolder, sortMedia } from '../src/core/media';
 import type { SiteConfig } from '../src/core/types';
 
 const config = (staticFolder: string, folders = ['src/content/blog']) => ({ staticFolder, folders: folders.map((path) => ({ title: path, path })) }) as SiteConfig;
@@ -24,6 +24,22 @@ describe('media folders', () => {
     expect(listFolder(media, 'public/uploads/2026').folders.map((f) => f.name)).toEqual(['10', '02']);
     expect(listFolder(media, '').folders).toEqual([{ path: 'public', name: 'public', count: 6 }]);
     expect(listFolder(media, 'pub')).toEqual({ files: [], folders: [] });
+  });
+
+  it('puts the latest years and months first where a folder is chosen', () => {
+    const wanted = ['static', 'static/images', 'static/social', 'static/uploads', 'static/uploads/2026', 'static/uploads/2026/12', 'static/uploads/2026/2', 'static/uploads/2010/11', 'static/uploads/2010/08', 'static/uploads/old'];
+    expect([...wanted].sort().sort(byFolder)).toEqual(wanted);
+    expect([...wanted].reverse().sort(byFolder)).toEqual(wanted);
+    expect(['b', '', 'a'].sort(byFolder)).toEqual(['', 'a', 'b']);
+  });
+
+  it('sorts by when a file changed, or by name', () => {
+    const files = ['a/2.png', 'a/10.png', 'b/1.png', 'a/Same.png'];
+    const times: Record<string, number> = { 'a/2.png': 5, 'a/10.png': 5, 'b/1.png': 9, 'a/Same.png': 1 };
+    const names = (order: Parameters<typeof sortMedia>[1]) => sortMedia(files, order, (p) => times[p]).map((p) => p.slice(2));
+    expect(names('modified')).toEqual(['1.png', '10.png', '2.png', 'Same.png']);
+    expect(names('name')).toEqual(['1.png', '2.png', '10.png', 'Same.png']);
+    expect(names('name-down')).toEqual(['Same.png', '10.png', '2.png', '1.png']);
   });
 
   it('loses no file on the way down', () => {

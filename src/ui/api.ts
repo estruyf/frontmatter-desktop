@@ -1,4 +1,5 @@
 import type { Preferences } from '../core/preferences';
+import type { Words, WordsChange } from '../core/proof';
 import type { ContentUse, Merged, ReviewDetail, ReviewList, ReviewState, Together } from '../core/review';
 import type { UpdateCommand, UpdateState } from '../core/updates';
 import { isInside } from '../core/paths';
@@ -63,6 +64,9 @@ export const getRepos = () => call<RepoList>('/api/repos');
 /** What the app needs on this computer. `quick`: only whether the programs are there. */
 export const getNeeds = (quick = false) => call<{ seen: boolean; platform: string; items: Need[] }>(`/api/local/needs${quick ? '?quick=1' : ''}`);
 export const savePreferences = (change: Partial<Preferences>) => post<Preferences>('/api/local/preferences', change);
+/** The words someone added to the dictionary, and what to be silent about. */
+export const getWords = () => call<Words>('/api/local/words');
+export const saveWords = (change: WordsChange) => post<Words>('/api/local/words', change);
 /** Null where the app does not update itself, such as in a browser. */
 export const getUpdates = () => call<{ state: UpdateState | null }>('/api/local/updates');
 export const runUpdate = (command: UpdateCommand) => post<{ state: UpdateState | null }>('/api/local/updates', { command });

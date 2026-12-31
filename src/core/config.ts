@@ -255,6 +255,8 @@ export function buildConfig(configPath: string, files: Record<string, string>, d
     scripts: scripts(array(get('custom.scripts'))),
     postScripts: scripts(array(get('custom.scripts')), true).filter((s) => s.id && s.type === 'content'),
     templatesFolder: get<boolean>('templates.enabled') === false ? '' : join(root, stripWorkspace(get<string>('templates.folder') || '.frontmatter/templates')) ?? '',
+    // Only this app reads this one.
+    defaultTemplate: typeof get('templates.default') === 'string' ? get<string>('templates.default') || undefined : undefined,
     mediaTypes: mediaTypes(array(get('media.contentTypes'))),
     imageRules: imageRules(get(IMAGE_RULES)),
     imageSizes: imageSizes(get(IMAGE_SIZES)),

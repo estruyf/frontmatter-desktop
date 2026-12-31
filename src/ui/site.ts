@@ -121,7 +121,7 @@ export function afterSave(site: Site, files: FileChange[], shas: Record<string, 
       next.pages = next.pages.filter((p) => p.path !== f.path);
       next.media = next.media.filter((p) => p.path !== f.path);
     } else if (isMedia(f.path)) {
-      next.media = put(next.media, f.path, shas[f.path]);
+      next.media = put(next.media, f.path, shas[f.path]).map((m) => (m.path === f.path ? { ...m, modified: Date.now() } : m));
     } else if (site.config.dataFiles.some((d) => d.file === f.path)) {
       next.data = put(next.data, f.path, shas[f.path]);
     } else {

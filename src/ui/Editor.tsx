@@ -2,20 +2,20 @@ import { EditorView } from '@codemirror/view';
 import { type ReactNode, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, Check, ChevronDown, CopyPlus, ExternalLink, FileCode2, FolderInput, FolderOpen, History, Languages, MoreHorizontal, MoveHorizontal, Pencil, Play, Sparkles, Trash2, Undo2 } from 'lucide-react';
 import { folderFor } from '../core/config';
-import type { Box, ImageSize } from '../core/imageRules';
+import type { ImageSize } from '../core/imageRules';
 import { createSlug, previewPath } from '../core/create';
 import { decodeEmoji } from '../core/emoji';
 import { contentTypeFor } from '../core/fields';
 import { parseFile, sameValue, updateFile } from '../core/frontmatter';
 import { type Clicked, locate } from '../core/locate';
-import { fileMarkdown, imageMarkdown, imageValue, mediaFolders, resolveImage, uploadPath } from '../core/media';
+import { fileMarkdown, imageMarkdown, bundleOf, imageValue, mediaFolder, resolveImage, uploadPath } from '../core/media';
 import { translationsOf } from '../core/move';
 import { basename, isImage, isUploadable } from '../core/paths';
 import { rebase } from '../core/rebase';
 import { scriptsFor } from '../core/scripts';
 import { type FoundSnippet, forPage } from '../core/snippetFind';
 import { ChatPanel, useAi } from './ai';
-import { Divider, paneStyle, PREVIEW, sideOf, useLayout, type View, ViewSwitch, VIEWS } from './panes';
+import { Divider, PanelToggle, paneStyle, PREVIEW, sideOf, useLayout, type View, ViewSwitch, VIEWS } from './panes';
 import { PanelView } from './extensibility';
 import { FieldSiteContext } from './MoreFields';
 import type { Field, FileChange, FrontMatterData, PageFile, Script, Site, Snippet } from '../core/types';
@@ -43,10 +43,11 @@ import { MediaDialog } from './MediaDialog';
 import { type Move, MovePage } from './PageActions';
 import { HEAD, replaceText, restore, TEXT, usePageHistory } from './pageHistory';
 import { usePreferences } from './preferences';
+import { type Proof, showIssue } from './proof';
+import { TextReview, useTextReview } from './TextReview';
 import { afterSave, combine, dataOf, filesFor, NAME_TAKEN } from './publish';
 import { asChanges, baseOf, brokenIn, type Draft, freshDraft as fresh, imageUrl, isDirty, openPage, type SetDraft, type Saved, store, stored, draftText, wholeText, withText, withHead } from './site';
 import { RawEditor } from './RawEditor';
-import { foldersKey } from './remember';
 import { SiteFrame } from './SiteFrame';
 import { MediaInsert, SnippetDialog, type UseSnippet } from './SnippetsView';
 import type { Workspace } from './workspace';
@@ -131,12 +132,17 @@ export function Editor({ site, page, draft, localSaved, setDraft, onSaved, nonce
   const [widening, setWidening] = useState(false);
   const [templating, setTemplating] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [side, setSide] = useState<'fields' | 'check' | 'chat'>('fields');
+  const [side, setTab] = useState<'fields' | 'check' | 'chat'>('fields');
   const ai = useAi();
   /** Pieces of the text that the next message in the chat is about. */
   const [quotes, setQuotes] = useState<string[]>([]);
   const panes = useRef<HTMLDivElement>(null);
   const [layout, setLayout] = useLayout();
+  /** Go to a part of the panel, which opens for it. */
+  const setSide = (next: typeof side) => {
+    setTab(next);
+    setLayout({ closed: false });
+  };
   // A site that can't run here has no view for it; the choice is kept for one that can.
   const views = VIEWS.filter((v) => v.id !== 'site' || workspace.available);
   const view = views.some((v) => v.id === layout.view) ? layout.view : 'standard';
@@ -289,6 +295,12 @@ export function Editor({ site, page, draft, localSaved, setDraft, onSaved, nonce
     }
     history.current.setMark(at);
   };
+  const [proof, setProof] = useState<Proof | null>(null);
+  const textView = () => {
+    const dom = panes.current?.querySelector<HTMLElement>('.writing .cm-editor');
+    return dom ? EditorView.findFromDOM(dom) : null;
+  };
+  const textReview = useTextReview(site, () => titleNow.current, textView);
   const auto = usePreferences().autosave === 'on' && site.canPush;
   /** The page is on its way out, so nothing of it is to be saved any more. */
   const gone = useRef(false);
@@ -390,14 +402,14 @@ export function Editor({ site, page, draft, localSaved, setDraft, onSaved, nonce
   const pending = new Map(draft.uploads.map((u) => [u.path, u.url]));
   const exists = (p: string) => shas.has(p) || pending.has(p);
   const urlOf = (p: string) => pending.get(p) ?? assetUrl(site, p, shas.get(p)!);
-  const folders = mediaFolders([...shas.keys()], path, type, config);
+  const imageFolder = mediaFolder([...shas.keys()], path, type, config);
 
   const pickedFrom = (p: string, url: string): Picked => ({ path: p, url, value: imageValue(p, path, type, config), meta: site.media.find((m) => m.path === p)?.meta });
   const mediaSnippets = config.snippets.filter((s) => s.isMediaSnippet);
 
-  const addUpload = async (given: File, folder = folders.preferred, size?: ImageSize, part?: Box): Promise<Picked> => {
+  const addUpload = async (given: File, folder = imageFolder): Promise<Picked> => {
     const known = given.name && isUploadable(given.name) ? given.name : `image.${given.type.split('/')[1]?.replace('jpeg', 'jpg')}`;
-    const file = await prepareImage(known === given.name ? given : new File([given], known, { type: given.type }), config, size, part);
+    const file = await prepareImage(known === given.name ? given : new File([given], known, { type: given.type }), config);
     const { name } = file;
     checkUpload(name, file.size);
     const base64 = await toBase64(file);
@@ -636,11 +648,13 @@ export function Editor({ site, page, draft, localSaved, setDraft, onSaved, nonce
   const here = site.local.platform === 'macos' ? 'this Mac' : 'this computer';
   const status = saving || (auto ? (dirty ? (error || clash || broken ? 'Not saved' : 'Saving…') : `Saved on ${here}`) : saved || (dirty ? (localSaved ? 'Saved on this device' : 'Unsaved changes') : ''));
   const steps = { Undo: { what: named(past.undoes), run: past.undoes && past.undo }, Redo: { what: named(past.redoes), run: past.redoes && past.redo } };
+  /** Only next to the text by itself: the other views are there for what is in the panel. */
+  const canClose = view === 'standard' && !two;
   const width = two ? 'previewSide' : sideOf(view);
   return (
     <FieldSiteContext value={fieldSite}>
     <ImagesContext value={images}>
-      <div className={`editor view-${view}${layout.wide ? ' text-wide' : ''}${two ? ' with-beside' : ''}`}>
+      <div className={`editor view-${view}${layout.wide ? ' text-wide' : ''}${two ? ' with-beside' : ''}${canClose && layout.closed ? ' panel-closed' : ''}`}>
         <div className="editor-head" ref={measureEditorHead}>
           <h1 className="visually-hidden">{title}</h1>
           <div className="grow row where">
@@ -679,6 +693,7 @@ export function Editor({ site, page, draft, localSaved, setDraft, onSaved, nonce
           {!auto && <button className="button primary" disabled={!dirty || locked || !!clash} onClick={() => void saveHere.current()}>Save</button>}
           {online === false && (auto || !dirty) && <button className={auto ? 'button primary' : 'button'} disabled={!!clash || !!broken} onClick={onPublish}>Publish this page</button>}
           {online && !dirty && <span className="state online is-online"><Check size={15} aria-hidden /> Online</span>}
+          {canClose && <PanelToggle closed={layout.closed} onToggle={() => setLayout({ closed: !layout.closed })} />}
         </div>
 
         {!site.canPush && <p className="notice">You can read this site but not change it.</p>}
@@ -713,7 +728,7 @@ export function Editor({ site, page, draft, localSaved, setDraft, onSaved, nonce
               if (!replace(wrapped ?? text)) {
                 setError(new ApiError('The text changed in the meantime, so the snippet is left as it is.', 0));
               }
-            } })} onAsk={ai.ready ? askAbout : undefined} title={share.title} onError={(m) => setError({ message: m, status: 0 } as ApiError)} />
+            } })} onAsk={ai.ready ? askAbout : undefined} title={share.title} onProof={setProof} onError={(m) => setError({ message: m, status: 0 } as ApiError)} />
           </section>
 
           <Divider key={width} panes={panes} side={layout[width]} onChange={(side) => setLayout({ [width]: side })} />
@@ -738,7 +753,12 @@ export function Editor({ site, page, draft, localSaved, setDraft, onSaved, nonce
             {panel === 'beside' && beside}
             {/* Kept while looking at the fields, so that the conversation is not lost. */}
             {ai.ready && <div className="side-body" hidden={panel !== 'chat'}><ChatPanel key={path} site={site} path={path} text={() => draftText(draft, site)} quotes={quotes} onQuotes={setQuotes} onApply={takeProposal} onChanged={() => onReload?.()} /></div>}
-            {panel === 'check' && <div className="side-body"><CheckPanel site={site} check={check} share={share} onJump={jump} onField={toField} onFix={locked || !parsed.editable ? undefined : setField}>
+            {panel === 'check' && <div className="side-body"><CheckPanel site={site} check={check} share={share} proof={proof} onIssue={(issue) => {
+              const text = textView();
+              if (text) {
+                showIssue(text, issue);
+              }
+            }} review={ai.ready && !locked && <TextReview review={textReview} />} onJump={jump} onField={toField} onFix={locked || !parsed.editable ? undefined : setField}>
               <TypeHints site={site} fit={fit} disabled={locked || !parsed.editable} usual={usualValues(fit, title, data, path, config)} onField={toField} onFill={(values) => Object.entries(values).forEach(([n, v]) => setField(n, v))} onType={(name) => setField('fmContentType', name)} onAdd={site.canPush ? () => setWidening(true) : undefined} />
               {page.sha && <LinkedFrom site={site} path={path} onOpen={onOpen} />}
             </CheckPanel></div>}
@@ -813,18 +833,15 @@ export function Editor({ site, page, draft, localSaved, setDraft, onSaved, nonce
         )}
         {choosing && (
           <MediaDialog
-            images={[...pending.keys(), ...shas.keys()].filter((p) => choosing.all || isImage(p)).map((p) => ({ path: p, url: urlOf(p) }))}
+            site={site}
             all={choosing.all}
             size={choosing.size}
-            folders={[...new Set([...folders.folders, ...stored<string[]>(foldersKey(site), [])])]}
-            preferred={folders.preferred}
+            home={bundleOf(path, type)}
+            taken={(p) => pending.has(p)}
+            onSaved={onSaved}
             onClose={() => setChoosing(null)}
-            onPick={(p) => {
-              choosing.done(pickedFrom(p, urlOf(p)));
-              setChoosing(null);
-            }}
-            onUpload={async (file, folder, part) => {
-              choosing.done(await addUpload(file, folder, choosing.size, part));
+            onPick={(p, meta) => {
+              choosing.done({ ...pickedFrom(p, urlOf(p)), meta });
               setChoosing(null);
             }}
           />

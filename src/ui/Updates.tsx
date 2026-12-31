@@ -3,7 +3,7 @@
 import { ArrowDownToLine, X } from 'lucide-react';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { ago } from '../core/ago';
-import { channelOf, isBusy, releaseUrl, type UpdateChannel, type UpdateCommand, updateMessage, type UpdateState, updateStatus } from '../core/updates';
+import { channelOf, isBusy, releaseUrl, type UpdateChannel, type UpdateCommand, updateMessage, updateShort, type UpdateState, updateStatus } from '../core/updates';
 import { getUpdates, runUpdate } from './api';
 import { prefer, usePreferences } from './preferences';
 
@@ -68,6 +68,14 @@ export function UpdateNews() {
       {released && <a className="link hint" href={releaseUrl(released)} target="_blank" rel="noreferrer">What is new</a>}
       {action && <div className="row end"><button className="button primary" onClick={() => void run(action.run)}>{action.label}</button></div>}
     </aside>
+  );
+}
+
+/** A line of the front matter on the first screen. */
+export function UpdateLine() {
+  const short = updateShort(useUpdates());
+  return short && (
+    <span role="group" aria-label="Updates">updates: <span role="status">{short.text}</span>{short.text && short.action && ', '}{short.action && <button type="button" onClick={() => void run(short.action!.run)}>{short.action.label}</button>}</span>
   );
 }
 

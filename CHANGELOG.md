@@ -4,6 +4,41 @@ What changed for people who use the app. The part of a version becomes the notes
 
 ## [Unreleased]
 
+- **Corrections while you write**, for pages in English: spelling, grammar, and what can be written better. A line under the words shows where. Point at it, click it or use the other mouse button to see what it can be instead. Click anywhere else to close it.
+  - It works on your computer, also without internet. Your text is not sent anywhere.
+  - For a typo in a short word, the word you most likely meant comes first: "of" for "fo".
+  - Add names to your own words, or ignore a correction. Code, addresses and shortcodes are left alone.
+  - The number of corrections is below the text: click it, or press F8, to go through them. With the arrows in the box you go to the next one or back. They are also listed under **Check**.
+  - Under **App preferences** you turn it off, choose American, British, Australian, Canadian or Indian English, and change your words.
+  - The app is about 20 MB larger because of it.
+- **Let AI look at your whole text**, with the AI tool you already use in the app. Under **Check** there are three buttons, and what they find is marked in the text, with a better version to click:
+  - **Proofread** finds mistakes that need the whole sentence to see. It works in any language.
+  - **Tone** says how the page comes across, and which sentences don't fit with the rest.
+  - **Sounds like AI?** points at sentences that read as if AI wrote them, says why, and offers a plainer one. It gives no score, because nobody can tell for sure from a text who wrote it.
+  - Your text goes to your AI tool only when you click one of these.
+- **More ways to rewrite with AI**: select a sentence or a paragraph and choose Rewrite, Sound more human, or another tone, such as friendly or professional.
+- **App preferences** has a menu on the left, as Site settings has. It lists every section and marks the one you are looking at.
+- **Check for updates on the first screen**, under the version of the app. When there is a new one, you download and install it from there too.
+- **Choose what a new page starts with**: under Site settings → Basics → New pages, pick one of your templates. The box for a new page then has it chosen already. This is kept in `frontMatter.templates.default`, which only this app reads.
+- **Suggestions of AI for a field** are in a box of their own, with a button to close it. When you pick a title or a description, the others go away. For tags and categories they stay, so you can pick more.
+- A shortcode with a long text, such as a quote, wraps in the text and shows its first three lines. It made the text wider than the window. Pieces of the names of its values, such as "typ" of `type`, are no longer shown.
+- **Close the panel next to the text** for more room to write, with the button at the top right of a page or with ⌥⌘B (Ctrl+Alt+B). The app remembers it. The panel opens by itself when you go to something in it, such as a field.
+- The line under the toolbar goes all the way to the panel next to the text. It stopped just before it.
+- **Tab puts an item of a list a level deeper**, and Shift+Tab brings it back. What is under the item goes with it, and numbers are counted again. It works for more items at once when you select them. To leave the text with Tab from a list, press Escape first.
+- Enter behind a link in a list or a quote starts a new line and keeps the link whole. It cut the link in two. The same goes for bold and other marked text there.
+- When you type `[words]()` and then the address between the brackets, all of it ends up in the link. After the first letter the rest came behind it. The same goes for an image and a shortcode.
+- **Insert link** lists your newest pages first. With more than 50 pages, the ones you wrote last were often not in the list until you searched for them.
+- **Media opens where you left it**: in the same folder, also after you were in a page or closed the app. The house in front of the folders brings you to the start, and so does a click on Media when it is open.
+- **Sort your media**: last modified first, or by name. Last modified is what you see at first, and the app remembers what you choose. It is also in the window to choose an image.
+- **Choosing an image for a page works like the Media screen.** You see your folders and go through them, and the next time it opens where you were.
+  - Drop an image in the window, or upload it. Then you can give it another name, fill in its details, crop it or run your own media scripts on it, before you click **Use this image**.
+  - Double-click an image to use it right away.
+  - An image you add here is in the folder of your site at once, and no longer only when you save the page.
+- After you rename an image or another file, the window says so and closes after two seconds. When you started from the menu on the file, it opened again with the new name.
+- After you switch to another branch, the window for it stays closed. It could come back when the site was read again.
+- When you move a file to another folder, the latest years and months come first in the list of folders.
+- The list of a dropdown has the look of the app, in light and dark.
+
 ## [0.2.0] - 2026-12-31
 
 - When an answer to a review is not taken, such as when something was added since you opened it, the reason stays on the screen. It went away after a moment.

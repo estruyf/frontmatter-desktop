@@ -2,6 +2,7 @@ import { frameworks } from '../core/frameworks';
 import { setAt } from '../core/jsonc';
 import { flagOf, originOf } from '../core/settings';
 import { Select, Switch, Text } from './Form';
+import { templateName } from './TemplateDialog';
 import { useTyped } from './typed';
 import { fileTypes, type PanelProps, Prefix } from './TypesEditor';
 
@@ -18,6 +19,7 @@ export function GeneralEditor({ site, info, sources, file, disabled, onEdit }: P
   };
   const text = (name: string) => (v: string) => set(name, v || undefined);
   const number = (name: string) => (v: string) => set(name, v === '' ? undefined : Number(v));
+  const start = String(get('templates.default') ?? '');
   const draft = get('content.draftField') as { name?: string; type?: string; invert?: boolean } | undefined;
   const setDraft = (change: object) => set('content.draftField', { type: 'boolean', name: 'draft', ...draft, ...change });
   const draftName = useTyped(draft?.name ?? '', String, (v) => v.trim() || 'draft', (name) => setDraft({ name }));
@@ -37,6 +39,7 @@ export function GeneralEditor({ site, info, sources, file, disabled, onEdit }: P
         <h2>New pages</h2>
         <div className="pair">
           <Select label="File type" value={String(get('content.defaultFileType') ?? '').replace(/^\./, '')} disabled={disabled} options={fileTypes(get('content.defaultFileType') as string | undefined, 'Not set: Markdown (.md)')} onChange={text('content.defaultFileType')} />
+          {(site.templates.length > 0 || !!start) && <Select label="Start with" value={start} disabled={disabled} hint="A template. Someone can still choose another one for a page." options={[['', 'An empty page'], ...[...new Set([...site.templates.map(templateName), ...(start ? [start] : [])])].map((name): [string, string] => [name, site.templates.some((t) => templateName(t) === name) ? name : `${name} (not there any more)`])]} onChange={text('templates.default')} />}
           <Prefix value={get('templates.prefix')} inherit="Not set: the date" disabled={disabled} onChange={(v) => set('templates.prefix', v)} />
         </div>
       </section>

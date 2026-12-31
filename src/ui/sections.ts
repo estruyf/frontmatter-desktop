@@ -2,7 +2,7 @@
 
 import { type RefObject, useCallback, useLayoutEffect, useRef, useState } from 'react';
 
-const headingsOf = (root: HTMLElement | null) => [...(root?.querySelectorAll<HTMLElement>('section > h2') ?? [])];
+const headingsOf = (root: HTMLElement | null) => [...(root?.querySelectorAll<HTMLElement>('section > h2, section > .row:first-child > h2') ?? [])];
 /** Where the part that can be read begins, below what stays in view at the top. */
 const topOfPage = () => parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
 
@@ -58,7 +58,7 @@ export function useSections(root: RefObject<HTMLElement | null>, on: boolean, fo
   const go = useCallback((index: number) => {
     picked.current = true;
     setInView(index);
-const section = headingsOf(root.current)[index]?.parentElement;
+const section = headingsOf(root.current)[index]?.closest('section');
     // Far away, moving there takes longer than anyone wants to watch.
     const near = !!section && Math.abs(section.getBoundingClientRect().top) < 2 * innerHeight;
     section?.scrollIntoView({ behavior: near && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'auto' });

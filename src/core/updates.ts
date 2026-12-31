@@ -73,6 +73,31 @@ export function updateMessage(state: UpdateState | null): UpdateMessage | null {
   return state.updatedTo ? { key: `updated ${state.updatedTo}`, title: `Updated to Front Matter ${state.updatedTo}`, released: state.updatedTo, seen: true } : null;
 }
 
+/** In a few words, for the first screen: how it is, and what a click does. Null when this app can not update itself. */
+export function updateShort(state: UpdateState | null): { text?: string; action?: { label: string; run: UpdateCommand } } | null {
+  switch (state?.status) {
+    case undefined:
+    case 'disabled':
+      return null;
+    case 'idle':
+      return { action: { label: 'check now', run: 'check' } };
+    case 'checking':
+      return { text: 'checking…' };
+    case 'up-to-date':
+      return { text: 'up to date', action: { label: 'check again', run: 'check' } };
+    case 'available':
+      return { text: state!.availableVersion ?? undefined, action: { label: 'download', run: 'download' } };
+    case 'downloading':
+      return { text: `downloading ${state!.percent ?? 0}%` };
+    case 'downloaded':
+      return { text: `${state!.downloadedVersion} is ready`, action: { label: 'restart', run: 'install' } };
+    case 'installing':
+      return { text: 'restarting…' };
+    case 'error':
+      return { text: 'did not work', action: { label: 'try again', run: state!.canRetry ? 'retry' : 'check' } };
+  }
+}
+
 /** One line for the preferences. */
 export function updateStatus(state: UpdateState): string {
   switch (state.status) {

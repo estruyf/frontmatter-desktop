@@ -14,6 +14,7 @@ import { servePreview, Workspace } from '../../runner/server.mjs';
 import { ConfigError, NoConfigError } from '../core/config';
 import { isMedia, isPdf, isSafePath, isWritablePath, mediaMime } from '../core/paths';
 import { type Preferences, readPreferences } from '../core/preferences';
+import { changeWords, readWords, type Words } from '../core/proof';
 import type { FileChange, Settled, SiteConfig } from '../core/types';
 import { channelOf, COMMANDS, type UpdateCommand, type UpdateState } from '../core/updates';
 import { locate } from './files';
@@ -70,7 +71,7 @@ const MAX_BODY = 60_000_000;
 const COOKIE = 'fm_local';
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml',
-  '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json', '.woff2': 'font/woff2', '.map': 'application/json', '.webmanifest': 'application/manifest+json',
+  '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json', '.woff2': 'font/woff2', '.map': 'application/json', '.webmanifest': 'application/manifest+json', '.wasm': 'application/wasm',
 };
 
 class NotFound extends Error {}
@@ -123,6 +124,21 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
     await writeFile(`${preferencesFile}.tmp`, JSON.stringify(next));
     await rename(`${preferencesFile}.tmp`, preferencesFile);
     preferences = next;
+  };
+  const wordsFile = join(dataDir, 'words.json');
+  /** One at a time, so that two changes right after each other are both kept. */
+  let words: Promise<Words> = readFile(wordsFile, 'utf8').then(JSON.parse).catch(() => null).then(readWords);
+  const keepWords = (change: (now: Words) => Words): Promise<Words> => {
+    const before = words;
+    const next = before.then(async (now) => {
+      const changed = change(now);
+      await mkdir(dataDir, { recursive: true });
+      await writeFile(`${wordsFile}.tmp`, JSON.stringify(changed));
+      await rename(`${wordsFile}.tmp`, wordsFile);
+      return changed;
+    });
+    words = next.catch(() => before);
+    return next;
   };
   // Who installs a test version wants the next one too. Kept, so that it stays that way after a release.
   if (channelOf(version) === 'beta' && !saved?.channel) {
@@ -233,7 +249,7 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
       // the internet, as they do in VS Code. Every other site gets the narrow policy.
       const id = /^local\/([\w.-]{1,100})$/.exec(url.searchParams.get('repo') ?? '')?.[1];
       const wide = id ? !!(await (await registry.get(id))?.loadsExtensions().catch(() => false)) : false;
-      const html = (await readFile(join(ui, 'index.html'), 'utf8')).replaceAll('__FM_NONCE__', nonce).replaceAll('__FM_USER__', user.replace(/[^\w.-]/g, '')).replaceAll('__FM_EXTENDED__', wide ? id! : '').replaceAll('__FM_THEME__', preferences.theme).replaceAll('__FM_SIZE__', preferences.size).replaceAll('__FM_AUTOSAVE__', preferences.autosave).replaceAll('__FM_UPDATES__', preferences.updates).replaceAll('__FM_CHANNEL__', preferences.channel).replaceAll('__FM_COUNT__', preferences.count).replaceAll('__FM_VERSION__', `Front Matter ${version || 'development'}, ${system}`.replace(/[^\w ,.-]/g, ''));
+      const html = (await readFile(join(ui, 'index.html'), 'utf8')).replaceAll('__FM_NONCE__', nonce).replaceAll('__FM_USER__', user.replace(/[^\w.-]/g, '')).replaceAll('__FM_EXTENDED__', wide ? id! : '').replaceAll('__FM_THEME__', preferences.theme).replaceAll('__FM_SIZE__', preferences.size).replaceAll('__FM_AUTOSAVE__', preferences.autosave).replaceAll('__FM_PROOF__', preferences.proof).replaceAll('__FM_STYLE__', preferences.style).replaceAll('__FM_ENGLISH__', preferences.english).replaceAll('__FM_UPDATES__', preferences.updates).replaceAll('__FM_CHANNEL__', preferences.channel).replaceAll('__FM_COUNT__', preferences.count).replaceAll('__FM_VERSION__', `Front Matter ${version || 'development'}, ${system}`.replace(/[^\w ,.-]/g, ''));
       const policy = [
         "default-src 'self'",
         wide ? "script-src 'self' https:" : "script-src 'self'",
@@ -383,6 +399,12 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
         await keepPreferences(next);
         host.prefer?.(next);
         return next;
+      }
+      case 'GET local/words':
+        return words;
+      case 'POST local/words': {
+        const { add, remove, ignore, again } = await body(req);
+        return keepWords((now) => changeWords(now, { add: text(add, 100) || undefined, remove: text(remove, 100) || undefined, ignore: text(ignore, 40) || undefined, again: again === true }));
       }
       case 'POST local/git-name': {
         const given = await body(req);

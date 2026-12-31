@@ -13,6 +13,7 @@ import { insert, insertBlocks } from './formatting';
 import { fromView, pasted, survives, toView } from './htmlText';
 import { useImages } from './images';
 import { LinkDialog } from './LinkDialog';
+import { listLevels } from './lists';
 import { formatting, highlight } from './MarkdownEditor';
 import { FieldSiteContext } from './MoreFields';
 import { NonceContext } from './nonce';
@@ -98,6 +99,7 @@ export function MarkdownField({ labelledBy, value, disabled, source, onChange }:
             { key: 'Enter', run: (v) => !v.state.readOnly && insertNewlineContinueMarkupCommand({ nonTightLists: false })(v) },
             ...markdownKeymap, ...defaultKeymap,
           ]),
+          listLevels,
           markdown({ base: markdownLanguage, addKeymap: false }),
           syntaxHighlighting(highlight),
           EditorView.lineWrapping,

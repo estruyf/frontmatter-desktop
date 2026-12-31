@@ -2,6 +2,8 @@
 // this computer for every site.
 
 import { type CSSProperties, type RefObject, useEffect, useRef, useState } from 'react';
+import { PanelRightClose, PanelRightOpen } from 'lucide-react';
+import { isMac } from './Palette';
 import { store, stored } from './site';
 
 /** What is next to the text, if anything. */
@@ -27,6 +29,8 @@ interface Layout {
   markdown: boolean;
   /** Show the front matter as it is written, instead of its fields. */
   raw: boolean;
+  /** The panel with the details is out of the way. The views with a preview always have theirs. */
+  closed: boolean;
   /** Use the whole window, instead of a column in the middle. */
   wide: boolean;
   /** Width of the panel in pixels. One for the fields, the site and the chat, so that nothing
@@ -39,7 +43,10 @@ const MIN_TEXT = 360;
 const GAP = 28;
 
 export function useLayout() {
-  const [layout, setLayout] = useState<Layout>(() => ({ view: 'standard', before: 'standard', wide: false, side: null, previewSide: null, siteSide: null, typewriter: false, markdown: false, raw: false, ...stored<Partial<Layout>>(KEY, {}) }));
+  const [layout, setLayout] = useState<Layout>(() => ({ view: 'standard', before: 'standard', closed: false, wide: false, side: null, previewSide: null, siteSide: null, typewriter: false, markdown: false, raw: false, ...stored<Partial<Layout>>(KEY, {}) }));
+  // Two changes right after each other both count.
+  const now = useRef(layout);
+  now.current = layout;
   // Every tab has a view of its own. The widths are the same in all of them, so that nothing
   // moves when going from one to the other.
   useEffect(() => {
@@ -48,7 +55,8 @@ export function useLayout() {
     return () => removeEventListener(KEY, follow);
   }, []);
   const change = (next: Partial<Layout>) => {
-    const all = { ...layout, ...next };
+    const all = { ...now.current, ...next };
+    now.current = all;
     setLayout(all);
     // Not the focus view: without the menu, a page that opens in it is a surprise.
     store(KEY, { ...all, view: all.view === 'focus' ? all.before : all.view });
@@ -127,6 +135,32 @@ export function Divider({ panes, side, onChange }: { panes: RefObject<HTMLDivEle
       }}
     />
   );
+}
+
+/** Open or close the panel next to the text. At the same place for both. */
+export function PanelToggle({ closed, onToggle }: { closed: boolean; onToggle: () => void }) {
+  const button = useRef<HTMLButtonElement>(null);
+  const latest = useRef(onToggle);
+  useEffect(() => {
+    latest.current = onToggle;
+  });
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      // By its place: together with Alt, the letter is another one.
+      if (e.code === 'KeyB' && e.altKey && !e.shiftKey && (isMac() ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.getModifierState('AltGraph')) && button.current?.checkVisibility() && !document.querySelector('dialog[open]')) {
+        e.preventDefault();
+        e.stopPropagation();
+        // What is out of sight can't keep the cursor.
+        if (document.activeElement?.closest('.panes > .fields')) {
+          button.current.focus();
+        }
+        latest.current();
+      }
+    };
+    addEventListener('keydown', onKey, true);
+    return () => removeEventListener('keydown', onKey, true);
+  }, []);
+  return <button ref={button} className="ghost panel-toggle" aria-label="Details panel" aria-expanded={!closed} title={`${closed ? 'Open the panel with the details' : 'Close the panel, for more room to write'} (${isMac() ? '⌥⌘B' : 'Ctrl+Alt+B'})`} onClick={onToggle}>{closed ? <PanelRightOpen size={18} /> : <PanelRightClose size={18} />}</button>;
 }
 
 /** Choose what is on the screen. Each view has a number as its shortcut. `onView` gets the view

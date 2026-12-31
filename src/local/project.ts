@@ -140,7 +140,7 @@ export class Project {
       local: { name: this.name, folder: this.root, platform: process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'macos' : 'linux', trusted: this.trusted, asksTrust: this.trusted ? [] : this.asksTrust, extensions: this.trusted ? await this.extensionUrls() : [] },
       config,
       pages: looked,
-      media: opened.entries.filter((e) => isSiteMedia(e.path, config)).map((e) => ({ path: e.path, sha: statSha(e), meta: meta(e.path) })),
+      media: opened.entries.filter((e) => isSiteMedia(e.path, config)).map((e) => ({ path: e.path, sha: statSha(e), meta: meta(e.path), modified: e.mtime })),
       data: dataFiles.filter((d): d is { path: string; sha: string } => !!d.sha),
       templates: templatesOf(opened.entries.map((e) => e.path), config),
       pins: (await this.pinned(config)).pins,

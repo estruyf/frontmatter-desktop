@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { cpus, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -85,10 +85,23 @@ const openLoaf = async ({ page }) => {
   await page.getByRole('button', { name: /Our country loaf/i }).first().click();
   await page.getByLabel('Title *').waitFor();
 };
+const templateOf = (path) => path.split('/').at(-1).replace(/\.md$/, '');
 const saved = ({ page }) => page.getByRole('status').filter({ hasText: /^Saved/ }).waitFor();
 const save = async (t) => {
   await t.page.getByRole('button', { name: 'Save', exact: true }).click();
   await saved(t);
+};
+/** In the window to choose an image: go to a folder, and use a file in it. */
+const pickFile = async (dialog, name, folder = /^images/) => {
+  const crumbs = dialog.getByRole('navigation', { name: 'Folder' }).getByRole('button');
+  await crumbs.first().waitFor();
+  if ((await crumbs.count()) > 1) {
+    await crumbs.first().click();
+  }
+  if (folder) {
+    await dialog.getByRole('list', { name: 'Folders' }).getByRole('button', { name: folder }).click();
+  }
+  await dialog.locator('.grid').getByRole('button', { name }).dblclick();
 };
 const append = async ({ page }, text) => {
   await page.locator('.sheet .cm-content').click();
@@ -1229,8 +1242,24 @@ const scenarios = {
     // A suggestion for the title is only in the page once it is picked.
     const title = page.locator('.field', { has: page.getByLabel('Title *') });
     await title.getByRole('button', { name: 'Suggest titles with AI' }).click();
-    await title.getByRole('group', { name: 'Suggestions' }).getByRole('button', { name: 'Hello, world.' }).click();
+    const offered = title.getByRole('group', { name: 'Suggestions' });
+    await offered.getByRole('button', { name: 'Hello, world.' }).waitFor();
+    await page.screenshot({ path: `${OUT}local-ai-suggestions.png` });
+    await offered.getByRole('button', { name: 'Close the suggestions' }).click();
+    await offered.waitFor({ state: 'detached' });
+    await title.getByRole('button', { name: 'Suggest titles with AI' }).click();
+    // There is one title, so the others go away with the pick.
+    await offered.getByRole('button', { name: 'Hello, world.' }).click();
+    await offered.waitFor({ state: 'detached' });
     assert.equal(await page.getByLabel('Title *').inputValue(), 'Hello, world.');
+    // Of tags there can be more, so the others stay.
+    await page.getByRole('button', { name: 'Suggest tags with AI' }).click();
+    const tags = page.getByRole('group', { name: 'Suggestions' });
+    await tags.getByRole('button', { name: 'Second one' }).click();
+    await tags.getByRole('button', { name: 'Second one' }).waitFor({ state: 'detached' });
+    assert.equal(await tags.getByRole('button', { name: 'Third one' }).count(), 1);
+    await tags.getByRole('button', { name: 'Close the suggestions' }).click();
+    await tags.waitFor({ state: 'detached' });
     // The chat reads the page as it is in the editor, not as it is on disk.
     await page.getByRole('group', { name: 'Side' }).getByRole('button', { name: 'Assistant' }).click();
     const chat = page.getByRole('group', { name: 'Chat' });
@@ -1371,6 +1400,69 @@ const scenarios = {
     assert.deepEqual(git(t.folder, 'log', '-2', '--format=%s').trim().split('\n'), ['Mine', 'From someone else']);
     assert.equal(read(t, LOAF), loaf);
     assert.equal(git(t.folder, 'stash', 'list').trim(), '');
+  },
+
+  async 'layout: the panel next to the text closes and opens'(t) {
+    const { page } = t;
+    await openLoaf(t);
+    const panel = page.locator('.tab-page:not([hidden]) .panes > .fields');
+    const toggle = page.getByRole('button', { name: 'Details panel' });
+    const wide = () => page.locator('.tab-page:not([hidden]) .panes > .sheet').evaluate((e) => e.getBoundingClientRect().width);
+    const at = () => toggle.evaluate((e) => Math.round(e.getBoundingClientRect().right));
+    /** How far the line under the toolbar is from what is on its right: the bar, or the end of the window. */
+    const gap = () => page.evaluate(() => {
+      const tab = document.querySelector('.tab-page:not([hidden])');
+      const divider = tab.querySelector('.divider');
+      const end = divider.checkVisibility() ? divider.getBoundingClientRect().left + 13 : tab.querySelector('.editor').getBoundingClientRect().right;
+      return Math.abs(end - tab.querySelector('.markdown-head').getBoundingClientRect().right);
+    });
+    const [before, place] = [await wide(), await at()];
+    await panel.waitFor();
+    assert.ok(await gap() < 1);
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 390, height: 800 });
+    assert.ok(await gap() < 1);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await page.setViewportSize(size);
+    await toggle.click();
+    await panel.waitFor({ state: 'hidden' });
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+    assert.ok(await wide() > before + 250);
+    assert.equal(await at(), place);
+    assert.ok(await gap() < 1);
+    await page.screenshot({ path: `${OUT}local-panel-closed.png` });
+    // A view with a preview has its panel, and after it this one is still closed.
+    await view(t, 'With preview');
+    await panel.waitFor();
+    assert.equal(await toggle.count(), 0);
+    await view(t, 'Write');
+    await panel.waitFor({ state: 'hidden' });
+    // Also after a restart.
+    await page.reload();
+    await toggle.waitFor({ timeout: 20000 });
+    assert.equal(await panel.isVisible(), false);
+    // With the keyboard, while writing: the cursor stays in the text.
+    const keys = await page.evaluate(() => /Mac/.test(navigator.platform)) ? 'Alt+Meta+KeyB' : 'Control+Alt+KeyB';
+    await page.locator('.tab-page:not([hidden]) .writing .cm-content').click();
+    await page.keyboard.press(keys);
+    await panel.waitFor();
+    assert.equal(await page.evaluate(() => !!document.activeElement.closest('.cm-content')), true);
+    await page.screenshot({ path: `${OUT}local-panel-open.png` });
+    // From a field, the cursor would be lost.
+    await panel.locator('.side-body:not([hidden]) :is(input, textarea)').first().focus();
+    await page.keyboard.press(keys);
+    await panel.waitFor({ state: 'hidden' });
+    assert.equal(await toggle.evaluate((e) => e === document.activeElement), true);
+    // An undo of a change in a field shows that field.
+    await page.keyboard.press(keys);
+    const field = panel.locator('[data-field="description"] :is(input, textarea)').first();
+    const was = await field.inputValue();
+    await field.fill('Something else');
+    await toggle.click();
+    await panel.waitFor({ state: 'hidden' });
+    await page.keyboard.press('ControlOrMeta+z');
+    await panel.waitFor();
+    assert.equal(await field.inputValue(), was);
   },
 
   async 'layout: my widths are kept, also after a restart'(t) {
@@ -1605,6 +1697,121 @@ const scenarios = {
     assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
   },
 
+  async 'usual: an address is typed between its brackets, and hidden when it is done'(t) {
+    const { page } = t;
+    await openLoaf(t);
+    const text = page.locator('.sheet .cm-content');
+    const last = async () => (await page.evaluate(() => document.querySelector('.tab-page:not([hidden]) .cm-content').cmTile.view.state.doc.toString())).split('\n').at(-1);
+    const typed = async (before, back, inside) => {
+      // Not with a click: in the middle of the text is an image, with a field in it.
+      await text.focus();
+      await page.keyboard.press('ControlOrMeta+End');
+      await page.keyboard.type(`\n${before}`);
+      for (let i = 0; i < back; i++) {
+        await page.keyboard.press('ArrowLeft');
+      }
+      await page.keyboard.type(inside);
+      return last();
+    };
+    // The brackets first, then the address in them.
+    assert.equal(await typed('[Seshboard]()', 1, 'https://example.com/a'), '[Seshboard](https://example.com/a)');
+    assert.ok((await text.innerText()).includes('[Seshboard](https://example.com/a)'), 'it can be seen while it is typed');
+    assert.equal(await page.getByRole('group', { name: 'Link', exact: true }).count(), 0);
+    await page.screenshot({ path: `${OUT}local-usual-address.png` });
+    await page.keyboard.press('Backspace');
+    await page.keyboard.type('b');
+    assert.equal(await last(), '[Seshboard](https://example.com/b)');
+    await page.keyboard.press('ArrowRight');
+    await page.waitForFunction(() => !document.querySelector('.tab-page:not([hidden]) .cm-content').innerText.includes('example.com/b'));
+    await page.keyboard.type(' and more');
+    assert.equal(await last(), '[Seshboard](https://example.com/b) and more');
+    // From the front to the end it is a link at once.
+    assert.equal(await typed('[Other](https://example.com/c)', 0, ' yes'), '[Other](https://example.com/c) yes');
+    assert.ok(!(await text.innerText()).includes('example.com/c'));
+    // The same for an image and a block of the site.
+    assert.equal(await typed('![A loaf]()', 1, '/images/loaf.svg'), '![A loaf](/images/loaf.svg)');
+    await page.keyboard.press('ArrowRight');
+    await page.locator('.sheet .cm-card img[alt="A loaf"]').waitFor();
+    assert.equal(await typed('{{<  >}}', 4, 'youtube abc'), '{{< youtube abc >}}');
+    await page.keyboard.press('End');
+    await page.locator('.cm-card', { hasText: 'youtube' }).waitFor();
+  },
+
+  async 'usual: Enter at a link or in bold keeps it whole, also in a list'(t) {
+    const { page } = t;
+    await openLoaf(t);
+    /** Press the keys with the cursor at the bar, and give what is in the text then. */
+    const press = async (given, ...keys) => {
+      await page.evaluate((text) => {
+        const { view } = document.querySelector('.tab-page:not([hidden]) .cm-content').cmTile;
+        view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text.replace('|', '') }, selection: { anchor: text.indexOf('|') } });
+        view.focus();
+      }, given);
+      for (const key of keys) {
+        await page.keyboard.press(key);
+      }
+      return page.evaluate(() => {
+        const { state } = document.querySelector('.tab-page:not([hidden]) .cm-content').cmTile.view;
+        const { head } = state.selection.main;
+        return `${state.sliceDoc(0, head)}|${state.sliceDoc(head)}`;
+      });
+    };
+    const LINK = '[Garmin key](https://example.com/a)';
+    const wrong = [];
+    for (const [given, wanted, ...keys] of [
+      ['[Garmin key|](https://example.com/a)', `${LINK}\n\n|`],
+      [`${LINK}|`, `${LINK}\n\n|`],
+      ['[Garmin key|](https://example.com/a) and more', `${LINK}\n\n| and more`],
+      ['- [Garmin key|](https://example.com/a)', `- ${LINK}\n- |`],
+      ['- One\n- [Garmin| key](https://example.com/a)', `- One\n- ${LINK}\n- |`],
+      ['1. [Garmin key|](https://example.com/a)', `1. ${LINK}\n2. |`],
+      ['> [Garmin key|](https://example.com/a)', `> ${LINK}\n> |`],
+      ['- [Garmin key|](https://example.com/a)\n- Two', `- ${LINK}\n- |\n- Two`],
+      ['- **[Garmin key|](https://example.com/a)**', `- **${LINK}**\n- |`],
+      ['- **bold|**', '- **bold**\n- |'],
+      ['- **bo|ld**', '- **bo**\n- |**ld**'],
+      ['- |[Garmin key](https://example.com/a)', `-\n- |${LINK}`],
+      // Still in the address.
+      ['[Garmin key](https://example.com/a|)', `${LINK}\n\n|`],
+      ['- [Garmin key](https://example.com/a|)', `- ${LINK}\n- |`],
+      ['[Garmin key|](https://example.com/a)', `${LINK}  \n|`, 'Shift+Enter'],
+      ['- [Garmin key|](https://example.com/a)', `- ${LINK}`.concat('  \n|'), 'Shift+Enter'],
+    ]) {
+      const got = await press(given, ...(keys.length ? keys : ['Enter']));
+      if (got !== wanted) {
+        wrong.push([given, got, wanted]);
+      }
+    }
+    assert.deepEqual(wrong, []);
+  },
+
+  async 'usual: Tab and Shift+Tab change the level in a list'(t) {
+    const { page } = t;
+    await openLoaf(t);
+    const text = () => page.evaluate(() => document.querySelector('.tab-page:not([hidden]) .cm-content').cmTile.view.state.doc.toString());
+    await page.evaluate(() => {
+      const { view } = document.querySelector('.tab-page:not([hidden]) .cm-content').cmTile;
+      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: '- One' }, selection: { anchor: 5 } });
+      view.focus();
+    });
+    // The first item has nothing to go under, and the cursor stays in the text.
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Tab');
+    await page.keyboard.type('Two');
+    assert.equal(await text(), '- One\n  - Two');
+    assert.equal(await page.locator('.tab-page:not([hidden]) .cm-item-2').count(), 1);
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.type('Three');
+    assert.equal(await text(), '- One\n  - Two\n- Three');
+    // Escape and then Tab leaves the text.
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Tab');
+    assert.equal(await text(), '- One\n  - Two\n- Three');
+    assert.equal(await page.evaluate(() => !!document.activeElement?.closest('.cm-content')), false);
+  },
+
   async 'paste: text with its looks, links and videos'(t) {
     const { page } = t;
     await openLoaf(t);
@@ -1686,6 +1893,144 @@ const scenarios = {
     assert.deepEqual([bytes.readUIntLE(24, 3) + 1, bytes.readUIntLE(27, 3) + 1], [600, 400]);
   },
 
+  async 'media: opens where it was left, and goes to the start with one click'(t) {
+    const { page } = t;
+    const crumbs = page.getByRole('navigation', { name: 'Folder' });
+    const here = async (name) => assert.equal((await crumbs.locator('[aria-current]').innerText()).trim(), name);
+    await tab(t, 'Media');
+    await page.getByRole('list', { name: 'Folders' }).getByRole('button', { name: /^images/ }).click();
+    await page.getByLabel('Search media').fill('loaf');
+    // To a page, and back.
+    await tab(t, 'Pages');
+    await openLoaf(t);
+    await tab(t, 'Media');
+    await page.getByRole('button', { name: 'loaf.svg' }).waitFor();
+    await here('images');
+    assert.equal(await page.getByLabel('Search media').inputValue(), 'loaf');
+    // One click to the start, without the search.
+    await crumbs.getByRole('button').first().click();
+    await page.getByRole('list', { name: 'Folders' }).getByRole('button', { name: /^images/ }).waitFor();
+    await here('public');
+    assert.equal(await page.getByLabel('Search media').inputValue(), '');
+    // The same with Media in the sidebar, when it is open already.
+    await page.getByRole('list', { name: 'Folders' }).getByRole('button', { name: /^images/ }).click();
+    await here('images');
+    await page.screenshot({ path: `${OUT}local-media-home.png` });
+    await tab(t, 'Media');
+    await page.getByRole('list', { name: 'Folders' }).waitFor();
+    await here('public');
+    // Also after the app was closed. A folder that is gone is not opened.
+    await page.getByRole('list', { name: 'Folders' }).getByRole('button', { name: /^videos/ }).click();
+    await here('videos');
+    await tab(t, 'Pages');
+    await page.reload();
+    await tab(t, 'Media');
+    await page.getByRole('button', { name: 'oven.mp4' }).waitFor();
+    await here('videos');
+    await tab(t, 'Pages');
+    rmSync(join(t.folder, 'public/videos'), { recursive: true });
+    await page.reload();
+    await page.locator('.pages li').first().waitFor();
+    await tab(t, 'Media');
+    await page.getByRole('list', { name: 'Folders' }).or(page.getByRole('button', { name: 'loaf.svg' })).first().waitFor();
+    assert.equal(await crumbs.getByText('videos').count(), 0);
+  },
+
+  async 'media: sorted by when it changed, and as someone chooses'(t) {
+    const { page } = t;
+    const day = (n) => new Date(Date.UTC(2026, 0, n));
+    for (const [name, n] of [['loaf.svg', 3], ['starter.svg', 1], ['morning.svg', 2]]) {
+      utimesSync(join(t.folder, 'public/images', name), day(n), day(n));
+    }
+    await page.reload();
+    await tab(t, 'Media');
+    await page.getByRole('list', { name: 'Folders' }).getByRole('button', { name: /^images/ }).click();
+    const names = async () => (await page.locator('.grid.large .tile > button:first-child').allInnerTexts()).map((s) => s.trim());
+    const order = page.getByLabel('Sort');
+    await order.waitFor();
+    assert.equal(await order.inputValue(), 'modified');
+    assert.deepEqual(await names(), ['loaf.svg', 'morning.svg', 'starter.svg']);
+    // What is added now is the first.
+    await page.locator('input[type=file]').setInputFiles({ name: 'crust.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mOsr6//DwAGgAKA0J3VgwAAAABJRU5ErkJggg==', 'base64') });
+    await page.getByRole('button', { name: 'crust.png' }).waitFor();
+    assert.deepEqual(await names(), ['crust.png', 'loaf.svg', 'morning.svg', 'starter.svg']);
+    await page.screenshot({ path: `${OUT}local-media-sort.png` });
+    await order.selectOption('Name, Z to A');
+    assert.deepEqual(await names(), ['starter.svg', 'morning.svg', 'loaf.svg', 'crust.png']);
+    // It is kept.
+    await page.reload();
+    await order.waitFor();
+    assert.equal(await order.inputValue(), 'name-down');
+  },
+
+  async 'images: chosen from the folders, or dropped in, named, described and run through a script first'(t) {
+    const { page } = t;
+    await openLoaf(t);
+    await append(t, '\n\n');
+    const window = page.getByRole('dialog', { name: 'Choose an image or another file' });
+    const open = () => page.getByRole('button', { name: 'Insert image' }).click();
+    const crumbs = window.getByRole('navigation', { name: 'Folder' });
+    await open();
+    await window.getByRole('list', { name: 'Folders' }).waitFor();
+    await page.screenshot({ path: `${OUT}local-picker-start.png` });
+    await window.getByRole('list', { name: 'Folders' }).getByRole('button', { name: /^images/ }).click();
+    await window.getByRole('button', { name: 'loaf.svg' }).waitFor();
+    // Dropped in the folder that is open.
+    const png = (await page.evaluate(() => {
+      const c = Object.assign(document.createElement('canvas'), { width: 80, height: 60 });
+      c.getContext('2d').fillRect(0, 0, 80, 60);
+      return c.toDataURL('image/png').split(',')[1];
+    }));
+    await window.locator('.list').evaluate((el, b64) => {
+      const data = new DataTransfer();
+      data.items.add(new File([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], 'IMG 0001.png', { type: 'image/png' }));
+      for (const type of ['dragover', 'drop']) {
+        el.dispatchEvent(new DragEvent(type, { dataTransfer: data, bubbles: true, cancelable: true }));
+      }
+    }, png);
+    const side = window.getByRole('complementary');
+    await side.getByRole('heading', { name: 'IMG-0001.png' }).waitFor();
+    // Another name first, then its details, and a script of the site.
+    await side.getByRole('button', { name: 'Rename' }).click();
+    const rename = page.getByRole('dialog', { name: /^Rename/ });
+    await rename.getByLabel('Name').fill('our-oven');
+    await rename.getByRole('button', { name: 'Rename' }).click();
+    await side.getByRole('heading', { name: 'our-oven.png' }).waitFor();
+    await side.getByRole('button', { name: 'Copy image' }).click();
+    await window.getByRole('button', { name: 'our-oven-copy.png' }).waitFor();
+    assert.ok(existsSync(join(t.folder, 'public/images/our-oven-copy.png')));
+    const script = page.getByRole('dialog', { name: 'Copy image' });
+    await script.getByRole('button', { name: 'Keep' }).click();
+    await script.waitFor({ state: 'detached' });
+    await side.getByLabel('What is in the picture?').fill('The oven in the morning');
+    await page.screenshot({ path: `${OUT}local-picker.png` });
+    // The main button does not cover the field, and it all fits in a small window.
+    const [field, main] = [await side.getByLabel('What is in the picture?').boundingBox(), await side.getByRole('button', { name: 'Use this image' }).boundingBox()];
+    assert.ok(field.y >= main.y + main.height || field.y + field.height <= main.y, 'the field can be seen');
+    await page.setViewportSize({ width: 800, height: 700 });
+    await page.screenshot({ path: `${OUT}local-picker-small.png` });
+    assert.ok(await window.evaluate((d) => d.scrollWidth <= d.clientWidth), 'it fits');
+    await page.setViewportSize({ width: 1360, height: 860 });
+    // The details are saved with it, and are in the page.
+    await side.getByRole('button', { name: 'Use this image' }).click();
+    await window.waitFor({ state: 'detached' });
+    const add = page.getByRole('dialog');
+    await page.screenshot({ path: `${OUT}local-picker-after.png` });
+    await add.getByRole('button', { name: 'Plain image' }).click();
+    await add.getByRole('button', { name: 'Insert', exact: true }).click();
+    await page.locator('.sheet .cm-content').getByText('![The oven in the morning](/images/our-oven.png)').waitFor();
+    // The next time it opens in the same folder. Escape closes the details first, and then the window.
+    await open();
+    await crumbs.getByRole('button', { name: 'images' }).waitFor();
+    await window.getByRole('button', { name: 'loaf.svg' }).click();
+    await side.waitFor();
+    await page.keyboard.press('Escape');
+    await side.waitFor({ state: 'detached' });
+    assert.equal(await window.count(), 1);
+    await page.keyboard.press('Escape');
+    await window.waitFor({ state: 'detached' });
+  },
+
   async 'images: a field with its own size, and the writer chooses the part to keep'(t) {
     const { page } = t;
     await tab(t, 'Site settings');
@@ -1713,6 +2058,7 @@ const scenarios = {
     const file = () => join('public', /cover: (\S+)/.exec(read(t, LOAF))[1]);
     const choose = page.getByRole('dialog', { name: 'Choose an image' });
     const cut = page.getByRole('dialog', { name: 'Choose the part to keep' });
+    const takeIt = () => choose.getByRole('button', { name: 'Use this image' }).click();
     const add = async (given) => {
       await page.getByRole('button', { name: 'Replace' }).click();
       await choose.getByText('This field asks for 1200 × 630.').waitFor();
@@ -1737,6 +2083,7 @@ const scenarios = {
       await page.keyboard.press('ArrowUp');
     }
     await cut.getByRole('button', { name: 'Use this part' }).click();
+    await takeIt();
     await figure('tall.png').waitFor();
     await save(t);
     assert.deepEqual(size(file()), [1200, 630]);
@@ -1753,6 +2100,7 @@ const scenarios = {
 
     // In the right shape there is nothing to ask.
     await add(await picture('same.png', 2400, 1260));
+    await takeIt();
     await figure('same.png').waitFor();
     await save(t);
     assert.deepEqual(size(file()), [1200, 630]);
@@ -1761,6 +2109,7 @@ const scenarios = {
     await add(await picture('small.png', 600, 600));
     await cut.getByText('600 × 315: this part is too small for 1200 × 630, and an image is not made larger.').waitFor();
     await cut.getByRole('button', { name: 'Use this part' }).click();
+    await takeIt();
     await page.getByText('This image is 600 × 315. This field asks for 1200 × 630.').waitFor();
     await page.screenshot({ path: `${OUT}local-field-size-note.png` });
     await save(t);
@@ -2520,7 +2869,7 @@ const scenarios = {
     await form.getByLabel('Seats').fill('12');
     await form.getByLabel('Day').fill('2027-03-04');
     await form.getByRole('button', { name: 'Choose…' }).click();
-    await page.getByRole('dialog').locator('.grid button').first().click();
+    await pickFile(page.getByRole('dialog', { name: 'Choose an image' }), /loaf\.svg/);
     assert.match(await form.getByLabel('Photo').inputValue(), /^\/.+\.(png|jpg|webp|svg)$/);
     await form.getByRole('button', { name: 'Add to Speakers' }).click();
     await form.getByRole('group', { name: 'Speakers 1' }).getByLabel('Name').fill('Ada');
@@ -2807,6 +3156,24 @@ const scenarios = {
     assert.match(read(t, LOAF), /"value":"Our loaf"\}\]\} -->\n!\[\]\(\/images\/loaf\.svg\)\n\*Our loaf\*\n<!-- FM:Snippet:End -->\n$/);
   },
 
+  async 'text: a shortcode with a long text wraps, and shows only its values'(t) {
+    const { page } = t;
+    const long = 'Read more on: [How we built an oven that knows when the bread is done, with a thermometer and some patience](https://example.com/how-we-built-an-oven-that-knows-when-the-bread-is-done), and what we would do in another way the next time we make one';
+    writeFileSync(join(t.folder, LOAF), `${read(t, LOAF).trimEnd()}\n\n{{< blockquote type="info" text="${long}" >}}\n\nWith {{< badge kind=new size = 12 label="${long}" >}} in a line.\n`);
+    await openLoaf(t);
+    await page.getByRole('button', { name: 'Markdown', exact: true }).click();
+    const card = page.locator('.cm-card', { hasText: 'blockquote' });
+    await card.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${OUT}local-shortcode-long.png` });
+    assert.equal(await card.locator('.cm-card-about').innerText(), `info · ${long}`);
+    assert.equal(await page.locator('.cm-card', { hasText: 'badge' }).locator('.cm-card-about').innerText(), `new · 12 · ${long}`);
+    assert.ok((await card.locator('.cm-card-about').boundingBox()).height > 35, 'more than one line');
+    for (const width of [1360, 940, 390]) {
+      await page.setViewportSize({ width, height: 860 });
+      assert.ok(await page.locator('.sheet .cm-scroller').evaluate((e) => e.scrollWidth <= e.clientWidth), `the text fits at ${width}`);
+    }
+  },
+
   async 'fill in snippets: the text shows what goes where, and an image can be chosen'(t) {
     const { page, context } = t;
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
@@ -2825,7 +3192,7 @@ const scenarios = {
     await page.keyboard.type('Our loaf');
     assert.equal(await result.locator('.filled.now').innerText(), 'Our loaf');
     await dialog.getByRole('button', { name: 'Choose…' }).click();
-    await page.getByRole('dialog', { name: 'Choose an image or another file' }).getByRole('button', { name: /loaf\.svg/ }).click();
+    await pickFile(page.getByRole('dialog', { name: 'Choose an image or another file' }), /loaf\.svg/);
     await result.getByText('/images/loaf.svg').waitFor();
     assert.equal(await dialog.getByText(/^Still empty/).count(), 0);
     await page.screenshot({ path: `${OUT}snippet-fill-done.png` });
@@ -3063,6 +3430,57 @@ const scenarios = {
     assert.ok(!existsSync(join(t.folder, '.frontmatter/templates/Our-recipe.md')));
   },
 
+  async 'templates: the one a new page starts with is a setting'(t) {
+    const { page } = t;
+    await tab(t, 'Site settings');
+    const start = page.getByRole('region', { name: 'New pages' }).getByLabel('Start with', { exact: true });
+    // The list is part of the page, so it looks like the rest and can be used with a pointer.
+    await start.click();
+    await page.waitForTimeout(200);
+    await page.screenshot({ path: `${OUT}local-template-default.png` });
+    await start.getByRole('option', { name: 'Post' }).click();
+    assert.equal(await start.inputValue(), 'Post');
+    await page.getByRole('button', { name: 'Save…' }).click();
+    await page.getByRole('dialog', { name: 'Save the settings' }).getByRole('button', { name: 'Save', exact: true }).click();
+    await page.getByRole('region', { name: 'Unsaved settings' }).waitFor({ state: 'detached' });
+    assert.equal(parseJsonc(read(t, 'frontmatter.json'))['frontMatter.templates.default'], 'Post');
+    await page.getByRole('button', { name: 'New page' }).first().click();
+    const fresh = page.getByRole('dialog', { name: 'New page' });
+    await fresh.getByText(/A copy of this template, of the type “post”/).waitFor();
+    const from = fresh.getByLabel('Start with');
+    assert.equal(templateOf(await from.inputValue()), 'Post');
+    await from.click();
+    await page.waitForTimeout(200);
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.screenshot({ path: `${OUT}local-template-default-new.png` });
+    await page.emulateMedia({ colorScheme: 'light' });
+    // Escape is about the list, and not about the box it is in.
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(200);
+    await fresh.getByLabel('What is it called?').fill('Spelt loaf');
+    await fresh.getByRole('button', { name: 'Start writing' }).click();
+    await page.getByLabel('Title *').waitFor();
+    await page.locator('.cm-content').getByText('From the template.').waitFor();
+    // Another kind of page, or another choice, goes before it.
+    await page.getByRole('button', { name: 'New page' }).first().click();
+    await fresh.getByText(/A copy of this template/).waitFor();
+    const place = (name) => fresh.getByRole('group', { name: 'Where does it go?' }).getByRole('radio', { name, exact: true }).check();
+    const kind = (name) => fresh.getByRole('group', { name: 'What kind of page is it?' }).getByRole('radio', { name, exact: true });
+    // Only recipes go there, and the template is a post.
+    await place('Recipes');
+    await fresh.getByText(/A copy of this template/).waitFor({ state: 'detached' });
+    assert.equal(await from.inputValue(), '');
+    await place('Pages');
+    await fresh.getByText(/A copy of this template/).waitFor();
+    assert.ok(await kind('post').isChecked());
+    await kind('recipe').check();
+    assert.ok(await kind('recipe').isChecked());
+    assert.equal(await from.inputValue(), '');
+    // And who wants the template after all can choose it.
+    await from.selectOption({ label: 'Post' });
+    await fresh.getByText(/A copy of this template, of the type “post”/).waitFor();
+  },
+
   async 'new page: inside another one, and a script runs after it is made'(t) {
     const { page } = t;
     await tab(t, 'Site settings');
@@ -3148,8 +3566,10 @@ const scenarios = {
     await dialog.getByRole('checkbox', { name: /Author/ }).uncheck();
     await dialog.getByRole('button', { name: 'Add', exact: true }).click();
     await dialog.waitFor({ state: 'detached' });
-    await page.getByLabel('Weight').waitFor();
-    assert.equal(await page.getByLabel('Weight').inputValue(), '900');
+    // Not by its label only: the window that goes away has a checkbox for it.
+    const weight = page.getByRole('spinbutton', { name: 'Weight' });
+    await weight.waitFor();
+    assert.equal(await weight.inputValue(), '900');
     await page.getByText(/left as is: author\./).waitFor();
     const settings = read(t, 'frontmatter.json');
     assert.match(settings, /"name": "weight", "type": "number"/);
@@ -3332,7 +3752,7 @@ const scenarios = {
     await page.getByText(/is saved\. It is under/).waitFor();
     assert.match(read(t, 'frontmatter.json'), /\[\[&?takenBy\]\]/);
     await tab(t, 'Media');
-    await openMedia(t, /^images/);
+    await page.getByRole('navigation', { name: 'Folder' }).getByRole('button', { name: 'images' }).waitFor();
     await page.getByRole('button', { name: 'loaf.svg' }).click();
     await side.getByRole('button', { name: 'Copy as snippet' }).click();
     await page.getByRole('dialog').locator('pre').getByText(/by Ann/).waitFor();
@@ -3402,8 +3822,9 @@ const scenarios = {
     await append(t, '\n\n');
     await page.getByRole('button', { name: 'Insert image' }).click();
     const dialog = page.getByRole('dialog');
-    await dialog.getByLabel('Search files').fill('price');
+    await dialog.getByLabel('Search media').fill('price');
     await dialog.getByRole('button', { name: 'Price-list.pdf' }).click();
+    await dialog.getByRole('button', { name: 'Use this PDF' }).click();
     const add = page.getByRole('dialog', { name: 'Add this PDF' });
     await add.getByLabel('Text of the link').fill('Our prices');
     await add.getByRole('button', { name: 'Insert' }).click();
@@ -3414,12 +3835,13 @@ const scenarios = {
     await side.getByRole('button', { name: 'Rename' }).click();
     await page.getByRole('dialog').getByLabel('Name').fill('prices');
     await page.getByRole('dialog').getByRole('button', { name: 'Rename' }).click();
-    await page.getByText('It is now prices.pdf. Updated in 1 file.').waitFor();
+    await page.getByRole('dialog').getByText('It is now prices.pdf. Updated in 1 file.').waitFor();
     assert.match(read(t, LOAF), /\(\/prices\.pdf\)/);
     // The field for an image still offers only images.
     await tab(t, 'Pages');
     await openLoaf(t);
     await page.getByRole('button', { name: 'Choose image' }).or(page.getByRole('button', { name: 'Replace' })).first().click();
+    await page.getByRole('dialog').getByRole('list', { name: 'Folders' }).waitFor();
     assert.equal(await page.getByRole('dialog').getByRole('button', { name: /prices\.pdf|talk\.mp3/ }).count(), 0);
   },
 
@@ -3564,6 +3986,31 @@ const scenarios = {
     await part(t, 'Folders');
     await all.waitFor({ state: 'detached' });
     assert.equal(await page.getByRole('list', { name: /^Sections of/ }).count(), 0);
+  },
+
+  async 'app settings: a menu with every section, and the one in view'(t) {
+    const { page } = t;
+    await page.keyboard.press('ControlOrMeta+,');
+    const menu = page.getByRole('navigation', { name: 'Part of the preferences' });
+    const now = (name) => menu.locator('[aria-current="location"]').filter({ hasText: name }).waitFor();
+    await now('Colors');
+    // The updates are only there in the window itself.
+    const names = ['Colors', 'Text size', 'Saving', 'Corrections', 'My words', 'Your sites', 'Updates', 'This computer', 'Usage count'];
+    assert.deepEqual((await menu.getByRole('button').allInnerTexts()).map((n) => n.trim()), names);
+    assert.deepEqual(await menu.getByRole('group').evaluateAll((all) => all.map((g) => g.getAttribute('aria-label'))), ['Appearance', 'Writing', 'The app']);
+    await page.screenshot({ path: `${OUT}local-app-settings-menu.png` });
+    for (const name of ['Updates', 'Usage count', 'Corrections', 'This computer', 'Colors']) {
+      await menu.getByRole('button', { name }).click();
+      await page.waitForTimeout(700);
+      await now(name);
+      assert.ok(await page.locator('.settings-panel').getByRole('heading', { level: 2, name }).evaluate((h) => { const { top, bottom } = h.getBoundingClientRect(); return top > 60 && bottom < innerHeight; }), `${name} is in view`);
+    }
+    // Without corrections there are no words for them.
+    await page.getByLabel(/Look at spelling and grammar/).uncheck();
+    await menu.getByRole('button', { name: 'My words' }).waitFor({ state: 'detached' });
+    await page.setViewportSize({ width: 480, height: 800 });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'it fits');
+    await page.screenshot({ path: `${OUT}local-app-settings-menu-480.png` });
   },
 
   async 'pull request: no is remembered here, and the setting turns it on'(t) {
@@ -4153,6 +4600,21 @@ const scenarios = {
     const rename = page.getByRole('dialog', { name: 'Rename second.jpg' });
     await rename.getByRole('button', { name: 'Cancel' }).click();
     await rename.waitFor({ state: 'detached' });
+    // It says that it is done, and goes away by itself. It came back with the new name.
+    await choose('second.jpg', 'Rename…');
+    await rename.getByLabel('Name').fill('other');
+    await rename.getByRole('button', { name: 'Rename' }).click();
+    await rename.getByText('It is now other.jpg.').waitFor();
+    await page.screenshot({ path: `${OUT}local-renamed.png` });
+    await rename.waitFor({ state: 'detached', timeout: 4000 });
+    assert.equal(await page.getByRole('dialog').count(), 0);
+    // Or sooner, with its button.
+    await choose('other.jpg', 'Rename…');
+    const back = page.getByRole('dialog', { name: 'Rename other.jpg' });
+    await back.getByLabel('Name').fill('second');
+    await back.getByRole('button', { name: 'Rename' }).click();
+    await back.getByRole('button', { name: 'Close' }).click();
+    await back.waitFor({ state: 'detached', timeout: 1000 });
     await choose('second.jpg', 'Delete…');
     await page.getByRole('dialog', { name: 'Delete second.jpg?' }).getByRole('button', { name: 'Delete' }).click();
     await page.getByRole('button', { name: 'second.jpg' }).waitFor({ state: 'detached' });
@@ -4739,7 +5201,7 @@ const scenarios = {
     assert.equal(await color(), DARK, 'as the computer is');
     await page.emulateMedia({ colorScheme: 'light' });
     await page.keyboard.press('ControlOrMeta+,');
-    const panel = page.getByRole('region', { name: 'App', exact: true });
+    const panel = page.locator('.settings-panel');
     assert.ok(await panel.getByRole('radio', { name: 'Same as this computer' }).isChecked());
     await panel.getByRole('radio', { name: 'Dark' }).check();
     assert.equal(await color(), DARK);
@@ -4754,7 +5216,7 @@ const scenarios = {
     for (let i = 0; i < 50 && !(existsSync(join(t.dataDir, 'preferences.json')) && kept().size === 'larger'); i++) {
       await page.waitForTimeout(50);
     }
-    assert.deepEqual(kept(), { autosave: 'off', theme: 'dark', size: 'larger', updates: 'on', channel: 'stable', count: 'off' });
+    assert.deepEqual(kept(), { autosave: 'off', theme: 'dark', size: 'larger', proof: 'on', style: 'on', english: 'american', updates: 'on', channel: 'stable', count: 'off' });
     assert.match(await (await page.request.get(`${t.app.origin}/app`)).text(), /data-theme="dark" data-size="larger"/);
     await page.reload();
     assert.equal(await color(), DARK);
@@ -4769,7 +5231,7 @@ const scenarios = {
     assert.equal(await page.locator('.cm-scroller').evaluate((s) => getComputedStyle(s).fontSize), '22px');
     // Nothing that is not a choice gets in the page.
     await page.evaluate(() => fetch('/api/local/preferences', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ theme: '"><script>', size: 7 }) }));
-    assert.deepEqual(kept(), { autosave: 'off', theme: 'light', size: 'larger', updates: 'on', channel: 'stable', count: 'off' });
+    assert.deepEqual(kept(), { autosave: 'off', theme: 'light', size: 'larger', proof: 'on', style: 'on', english: 'american', updates: 'on', channel: 'stable', count: 'off' });
     // The first screen has it too.
     await page.goto(`${t.app.origin}/app`);
     await page.getByRole('button', { name: 'App preferences' }).click();
@@ -4840,6 +5302,44 @@ const scenarios = {
     await panel.getByLabel('Versions').selectOption('stable');
     await panel.getByText('It stays until a newer version is released.').waitFor();
     assert.equal(await page.evaluate(() => fetch('/api/local/updates', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"command":"other"}' }).then((r) => r.status)), 400);
+  },
+
+  async 'app update: from the first screen'(t) {
+    const { page, updates } = t;
+    const tell = (change) => (Object.assign(updates.now, change), page.evaluate(() => window.frontMatterUpdates()));
+    await page.goto(`${t.app.origin}/app`);
+    const line = page.locator('.masthead').getByRole('group', { name: 'Updates' });
+    const click = (name) => line.getByRole('button', { name, exact: true }).click();
+    await click('check now');
+    await tell({ status: 'checking' });
+    await line.getByText('checking…').waitFor();
+    assert.equal(await line.getByRole('button').count(), 0);
+    await tell({ status: 'up-to-date' });
+    await line.getByRole('button', { name: 'check again' }).waitFor();
+    assert.equal(await line.innerText(), 'updates: up to date, check again');
+    await page.screenshot({ path: `${OUT}local-update-start.png` });
+    // This side moves the window, but not where the button is.
+    assert.deepEqual(await page.evaluate(() => {
+      document.documentElement.classList.add('titlebar');
+      return ['.masthead', '.masthead button'].map((s) => getComputedStyle(document.querySelector(s)).getPropertyValue('-webkit-app-region'));
+    }), ['drag', 'no-drag']);
+    await page.evaluate(() => document.documentElement.classList.remove('titlebar'));
+    await click('check again');
+    await tell({ status: 'error', error: 'No connection', canRetry: true });
+    await click('try again');
+    await tell({ status: 'available', availableVersion: '0.3.0', error: null, canRetry: false });
+    await click('download');
+    await tell({ status: 'downloading', percent: 40 });
+    await line.getByText('downloading 40%').waitFor();
+    await tell({ status: 'downloaded', downloadedVersion: '0.3.0' });
+    await page.setViewportSize({ width: 480, height: 760 });
+    assert.ok(await page.evaluate(() => { const [side, meta] = ['.masthead', '.masthead-meta'].map((s) => document.querySelector(s).getBoundingClientRect()); return meta.top >= side.top && meta.bottom <= side.bottom && document.documentElement.scrollWidth <= innerWidth; }), 'it fits');
+    await page.screenshot({ path: `${OUT}local-update-start-480.png` });
+    await click('restart');
+    assert.deepEqual(updates.commands, ['check', 'check', 'retry', 'download', 'install']);
+    // An app that can not update itself has nothing to say here.
+    await tell({ status: 'disabled' });
+    await line.waitFor({ state: 'detached' });
   },
 
   async 'feedback: a problem or an idea, to send on GitHub'(t) {
@@ -5356,6 +5856,11 @@ const scenarios = {
 };
 
 const options = {
+  'templates: the one a new page starts with is a setting': { patch: (text) => text
+    .replace('"path": "[[workspace]]/content/pages" },', '"path": "[[workspace]]/content/pages", "contentTypes": ["post", "recipe"] },\n    { "title": "Recipes", "path": "[[workspace]]/content/recipes", "contentTypes": ["recipe"] },')
+    .replace('"frontMatter.taxonomy.contentTypes": [', '"frontMatter.taxonomy.contentTypes": [\n    { "name": "recipe", "fields": [{ "title": "Title", "name": "title", "type": "string" }] },'), more: { '.frontmatter/templates/Post.md': '---\ntitle: "{{title}}"\nfmContentType: post\n---\n\nFrom the template.\n', '.frontmatter/templates/Session.md': '---\ntitle: "{{title}}"\n---\n' } },
+  'app update: from the first screen': { updates: true },
+  'app settings: a menu with every section, and the one in view': { updates: true },
   ...editingOptions,
   ...easierOptions,
   ...fieldsOptions,
@@ -5548,6 +6053,9 @@ options["list: the site's own filters"] = {
   patch: (text) => JSON.stringify({ ...parseJsonc(text, [], { allowTrailingComma: true }), 'frontMatter.content.filters': ['contentFolders', { title: 'Content Type', name: 'fmContentType' }, { title: 'Featured', name: 'featured' }] }, null, 2),
 };
 options['usual: starts without Markdown marks, and remembers when someone wants them'] = { usual: true };
+options['usual: an address is typed between its brackets, and hidden when it is done'] = { usual: true };
+options['usual: Enter at a link or in bold keeps it whole, also in a list'] = { usual: true };
+options['usual: Tab and Shift+Tab change the level in a list'] = { usual: true };
 options['blocks: dragged to another place, with names people read'] = {
   patch: (text) => {
     const config = parseJsonc(text, [], { allowTrailingComma: true });

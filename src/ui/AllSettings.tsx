@@ -31,6 +31,7 @@ const OWN: Record<string, string> = {
 /** Settings the VS Code extension does not have, and where they are changed. */
 const ONLY_HERE: Record<string, string> = {
   'frontMatter.git.review': 'Reviews',
+  'frontMatter.templates.default': 'Basics',
   [`frontMatter.${IMAGE_RULES}`]: 'Images',
   [`frontMatter.${IMAGE_SIZES}`]: 'Images',
   [`frontMatter.${CARD.scripts}`]: 'Cards',

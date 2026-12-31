@@ -103,6 +103,26 @@ try {
     }
     return null;
   });
+  // In English the app does it itself.
+  const recieve = page.locator('.cm-proof').filter({ hasText: 'recieve' });
+  await recieve.waitFor({ timeout: 15000 });
+  const own = await menu(await word());
+  assert.ok(own.includes('receive') && own.includes('Add to my words') && own.includes('Ignore this correction') && !own.includes('Add to dictionary'), own.join(', '));
+  await app.evaluate(() => globalThis.menu.items.find((m) => m.label === 'receive').click());
+  await page.locator('.cm-content').getByText('Every morning I receive the mail.').waitFor({ timeout: 5000 });
+  // The page takes note of a change when it is drawn, which is sooner than a hand can undo it.
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  // Turned off, the computer does.
+  await page.keyboard.press('ControlOrMeta+Z');
+  await page.locator('.cm-content').getByText('Every morning I recieve the mail.').waitFor({ timeout: 5000 });
+  await page.evaluate(() => fetch('/api/local/preferences', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"proof":"off"}' }));
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByRole('status').filter({ hasText: /^Saved/ }).waitFor();
+  await page.reload();
+  await page.locator('.cm-content').getByText('Every morning I recieve the mail.').waitFor({ timeout: 15000 });
+  await page.locator('.cm-content').click();
+  await page.keyboard.press('ControlOrMeta+End');
+  await page.keyboard.type('So. ');
   // Spelling is checked when the typing stops, as it has by the time a hand is at the mouse.
   await new Promise((r) => setTimeout(r, 1500));
   const items = await menu(await word());

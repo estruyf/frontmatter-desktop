@@ -68,6 +68,7 @@ function FieldRow(props: RowProps) {
       <Suggest
         site={at.site}
         what={what}
+        many={kind !== 'title' && kind !== 'description'}
         own={buttons}
         disabled={disabled}
         onPick={onPick}

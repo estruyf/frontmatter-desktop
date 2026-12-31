@@ -24,6 +24,7 @@ import { MediaTypesEditor } from './MediaTypesEditor';
 import { PickContext } from './pick';
 import { ScriptsEditor } from './ScriptsEditor';
 import { ReviewSettings } from './ReviewSettings';
+import { APP_PARTS } from './AppSettings';
 import { useSections } from './sections';
 import { type Elsewhere, type PanelProps, TypesEditor } from './TypesEditor';
 
@@ -89,7 +90,7 @@ export function SettingsView({ site, open, setOpen, panel: wanted, onPanel, onSa
   const shown = PANELS.find((p) => p.id === wanted) ?? PANELS[0];
   const panel = shown.id;
   const asJson = panel === 'json';
-  /** A screen of its own, without the list of all settings next to it. */
+  /** A screen of its own, with its own list next to it. */
   const alone = panel === 'app';
   /** The form to go back to from the JSON, which begins at the same setting. */
   const [form, setForm] = useState('general');
@@ -103,7 +104,7 @@ export function SettingsView({ site, open, setOpen, panel: wanted, onPanel, onSa
   const notice = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const nav = useRef<HTMLElement>(null);
-  const sections = useSections(body, !!open && LONG.includes(panel), panel);
+  const sections = useSections(body, !!open && (alone || LONG.includes(panel)), panel);
   // A long list scrolls by itself, so that the one in view is in the list too.
   useEffect(() => {
     const [list, item] = [nav.current, nav.current?.querySelector<HTMLElement>('[aria-current="location"]')];
@@ -274,7 +275,18 @@ export function SettingsView({ site, open, setOpen, panel: wanted, onPanel, onSa
         </>,
       )}
       {!site.canPush && <p className="notice">You can look, but not change anything: you have no write access to this folder.</p>}
-      <div className={alone ? 'settings-body alone' : 'settings-body'}>
+      <div className="settings-body">
+        {alone && <nav ref={nav} className="settings-nav" aria-label="Part of the preferences">
+          {APP_PARTS.map(({ group, parts }) => (
+            <div key={group} role="group" aria-label={group}>
+              <p>{group}</p>
+              {parts.map(([name, Icon]) => {
+                const at = sections.names.indexOf(name);
+                return at >= 0 && <button key={name} aria-current={at === sections.inView ? 'location' : undefined} onClick={() => sections.go(at)}><Icon size={16} aria-hidden /> {name}</button>;
+              })}
+            </div>
+          ))}
+        </nav>}
         {!alone && <nav ref={nav} className="settings-nav" aria-label="Part of the settings">
           {[...new Set(PANELS.filter((p) => p.group).map((p) => p.group))].map((group) => (
             <div key={group} role="group" aria-label={group}>

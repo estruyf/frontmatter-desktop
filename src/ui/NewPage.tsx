@@ -59,23 +59,29 @@ export function NewPage({ site, paths, folder: wanted, language: spoken, workspa
   const languages = all.filter((f) => f.source !== undefined && f.source === folders[folderIndex]?.source).sort((a, b) => Number(!!a.translation) - Number(!!b.translation));
   const folder = languages.find((f) => f.language === language) ?? folders[folderIndex];
   const types = folder ? typesFor(folder, config, true) : [];
-  /** The template it starts with, once that is read. */
-  const [from, setFrom] = useState('');
+  /** The template someone chose. Null: the usual one of the site. */
+  const [picked, setFrom] = useState<string | null>(null);
+  const usual = site.templates.find((t) => templateName(t) === config.defaultTemplate) ?? '';
+  const asked = picked ?? usual;
+  /** The template, once it is read. */
   const [read, setRead] = useState<{ path: string; sha: string; text: string } | null>(null);
   useEffect(() => {
-    if (!from) {
+    if (!asked) {
       return;
     }
     let current = true;
     setError('');
-    getPage(site, from).then((p) => current && setRead({ path: from, sha: p.sha, text: p.text }), (e: Error) => current && (setFrom(''), setError(e.message)));
+    getPage(site, asked).then((p) => current && setRead({ path: asked, sha: p.sha, text: p.text }), (e: Error) => current && (setFrom(''), setError(e.message)));
     return () => {
       current = false;
     };
-  }, [from]); // eslint-disable-line react-hooks/exhaustive-deps
-  const start = from && read?.path === from ? parseFile(read.text) : null;
+  }, [asked]); // eslint-disable-line react-hooks/exhaustive-deps
+  const template = asked && read?.path === asked ? parseFile(read.text) : null;
   // What a template says about itself goes before the choice.
-  const fixed = start && config.contentTypes.find((t) => t.name === (start.data.fmContentType || start.data.type));
+  const its = template && config.contentTypes.find((t) => t.name === (template.data.fmContentType || template.data.type));
+  // The usual one is not for a folder that has other kinds of pages.
+  const unfit = picked === null && !!its && !types.some((t) => t.name === its.name);
+  const [from, start, fixed] = unfit ? ['', null, null] : [asked, template, its];
   const type = fixed || (types.find((t) => t.name === typeName) ?? types[0]);
   /** Inside the folder of another page. */
   const [inside, setInside] = useState('');
@@ -192,7 +198,13 @@ export function NewPage({ site, paths, folder: wanted, language: spoken, workspa
             <label className="field first">What is it called?<input value={title} disabled={!!running} onChange={(e) => (setTitle(e.target.value), setFailed(null))} autoFocus /></label>
             {choice('Where does it go?', folders.map((f) => f.title), folderIndex, setFolderIndex)}
             {choice('In which language?', languages.map((f) => f.locale!), languages.indexOf(folder), (i) => setLanguage(languages[i].language!))}
-            {!fixed && choice('What kind of page is it?', types.map((t) => t.name), types.indexOf(type), (i) => setTypeName(types[i].name))}
+            {(!fixed || picked === null) && choice('What kind of page is it?', types.map((t) => t.name), types.findIndex((t) => t.name === type.name), (i) => {
+              setTypeName(types[i].name);
+              // Nobody chose the usual template, so the kind of page goes first.
+              if (fixed && fixed.name !== types[i].name) {
+                setFrom('');
+              }
+            })}
             {places.length > 0 && (
               <label className="field">Inside which page?
                 <select value={place} disabled={!!running} onChange={(e) => setInside(e.target.value)}>

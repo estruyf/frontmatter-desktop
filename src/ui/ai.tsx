@@ -59,12 +59,13 @@ export function AiProvider({ children }: { children: ReactNode }) {
 }
 
 /** Ask for suggestions for one field, and let the person take one. */
-export function Suggest({ site, what, own, input, onPick, disabled }: { site: Site; /** What it gives, as in “Suggest titles”. */ what: string; /** The site's own buttons for this field, on the same row. */ own?: ReactNode; input: () => SuggestInput; onPick: (value: string) => void; disabled?: boolean }) {
+export function Suggest({ site, what, many, own, input, onPick, disabled }: { site: Site; /** What it gives, as in “Suggest titles”. */ what: string; /** The field takes more than one, so the others stay after a pick. */ many: boolean; /** The site's own buttons for this field, on the same row. */ own?: ReactNode; input: () => SuggestInput; onPick: (value: string) => void; disabled?: boolean }) {
   const { ready } = useAi();
   const [busy, setBusy] = useState(false);
   const [found, setFound] = useState<string[] | null>(null);
   const [problem, setProblem] = useState('');
   const asked = useRef(0);
+  const button = useRef<HTMLButtonElement>(null);
   if (!ready) {
     return own ? <div className="row wrap field-actions">{own}</div> : null;
   }
@@ -90,19 +91,37 @@ export function Suggest({ site, what, own, input, onPick, disabled }: { site: Si
       }
     }
   };
+  const close = () => {
+    asked.current++;
+    setFound(null);
+    setProblem('');
+    setBusy(false);
+    // What had the focus goes away.
+    button.current?.focus();
+  };
+  const pick = (value: string) => {
+    onPick(value);
+    const left = many ? (found ?? []).filter((x) => x !== value) : [];
+    if (left.length > 0) {
+      setFound(left);
+    } else {
+      close();
+    }
+  };
   return (
     <>
       <div className="row wrap field-actions">
-        <button type="button" className="ghost hint suggest" title="Shows a few to choose from. Nothing changes until you pick one." disabled={disabled || busy} onClick={() => void ask()}><Sparkles size={14} aria-hidden /> {busy ? 'Thinking…' : `Suggest ${what} with AI`}</button>
+        <button ref={button} type="button" className="ghost hint suggest" title="Shows a few to choose from. Nothing changes until you pick one." disabled={disabled || busy} onClick={() => void ask()}><Sparkles size={14} aria-hidden /> {busy ? 'Thinking…' : `Suggest ${what} with AI`}</button>
         {own}
       </div>
       {(found?.length || problem) && (
         <div className="suggestions" role="group" aria-label="Suggestions">
+          <div className="row">
+            <strong className="grow">{problem ? 'No suggestions' : many ? 'Click the ones you want' : 'Click the one you want'}</strong>
+            <button type="button" className="ghost" aria-label="Close the suggestions" title="Close" onClick={close}><X size={16} aria-hidden /></button>
+          </div>
           {problem && <p className="hint bad" role="alert">{problem}</p>}
-          {found?.map((s) => (
-            <button key={s} type="button" disabled={disabled} onClick={() => (onPick(s), setFound((f) => f?.filter((x) => x !== s) ?? null))}>{s}</button>
-          ))}
-          <button type="button" className="ghost" aria-label="Close the suggestions" onClick={() => (asked.current++, setFound(null), setProblem(''), setBusy(false))}><X size={14} /></button>
+          {!!found?.length && <div className="row wrap">{found.map((s) => <button key={s} type="button" className="suggestion" disabled={disabled} onClick={() => pick(s)}>{s}</button>)}</div>}
         </div>
       )}
     </>

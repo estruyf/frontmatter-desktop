@@ -95,6 +95,7 @@ const NAMES: Record<string, string> = {
   'taxonomy.slugSuffix': 'End of every slug',
   'taxonomy.slugTemplate': 'How a slug is made',
   'taxonomy.tags': 'Tags',
+  'templates.default': 'What a new page starts with',
   'templates.enabled': 'Use templates',
   'templates.folder': 'Folder with templates',
   'templates.prefix': 'What file names start with',

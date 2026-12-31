@@ -22,6 +22,18 @@ const openLoaf = async ({ page }) => {
   await page.getByRole('button', { name: /Our country loaf/ }).click();
   await page.getByLabel('Title *').waitFor();
 };
+/** In the window to choose an image: go to a folder, and use a file in it. */
+const pickFile = async (dialog, name, folder = /^images/) => {
+  const crumbs = dialog.getByRole('navigation', { name: 'Folder' }).getByRole('button');
+  await crumbs.first().waitFor();
+  if ((await crumbs.count()) > 1) {
+    await crumbs.first().click();
+  }
+  if (folder) {
+    await dialog.getByRole('list', { name: 'Folders' }).getByRole('button', { name: folder }).click();
+  }
+  await dialog.locator('.grid').getByRole('button', { name }).dblclick();
+};
 const save = async ({ page }) => {
   await page.getByRole('button', { name: 'Save', exact: true }).click();
 };
@@ -108,6 +120,171 @@ export function diskOf(folder) {
 }
 
 export const editing = {
+  async 'corrections: marks mistakes, and corrects, learns or ignores them'(t) {
+    const { page } = t;
+    await openLoaf(t);
+    const marks = page.locator('.cm-proof');
+    const text = page.locator('.sheet .cm-content');
+    const card = page.getByRole('group', { name: 'Correction' });
+    const mark = (word) => marks.filter({ hasText: new RegExp(`^${word}$`) });
+    await append(t, '\n\nThis is an test 🍞 of teh loaf with Zorblax and `teh code` in {{< box teh="abcz" >}} here. {{< box text="Read: [a loaf](https://example.com/a/)" >}} ');
+    await mark('teh').waitFor();
+    // Not in code or in what the site fills in.
+    assert.equal(await mark('teh').count(), 1);
+    assert.equal(await marks.filter({ hasText: 'abcz' }).count(), 0);
+    assert.equal(await marks.filter({ hasText: '"' }).count(), 0, 'also with a link in it');
+    assert.equal(await text.getAttribute('spellcheck'), 'false', 'one kind of line under a word');
+    await mark('teh').click();
+    await card.getByText('Did you mean').waitFor();
+    await page.screenshot({ path: `${OUT}local-corrections.png` });
+    await card.getByRole('button', { name: 'the', exact: true }).click();
+    await text.getByText('🍞 of the loaf').waitFor();
+    await card.waitFor({ state: 'detached' });
+    // A name.
+    await mark('Zorblax').click();
+    await card.getByRole('button', { name: 'Add to my words' }).click();
+    await mark('Zorblax').waitFor({ state: 'detached' });
+    // With the pointer on it, and only this once.
+    await mark('an').hover();
+    await card.getByRole('button', { name: 'Ignore' }).click();
+    await mark('an').waitFor({ state: 'detached' });
+    const kept = () => JSON.parse(readFileSync(join(t.dataDir, 'words.json'), 'utf8'));
+    await page.waitForTimeout(300);
+    assert.deepEqual([kept().words, kept().ignored.length], [['Zorblax'], 1]);
+    // Two letters that changed places: what people mean is first.
+    await append(t, 'One fo them. ');
+    await mark('fo').click();
+    assert.equal(await card.getByRole('button').first().innerText(), 'of');
+    // A click below the text closes the card, straight under the word too, and so does one outside the editor.
+    const [word, all] = [await mark('fo').boundingBox(), await text.boundingBox()];
+    await page.mouse.click(word.x + word.width / 2, all.y + all.height + 12);
+    await card.waitFor({ state: 'detached', timeout: 3000 });
+    await mark('fo').click();
+    await card.waitFor();
+    await page.getByText('Your site', { exact: true }).click();
+    await card.waitFor({ state: 'detached', timeout: 3000 });
+    // With the keyboard only, and from the list of the check.
+    await append(t, 'It dont work. ');
+    await mark('dont').waitFor();
+    // The number below the text still goes from one to the next.
+    const next = page.getByRole('button', { name: /^\d+ corrections$/ });
+    await next.click();
+    const first = await page.locator('.cm-proof.open').innerText();
+    await next.click();
+    assert.notEqual(await page.locator('.cm-proof.open').innerText(), first);
+    // So do the arrows in the card, back and forth and around, and the focus stays on them.
+    const opened = () => page.locator('.cm-proof.open').innerText();
+    const second = await opened();
+    await page.screenshot({ path: `${OUT}local-corrections-steps.png` });
+    await card.getByRole('button', { name: 'Previous correction' }).click();
+    assert.equal(await opened(), first);
+    await card.getByRole('button', { name: 'Next correction' }).click();
+    assert.equal(await opened(), second);
+    const [, at, total] = /(\d+) of (\d+)/.exec(await card.innerText()).map(Number);
+    for (let i = at; i < total; i++) {
+      await page.keyboard.press('Enter');
+    }
+    await card.getByText(`${total} of ${total}`).waitFor();
+    await page.keyboard.press('Enter');
+    await card.getByText(`1 of ${total}`).waitFor();
+    await page.keyboard.press('Shift+F8');
+    await card.getByText(`${total} of ${total}`).waitFor();
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('ControlOrMeta+Home');
+    for (let i = 0; i < 20 && !(await card.getByText('“dont”').count()); i++) {
+      await page.keyboard.press('F8');
+    }
+    await page.keyboard.press('Escape');
+    await card.waitFor({ state: 'detached' });
+    assert.ok(await text.evaluate((e) => e === document.activeElement), 'back in the text');
+    await page.getByRole('button', { name: /^Check/ }).click();
+    const list = page.getByRole('region', { name: 'Corrections' });
+    await page.screenshot({ path: `${OUT}local-corrections-check.png` });
+    await list.getByRole('button', { name: /“dont”/ }).click();
+    await card.getByRole('button', { name: "don't", exact: true }).click();
+    await text.getByText("It don't work.").waitFor();
+    // The same after a restart.
+    await save(t);
+    await saved(t);
+    await reopen(t);
+    await page.getByText(/^(\d+ corrections?|No corrections)$/).waitFor();
+    assert.equal(await mark('Zorblax').count() + (await mark('an').count()), 0);
+    // Another language has nothing to say.
+    await text.click();
+    await page.keyboard.press('ControlOrMeta+A');
+    await page.keyboard.type('Dit is een tekst over het bakken van brood in een oven, want dat is wat we hier elke dag doen.');
+    await list.or(page.getByRole('button', { name: /^Check/ })).first().waitFor();
+    await page.waitForFunction(() => document.querySelector('.sheet .cm-content').getAttribute('spellcheck') === 'true');
+    assert.equal(await marks.count(), 0);
+  },
+
+  async 'corrections: AI looks at the whole text, also with the corrections off'(t) {
+    const { page } = t;
+    await page.evaluate(() => fetch('/api/local/preferences', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"proof":"off"}' }));
+    await page.reload();
+    await openLoaf(t);
+    await page.getByRole('button', { name: /^Check/ }).click();
+    const look = page.getByRole('region', { name: 'Look at the text with AI' });
+    const marks = page.locator('.cm-proof');
+    await look.getByRole('button', { name: 'Tone' }).click();
+    await look.getByText('It reads warm.').waitFor();
+    await look.getByText('Found 1 suggestion, marked in the text and listed under Corrections. 2 could not be placed in the text, so they are left out.').waitFor();
+    assert.equal(await marks.count(), 1);
+    await page.getByRole('region', { name: 'Corrections' }).getByRole('button', { name: /This is easier to read/ }).click();
+    const card = page.getByRole('group', { name: 'Correction' });
+    await card.getByRole('button', { name: 'Ignore' }).waitFor();
+    await page.screenshot({ path: `${OUT}local-review-ai.png` });
+    // Another look takes the place of the one before.
+    await look.getByRole('button', { name: 'Sounds like AI?' }).click();
+    await look.getByText('Nobody can tell for sure').waitFor();
+    assert.equal(await marks.count(), 1);
+    await marks.click();
+    await card.getByRole('button', { name: 'and most of that is waiting' }).click();
+    await page.locator('.cm-content').getByText('and most of that is waiting').waitFor();
+    assert.equal(await marks.count(), 0);
+    // A paragraph can be rewritten in another tone.
+    await page.locator('.cm-line', { hasText: 'Mix flour and water' }).click();
+    await page.keyboard.press('ControlOrMeta+j');
+    const box = page.getByRole('group', { name: 'Change with AI' });
+    await box.getByRole('button', { name: 'Sound more human' }).waitFor();
+    await page.screenshot({ path: `${OUT}local-review-ai-tone.png` });
+    await box.getByLabel('Tone').selectOption('Friendly');
+    await box.getByRole('button', { name: 'Keep' }).click();
+    await page.locator('.cm-content').getByText('cold water').waitFor();
+    // An answer that is none.
+    await append(t, ' nonsense');
+    await look.getByRole('button', { name: 'Proofread' }).click();
+    await look.getByText('The tool gave no usable answer.').waitFor();
+  },
+
+  async 'corrections: the preferences'(t) {
+    const { page } = t;
+    await openLoaf(t);
+    const marks = page.locator('.cm-proof');
+    await append(t, '\n\nThe colour of teh loaf. ');
+    await marks.filter({ hasText: 'colour' }).waitFor();
+    const settings = page.locator('.settings-panel');
+    await page.keyboard.press('ControlOrMeta+,');
+    await settings.getByLabel('Kind of English').selectOption('british');
+    await settings.getByLabel('Add a word').fill('Zorblax');
+    await page.keyboard.press('Enter');
+    await settings.getByRole('listitem').filter({ hasText: 'Zorblax' }).waitFor();
+    await page.screenshot({ path: `${OUT}local-corrections-settings.png` });
+    await settings.getByRole('button', { name: 'Remove Zorblax' }).click();
+    await settings.getByRole('list', { name: 'My words' }).waitFor({ state: 'detached' });
+    const back = async () => (await tab(t, 'Pages'), await openLoaf(t));
+    await back();
+    await marks.filter({ hasText: 'teh' }).waitFor();
+    await marks.filter({ hasText: 'colour' }).waitFor({ state: 'detached' });
+    await page.keyboard.press('ControlOrMeta+,');
+    await settings.getByLabel(/Look at spelling and grammar/).uncheck();
+    assert.equal(await settings.getByLabel('Kind of English').count(), 0);
+    await back();
+    await page.locator('.sheet .cm-content').waitFor();
+    assert.equal(await marks.count(), 0);
+    assert.equal(await page.locator('.sheet .cm-content').getAttribute('spellcheck'), 'true');
+  },
+
   async 'local recovery: restore a new page with an upload, then discard it'(t) {
     const { page, disk } = t;
     await page.getByRole('button', { name: 'New page' }).click();
@@ -159,12 +336,23 @@ export const editing = {
   async 'Markdown links to another page heading and the current document'(t) {
     const { page, disk } = t;
     disk.push('content/pages/about.md', '---\ntitle: About the bakery\n---\n\n## Opening hours\n\n## Opening hours');
+    for (const [name, date] of [['a-first', '2010-08-26'], ['b-last', '2030-01-02'], ['c-middle', '2020-05-05']]) {
+      disk.push(`content/journal/${name}.md`, `---\ntitle: Dated ${name}\ndate: ${date}\n---\n\nHi.`);
+    }
+    await page.reload();
     await openLoaf(t);
     await page.locator('.cm-content').click();
     await page.keyboard.press('ControlOrMeta+a');
     await page.keyboard.insertText('# Our bread\n\n');
     await page.getByRole('button', { name: 'Link', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Insert link' });
+    // The newest first, and those without a date last. Also while searching.
+    const listed = async () => (await dialog.locator('.link-results button').allInnerTexts()).map((l) => l.split(/\s*content\//)[0].trim());
+    await dialog.getByRole('button', { name: /Dated b-last/ }).waitFor();
+    assert.equal((await listed())[0], 'Dated b-last');
+    assert.deepEqual((await listed()).slice(-2), ['About the bakery', 'Terms']);
+    await dialog.getByLabel('Search pages').fill('dated');
+    assert.deepEqual(await listed(), ['Dated b-last', 'Dated c-middle', 'Dated a-first']);
     await dialog.getByLabel('Search pages').fill('bakery');
     await dialog.getByRole('button', { name: /About the bakery/ }).click();
     await dialog.getByLabel('Link to heading').selectOption('#opening-hours-1');
@@ -293,10 +481,13 @@ export const editing = {
   async 'upload a cover and paste an image into the text'(t) {
     await openLoaf(t);
     await t.page.getByRole('button', { name: 'Replace' }).click();
-    await t.page.getByRole('dialog').getByText('loaf.svg').waitFor();
+    const window = t.page.getByRole('dialog', { name: 'Choose an image' });
+    await window.getByRole('list', { name: 'Folders' }).getByRole('button', { name: /^images/ }).click();
+    await window.getByText('loaf.svg').waitFor();
     await t.page.waitForTimeout(300);
     await t.page.screenshot({ path: `${OUT}images.png` });
     await t.page.locator('input[type=file]').setInputFiles({ name: 'New Cover (1).png', mimeType: 'image/png', buffer: PNG });
+    await window.getByRole('button', { name: 'Use this image' }).click();
     await t.page.locator('.images figcaption').filter({ hasText: '/images/New-Cover-1.png' }).waitFor();
     await t.page.locator('.cm-content').click();
     await t.page.keyboard.press('ControlOrMeta+End');
@@ -775,13 +966,15 @@ export const editing = {
     await tab(t, 'Pages');
     await openLoaf(t);
     await page.getByRole('button', { name: 'Replace' }).click();
-    assert.ok((await page.getByRole('dialog').locator('select option').allInnerTexts()).includes('public/images/Ete-2026'));
+    const window = page.getByRole('dialog', { name: 'Choose an image' });
+    await window.getByRole('list', { name: 'Folders' }).getByRole('button', { name: /^images/ }).click();
+    await window.getByRole('button', { name: /^Ete-2026/ }).waitFor();
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Pages', exact: true }).click();
 
+    // Media opens where it was left, also in a folder without files.
     await tab(t, 'Media');
-    await openFolder(t, /^images/);
-    await openFolder(t, /^Ete-2026/);
+    await page.getByText('This folder is empty.').waitFor();
     await page.locator('input[type=file]').setInputFiles({ name: 'one.png', mimeType: 'image/png', buffer: PNG });
     await page.getByRole('button', { name: 'one.png' }).waitFor();
     assert.deepEqual(disk.changed(), ['public/images/Ete-2026/one.png']);
@@ -852,7 +1045,7 @@ export const editing = {
     await openLoaf(t);
     await end();
     await page.getByRole('button', { name: 'Insert image' }).click();
-    await dialog.getByRole('button', { name: /morning\.svg/ }).click();
+    await pickFile(dialog, /morning\.svg/);
     assert.equal(await dialog.getByLabel('caption').inputValue(), 'Half past six, "the best hour"');
     assert.equal(await dialog.getByLabel('mediaUrl').count(), 0, 'the address is known already');
     await page.waitForTimeout(200);
@@ -860,7 +1053,7 @@ export const editing = {
     await insert();
     await end();
     await page.getByRole('button', { name: 'Insert image' }).click();
-    await dialog.getByRole('button', { name: /oven\.mp4/ }).click();
+    await pickFile(dialog, /oven\.mp4/, /^videos/);
     await dialog.getByLabel('caption').fill('Our oven');
     await insert();
     await end();
@@ -874,7 +1067,7 @@ export const editing = {
     await end();
     await page.getByRole('button', { name: 'Insert snippet' }).click();
     await dialog.getByRole('button', { name: /^Captioned image/ }).click();
-    await dialog.getByRole('button', { name: /starter\.svg/ }).click();
+    await pickFile(dialog, /starter\.svg/);
     await dialog.getByLabel('caption').fill('A jar');
     await insert();
     await save(t);
@@ -887,7 +1080,10 @@ export const editing = {
     // The cover can only be an image.
     await page.getByRole('button', { name: 'Replace' }).click();
     await dialog.getByRole('button', { name: /morning\.svg/ }).waitFor();
-    assert.equal(await dialog.getByRole('button', { name: /oven\.mp4/ }).count(), 0);
+    await dialog.getByLabel('Search media').fill('oven');
+    await dialog.getByText('Nothing matches.').waitFor();
+    // Escape in a search with text only clears it.
+    await dialog.getByLabel('Search media').fill('');
     await page.keyboard.press('Escape');
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
     await page.getByRole('button', { name: 'Pages', exact: true }).click();
@@ -1168,6 +1364,7 @@ export const editing = {
 };
 
 export const editingOptions = {
+  'corrections: AI looks at the whole text, also with the corrections off': { ai: true },
   'media: browse folders, page by page': { only: bigSite },
   'many posts: pages, and going back to the same place': { only: bigSite },
   'many posts: drafts, scheduled posts and unpublished changes': { only: bigSite },

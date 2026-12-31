@@ -29,10 +29,15 @@ export function LinkDialog({ site, path, headings, selection, address, onClose }
   const [url, setUrl] = useState(address ?? '');
   const name = address === undefined ? 'Insert link' : 'Change link';
   const [anchor, setAnchor] = useState('');
+  /** The newest first, as in the list of pages. Without a date they come last. */
+  const pages = useMemo(() => {
+    const time = (page: PageFile) => summarise(page, site).date?.getTime() ?? -Infinity;
+    return site.pages.filter((page) => page.path !== path).sort((a, b) => (time(a) === time(b) ? summarise(a, site).title.localeCompare(summarise(b, site).title) : time(b) - time(a)));
+  }, [site, path]);
   const matches = useMemo(() => {
     const term = query.trim().toLowerCase();
-    return site.pages.filter((page) => page.path !== path && (page.path.toLowerCase().includes(term) || summarise(page, site).title.toLowerCase().includes(term)));
-  }, [site, path, query]);
+    return pages.filter((page) => page.path.toLowerCase().includes(term) || summarise(page, site).title.toLowerCase().includes(term));
+  }, [site, pages, query]);
 
   useEffect(() => { dialog.current?.showModal(); }, []);
   useEffect(() => {
@@ -81,7 +86,7 @@ export function LinkDialog({ site, path, headings, selection, address, onClose }
             </button>
           ))}
           {!matches.length && <p className="hint">No matching pages.</p>}
-          {matches.length > 50 && <p className="hint">Showing the first 50. Refine your search for more.</p>}
+          {matches.length > 50 && <p className="hint">Showing the newest 50. Refine your search for more.</p>}
         </div>
         {error && <p role="alert" className="notice bad">{error}</p>}
         {(target || !url) && (

@@ -7,6 +7,8 @@ import type { Ref } from './api';
 const KEEP = 5;
 const RECENT = 'recent:';
 const FOLDERS = 'folders:';
+const PICKED = 'picked:';
+const MEDIA = 'media:';
 
 interface Kept {
   id: string;
@@ -72,4 +74,8 @@ export const forget = (user: string, ref: Ref) => inSites('readwrite', (sites) =
 /** Where these are, for `stored` and `store`: new folders for images, which Git only knows
  *  once there is a file in them, and the paths of the pages opened last. */
 export const foldersKey = (site: Site) => `${FOLDERS}${site.owner}/${site.repo}`;
+/** The folder that was open last under Media. */
+export const mediaKey = (site: Site) => `${MEDIA}${site.owner}/${site.repo}`;
+/** The folder where an image for a page was chosen last. */
+export const pickKey = (site: Site) => `${PICKED}${site.owner}/${site.repo}`;
 export const recentKey = (user: string, repo: string) => `${RECENT}${user} ${repo}`;

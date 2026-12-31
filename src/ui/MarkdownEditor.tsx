@@ -6,6 +6,7 @@ import { EditorView, keymap, placeholder } from '@codemirror/view';
 import { tags as t } from '@lezer/highlight';
 import { Bold, Code, Heading1, Heading2, Heading3, Heading4, ChevronDown, Heading, Image, Italic, Link, List, ListChecks, ListOrdered, Minimize2, Redo2, Undo2, Minus, Plus, Quote, Sparkles, SquareCode, Strikethrough, Table, TextQuote, Type } from 'lucide-react';
 import { type ReactNode, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { folderFor } from '../core/config';
 import { forPage } from '../core/snippetFind';
 import { renderSnippet } from '../core/snippets';
 import type { Site } from '../core/types';
@@ -20,7 +21,10 @@ import { centre, typewriter } from './typewriter';
 import { formatted as withoutMarks, isFormatted, linkAt, toggleMark } from './formatted';
 import { found, show } from './found';
 import { changeWithAi, InlineAi, inlineAi } from './InlineAi';
+import { listLevels } from './lists';
 import { offerInMenu } from './menu';
+import { usePreferences } from './preferences';
+import { nextIssue, type Proof, proofIn, proofMarks, proofread, useWords } from './proof';
 import { writingStats } from './writing';
 
 export const highlight = HighlightStyle.define([
@@ -114,10 +118,12 @@ interface Props {
   onAsk?: (text: string) => void;
   /** The title of the page, for the AI tool. */
   title: string;
+  /** What there is to correct in the text. Null when it is not looked at. */
+  onProof?: (proof: Proof | null) => void;
 }
 
 /** Give the component a new key to replace the text from outside. */
-export function MarkdownEditor({ site, path, steps, above, focus, onFocus, typing, onTyping, formatted, onFormatted, value, readOnly, nonce, onChange, onError, onMedia, onSnippet, onChangeSnippet, onMakeSnippet, onAsk, title }: Props) {
+export function MarkdownEditor({ site, path, steps, above, focus, onFocus, typing, onTyping, formatted, onFormatted, value, readOnly, nonce, onChange, onError, onMedia, onSnippet, onChangeSnippet, onMakeSnippet, onAsk, title, onProof }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const images = useImages();
@@ -133,16 +139,18 @@ export function MarkdownEditor({ site, path, steps, above, focus, onFocus, typin
     }
     setLink(there ?? { text: v.state.sliceDoc(from, to) });
   }), []);
+  const [proof, setProof] = useState<Proof | null>(null);
   const text = useDeferredValue(value);
   const { headings, words, minutes } = useMemo(() => writingStats(text), [text]);
   // The view outlives renders, so its handlers read the latest props from here.
-  const latest = useRef({ onChange, onError, onMedia, images, onSnippet, onChangeSnippet, onMakeSnippet, onAsk, snippets: site.config.snippets, site, path });
+  const latest = useRef({ onProof, onChange, onError, onMedia, images, onSnippet, onChangeSnippet, onMakeSnippet, onAsk, snippets: site.config.snippets, site, path });
   useEffect(() => {
-    latest.current = { onChange, onError, onMedia, images, onSnippet, onChangeSnippet, onMakeSnippet, onAsk, snippets: site.config.snippets, site, path };
+    latest.current = { onProof, onChange, onError, onMedia, images, onSnippet, onChangeSnippet, onMakeSnippet, onAsk, snippets: site.config.snippets, site, path };
   });
   const initial = useRef({ value, nonce, readOnly });
   const typingMode = useRef(new Compartment());
   const look = useRef(new Compartment());
+  const proofing = useRef(new Compartment());
   const snippetHost = useRef({ snippets: () => latest.current.snippets, onChange: () => latest.current.onChangeSnippet });
 
   useEffect(() => {
@@ -249,6 +257,7 @@ export function MarkdownEditor({ site, path, steps, above, focus, onFocus, typin
             ...markdownKeymap,
             ...defaultKeymap,
           ]),
+          listLevels,
           markdown({ base: markdownLanguage, addKeymap: false, pasteURLAsLink: false }),
           syntaxHighlighting(highlight),
           EditorView.lineWrapping,
@@ -256,7 +265,11 @@ export function MarkdownEditor({ site, path, steps, above, focus, onFocus, typin
           EditorView.scrollMargins.of((v) => ({ bottom: (v.dom.closest('.writing')?.parentElement?.querySelector<HTMLElement>(':scope > .writing-foot')?.offsetHeight ?? 0) + 8 })),
           typingMode.current.of([]),
           EditorState.readOnly.of(initial.current.readOnly),
-          EditorView.contentAttributes.of({ 'aria-label': 'Text', spellcheck: 'true', autocapitalize: 'on' }),
+          EditorView.contentAttributes.of({ 'aria-label': 'Text', autocapitalize: 'on' }),
+          // Where the app looks at the spelling, the computer does not do it as well.
+          EditorView.contentAttributes.of((v) => ({ spellcheck: String(proofIn(v.state)?.status !== 'ready') })),
+          proofMarks({ onAi: () => (latest.current.onAsk ? changeWithAi : undefined), onError: (message) => latest.current.onError(message) }),
+          proofing.current.of([]),
           look.current.of([]),
           EditorView.updateListener.of((u) => {
             if (u.docChanged) {
@@ -266,6 +279,11 @@ export function MarkdownEditor({ site, path, steps, above, focus, onFocus, typin
             }
             if (u.docChanged) {
               latest.current.onChange(u.state.doc.toString());
+            }
+            const found = proofIn(u.state);
+            if (found?.issues !== proofIn(u.startState)?.issues || found?.status !== proofIn(u.startState)?.status) {
+              setProof(found);
+              latest.current.onProof?.(found);
             }
             const at = readWork(u.view);
             if (at !== u.startState.field(inlineAi)) {
@@ -351,6 +369,15 @@ export function MarkdownEditor({ site, path, steps, above, focus, onFocus, typin
       : placeholder('Write in Markdown, or type / for a menu. Paste or drop images straight into the text.')) });
   }, [formatted, tools]);
 
+  const { proof: proofOn, style, english } = usePreferences();
+  const known = useWords();
+  const language = folderFor(path, site.config)?.language;
+  useEffect(() => {
+    if (view.current) {
+      proofread(view.current, proofing.current, proofOn === 'off' || readOnly || !known ? null : { english, style: style === 'on', words: known, language });
+    }
+  }, [proofOn, style, english, known, language, readOnly, tools]);
+
   const middle = focus && typing;
   useEffect(() => {
     const editor = view.current;
@@ -429,6 +456,10 @@ export function MarkdownEditor({ site, path, steps, above, focus, onFocus, typin
       </div>
       <div className="writing-foot">
         <span className="hint">{words} {words === 1 ? 'word' : 'words'} · {minutes} min read</span>
+        {proof && (proof.issues.length > 0
+          ? <button className="link hint next-correction" title="Go to the next one (F8)" onMouseDown={(e) => e.preventDefault()} onClick={() => view.current && nextIssue(view.current)}>{proof.issues.length} {proof.issues.length === 1 ? 'correction' : 'corrections'}</button>
+          : proof.status === 'ready' && words > 0 && <span className="hint">No corrections</span>)}
+        {proof?.status === 'failed' && <span className="hint">The text could not be checked</span>}
         <span className="grow" />
         {headings.length > 0 && (
           <select aria-label="Jump to a heading" value="" onChange={(e) => jump(Number(e.target.value))}>

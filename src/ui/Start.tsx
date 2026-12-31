@@ -9,6 +9,7 @@ import { openFeedback } from './Feedback';
 import { offerSettings } from './preferences';
 import { isSettingsKey } from './Palette';
 import { Needs } from './Needs';
+import { UpdateLine } from './Updates';
 import { cloneSite, createSite, forgetFolder, getNeeds, needsSeen, openFolder, siteIconUrl, pickFolder, type Repo, type RepoList } from './api';
 
 type Way = 'new' | 'open' | 'clone' | 'settings';
@@ -149,6 +150,7 @@ function Shell({ version, sites, children }: { version: string; sites: number; c
           <span>title: Front Matter</span>
           <span>version: {version || 'development'}</span>
           <span>sites: {sites}</span>
+          <UpdateLine />
           <span aria-hidden>---</span>
         </div>
       </aside>

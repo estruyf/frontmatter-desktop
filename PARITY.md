@@ -199,6 +199,7 @@ Local mode changes three concepts:
 | Audio and PDF | Have | Listed, uploaded, renamed, moved, linked from a page. A PDF opens in the computer's own program |
 | `media.supportedMimeTypes`, other kinds of files | Missing | Fixed list: images, videos, audio and PDF |
 | Sorting (modified, name, size, caption, alt) | Missing | |
+| A template that new pages start with | Have. Not in the extension | `templates.default`, which only this app reads |
 | Smaller images and WebP when adding one | Have. Not in the extension | `media.optimize`, which only this app reads |
 | Menu on a media file: view, copy path, show in Finder, delete | Have | |
 | Resize, convert and optimize an image, also several at once | Have. In the extension only with your own scripts | `media.sizes`, which only this app reads |

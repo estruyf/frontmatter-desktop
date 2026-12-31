@@ -26,13 +26,14 @@ import { openFeedback } from './Feedback';
 import { waysOut } from './FolderMenu';
 import { Guide } from './Guide';
 import { HomeView } from './HomeView';
+import { type MediaTools, MediaToolsContext } from './MediaDialog';
 import { MediaView } from './MediaView';
 import { PageTabs, TabPage } from './PageTabs';
 import { NewPage } from './NewPage';
 import { type Command, Palette, isMac, isSettingsKey, ONLY_COMMANDS } from './Palette';
 import { changePages, dataOf, type SavedPages } from './publish';
 import { offerSettings, prefer, usePreferences } from './preferences';
-import { forget, recall, recentKey, remember } from './remember';
+import { foldersKey, forget, mediaKey, recall, recentKey, remember } from './remember';
 import { restoreDraft, useRecovery } from './recovery';
 import { SaveDialog } from './SaveDialog';
 import { ScriptRun } from './ScriptRun';
@@ -222,6 +223,25 @@ export function App({ nonce, user, extended }: { nonce: string; user: string; ex
   }, [route, file, view]);
   const cameFrom = list.current.repo === repo && list.current.branch === branch ? list.current : { repo, branch, view: 'content' };
   const backToList = () => go(cameFrom);
+  /** What was searched under Media, and which part of the list. The folder is kept for the next time as well. */
+  const lastMedia = useRef<Route>({});
+  useEffect(() => {
+    if (site && !file && view === 'media') {
+      lastMedia.current = route;
+      store(mediaKey(site), route.folder ?? '');
+    }
+  }, [route, file, view, site]);
+  /** Media opens where it was left. When it is open already, it goes to the start. */
+  const toView = (to: string) => {
+    if (to !== 'media' || !site || (view === 'media' && !file)) {
+      return go({ repo, branch, view: to });
+    }
+    const folder = stored(mediaKey(site), '');
+    // It can be gone, or be a new one that has no files yet.
+    const there = !folder || site.media.some((m) => m.path.startsWith(`${folder}/`)) || stored<string[]>(foldersKey(site), []).includes(folder);
+    const { q, page, ...last } = lastMedia.current;
+    go({ repo, branch, view: to, ...(there && folder ? { folder } : {}), ...(there && last.repo === repo && (last.folder ?? '') === folder ? { q, page } : {}) });
+  };
 
   const place = `${repo ?? ''}@${branch ?? ''}`;
   // Every read of the folder can have found other files, and so can coming back to the window.
@@ -737,7 +757,7 @@ export function App({ nonce, user, extended }: { nonce: string; user: string; ex
       ...(git?.git ? [{ id: 'branch', label: 'Switch branch', kind: 'Action', hint: 'Or make a new one', first: true, run: toBranches }] : []),
       ...(data && workspace.available ? scriptsFor(from.config.scripts, contentTypeFor(data, file!, from.config)).map((s, i): Command => ({ id: `script ${i}`, label: s.title, kind: 'Script', hint: 'For this page', run: () => setRun({ script: s, targets: [{ path: file!, data }] }) })) : []),
       ...(waysOut(from).map((w): Command => ({ id: `folder ${w.label}`, label: w.label, kind: 'Action', hint: from.local.folder, run: () => void w.run().catch((e: Error) => setStale(e.message)) }))),
-      ...SCREENS.filter(([id]) => (id !== 'site' || workspace.available) && (id !== 'reviews' || showReviews)).map(([id, label]): Command => ({ id: `view ${id}`, label, kind: 'Screen', first: true, run: () => go({ repo, branch, view: id }) })),
+      ...SCREENS.filter(([id]) => (id !== 'site' || workspace.available) && (id !== 'reviews' || showReviews)).map(([id, label]): Command => ({ id: `view ${id}`, label, kind: 'Screen', first: true, run: () => toView(id) })),
       ...PANELS.map((p): Command => ({ id: `panel ${p.id}`, label: p.label, kind: 'Settings', hint: p.hint, run: () => go({ repo, branch, view: 'settings', panel: p.id }) })),
       ...(THEMES.filter((t) => t !== theme).map((t): Command => ({ id: `theme ${t}`, label: `Colors: ${THEME_NAMES[t][0].toLowerCase()}`, kind: 'Settings', hint: t === 'system' ? 'Light or dark mode, as the computer is' : `${THEME_NAMES[t][0]} mode`, run: () => void prefer({ theme: t }).catch((e: Error) => setStale(e.message)) }))),
       ...summaries.filter((p) => !recent.includes(p.path)).map((p) => page(p.path, p.title)),
@@ -769,9 +789,11 @@ export function App({ nonce, user, extended }: { nonce: string; user: string; ex
   /** Pages the site does not show yet as they are here. */
   const offline = new Set([...(git ? changesOf(git).map((c) => c.path) : []), ...changed.map((c) => c.path)]);
 
+  const mediaTools: MediaTools = { canRun: workspace.available, onRun: setRun, unsaved: unsavedPages, onReload: () => received(site!) };
   return (
     <AiProvider>
     <NonceContext value={nonce}>
+    <MediaToolsContext value={mediaTools}>
     <Extensions site={checked === place ? site : null} nonce={nonce} extended={extended}>
     <div className={`app ${site ? 'with-sidebar' : ''} ${rail ? 'rail' : ''} ${around ? 'around' : ''}`} onClickCapture={(e) => {
       asksTab.current = isMac() ? e.metaKey : e.ctrlKey;
@@ -789,7 +811,7 @@ export function App({ nonce, user, extended }: { nonce: string; user: string; ex
           running={workspace.available ? workspace.state : undefined}
           checking={checked !== place && !stale}
           reviews={showReviews || view === 'reviews'}
-          onView={(to) => go({ repo, branch, view: to })}
+          onView={toView}
           onNew={newPage}
           onFind={() => (setAround(false), setFinding(''))}
           onLeave={leaveSite}
@@ -1083,6 +1105,8 @@ export function App({ nonce, user, extended }: { nonce: string; user: string; ex
           unsaved={unsaved}
           onSwitched={(state) => {
             setGit(state);
+            // Here, because the site is read again: that takes the window away before it can say that it closed.
+            setBranching(false);
             // Every file can be another one now, also the settings: as if the site was just opened.
             setAttempt((n) => n + 1);
           }}
@@ -1109,6 +1133,7 @@ export function App({ nonce, user, extended }: { nonce: string; user: string; ex
       </div>
     </div>
     </Extensions>
+    </MediaToolsContext>
     </NonceContext>
     </AiProvider>
   );

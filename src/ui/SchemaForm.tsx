@@ -6,7 +6,7 @@ import { stringify } from 'yaml';
 import { emptyValue, type Entry, fits, typeOf } from '../core/data';
 import { guessSchema, labelFor } from '../core/dataForm';
 import { DEFAULT_CONTENT_TYPE } from '../core/config';
-import { imageValue, mediaFolders, resolveImage, uploadPath } from '../core/media';
+import { imageValue, resolveImage, uploadPath } from '../core/media';
 import { isImage } from '../core/paths';
 import type { FileChange, Schema, Site } from '../core/types';
 import { assetUrl, saveFiles } from './api';
@@ -22,7 +22,6 @@ export function DataImages({ site, file, onSaved, children }: { site: Site; file
   const { config } = site;
   const media = useMemo(() => site.media.map((m) => m.path), [site.media]);
   const images = useMemo(() => media.filter(isImage), [media]);
-  const offered = choosing?.all ? media : images;
   const urlOf = (path: string) => assetUrl(site, path, shaOf(site, path) ?? '');
   const picked = (path: string): Picked => ({ path, value: imageValue(path, file, DEFAULT_CONTENT_TYPE, config), url: urlOf(path) });
   const add = async (given: File, folder = config.staticFolder): Promise<Picked> => {
@@ -45,11 +44,10 @@ export function DataImages({ site, file, onSaved, children }: { site: Site; file
     choose: (done, all = false) => setChoosing({ done, all }),
     add,
   };
-  const take = (p: Picked) => (choosing!.done(p), setChoosing(null));
   return (
     <ImagesContext value={value}>
       {children}
-      {choosing && <MediaDialog images={offered.map((path) => ({ path, url: urlOf(path) }))} all={choosing.all} {...mediaFolders(offered, file, DEFAULT_CONTENT_TYPE, config)} onPick={(p) => take(picked(p))} onUpload={async (f, folder) => take(await add(f, folder))} onClose={() => setChoosing(null)} />}
+      {choosing && <MediaDialog site={site} all={choosing.all} onSaved={onSaved} onPick={(p, meta) => (choosing.done({ ...picked(p), meta }), setChoosing(null))} onClose={() => setChoosing(null)} />}
     </ImagesContext>
   );
 }

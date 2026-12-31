@@ -92,7 +92,7 @@ To publish you need [Git](https://git-scm.com), and to see your own site you nee
 
 ## Updates
 
-The app looks for a new version when it starts and every few hours, and tells you in the corner of the window. It only downloads and installs it when you choose to. To look yourself, use **Front Matter → Check for Updates…** in the menu bar. Under **App preferences → Updates** you can turn the checks off, or get test versions too.
+The app looks for a new version when it starts and every few hours, and tells you in the corner of the window. It only downloads and installs it when you choose to. To look yourself, use **Front Matter → Check for Updates…** in the menu bar, or **check now** under the version on the first screen. Under **App preferences → Updates** you can turn the checks off, or get test versions too.
 
 `brew upgrade` skips the app, because it updates itself.
 

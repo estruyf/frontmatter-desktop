@@ -114,9 +114,12 @@ export function changeWithAi(view: EditorView, range: { from: number; to: number
 
 const QUICK = [
   ['Fix spelling and grammar', 'Fix the spelling and grammar. Change nothing else.'],
+  ['Rewrite', 'Rewrite this in another way, so that it reads better. Keep what it says, and the voice of the writer.'],
   ['Make shorter', 'Say the same in fewer words.'],
   ['Make clearer', 'Make this easier to read: simple words, and short sentences.'],
+  ['Sound more human', 'Make this read as if a person says it: plain words, no stock phrases, no inflated words, no neat lists of three, and sentences of different lengths. Keep the facts, and do not make up new ones.'],
 ] as const;
+const TONES = ['Friendly', 'Professional', 'Confident', 'Casual', 'Direct', 'Enthusiastic', 'Diplomatic'];
 
 export function InlineAi({ view, work, site, title }: { view: EditorView; work: Work; site: Site; title: string }) {
   const [typed, setTyped] = useState('');
@@ -222,7 +225,12 @@ export function InlineAi({ view, work, site, title }: { view: EditorView; work: 
             <button type="button" className={busy ? 'button' : 'ghost'} aria-label={busy ? undefined : 'Close'} onClick={close}>{busy ? 'Stop' : <X size={16} />}</button>
           </form>
           {busy ? <p className="hint" role="status">Working…</p> : work.original && (
-            <div className="row wrap">{QUICK.map(([name, wish]) => <button key={name} type="button" className="button" onClick={() => void ask(wish)}>{name}</button>)}</div>
+            <div className="row wrap">{QUICK.map(([name, wish]) => <button key={name} type="button" className="button" onClick={() => void ask(wish)}>{name}</button>)}
+              <select aria-label="Tone" value="" onChange={(e) => void ask(`Make the tone more ${e.target.value.toLowerCase()}. Keep what it says.`)}>
+                <option value="" disabled hidden>Change the tone…</option>
+                {TONES.map((tone) => <option key={tone}>{tone}</option>)}
+              </select>
+            </div>
           )}
           {problem && <p className="notice bad" role="alert">{problem}</p>}
         </>

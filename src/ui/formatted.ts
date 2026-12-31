@@ -50,6 +50,8 @@ interface Drawn {
   items: Item[];
   /** The one that is shown as Markdown, to change it. */
   raw: { from: number; to: number } | null;
+  /** Something is shown as Markdown because the cursor is in the part that is hidden otherwise. */
+  writing: boolean;
 }
 
 /* ---- Finding things ---- */
@@ -461,6 +463,14 @@ function draw(state: EditorState, host: FormattedHost, raw: Drawn['raw']): Drawn
       all.push(asLine(name).range(doc.line(n).from));
     }
   };
+  // Someone types an address between its brackets: hidden from the first letter, the rest would end up behind it.
+  let writing = false;
+  const isWriting = (from: number, to: number) => {
+    const { main } = state.selection;
+    const now = main.empty && main.head > from && main.head < to;
+    writing ||= now;
+    return now;
+  };
   /** Nothing else is on its lines. */
   const isAlone = (from: number, to: number) => !text.slice(doc.lineAt(from).from, from).trim() && !text.slice(to, doc.lineAt(to).to).trim();
   const card = (item: Item, widget: Card) => {
@@ -513,11 +523,12 @@ function draw(state: EditorState, host: FormattedHost, raw: Drawn['raw']): Drawn
       continue;
     }
     blocks.push({ from, to });
-    if (isRaw(from, to)) {
+    if (isRaw(from, to) || isWriting(from, to)) {
       continue;
     }
     const start = from + m[0].indexOf(m[2], m[0].indexOf(m[1]) + m[1].length);
-    const values = [...m[2].matchAll(/"((?:[^"\\]|\\.)*)"|'([^']*)'|([^\s"'=]+)(?!=)/g)].map((v) => {
+    // The names in front of a `=` are left out.
+    const values = [...m[2].matchAll(/"((?:[^"\\]|\\.)*)"|'([^']*)'|([^\s"'=]+)(?![^\s"'=]|\s*=)/g)].map((v) => {
       const value = v[1] ?? v[2] ?? v[3];
       const at = start + v.index + (v[3] === undefined ? 1 : 0);
       return { value, quoted: v[3] === undefined, from: at, to: at + value.length };
@@ -626,7 +637,7 @@ function draw(state: EditorState, host: FormattedHost, raw: Drawn['raw']): Drawn
         case 'Link': {
           const marks = node.getChildren('LinkMark');
           // Words between brackets are not always a link.
-          if (isLink(node) && marks.length > 1) {
+          if (isLink(node) && marks.length > 1 && !isWriting(marks[1].from, to)) {
             hide(marks[0].from, marks[0].to);
             hide(marks[1].from, to);
             all.push(asMark('cm-as-Link').range(from, to));
@@ -637,7 +648,7 @@ function draw(state: EditorState, host: FormattedHost, raw: Drawn['raw']): Drawn
           return false;
         case 'Image': {
           const [marks, url] = [node.getChildren('LinkMark'), node.getChild('URL')];
-          if (url && marks.length > 1 && doc.lineAt(from).number === doc.lineAt(to).number) {
+          if (url && marks.length > 1 && doc.lineAt(from).number === doc.lineAt(to).number && !isWriting(from, to)) {
             const src = text.slice(url.from, url.to);
             let path = src;
             try {
@@ -662,7 +673,7 @@ function draw(state: EditorState, host: FormattedHost, raw: Drawn['raw']): Drawn
       }
     },
   });
-  return { all: Decoration.set(all, true), atomic: RangeSet.of(atomic, true), inline: inline.sort((a, b) => a.from - b.from), items, raw };
+  return { all: Decoration.set(all, true), atomic: RangeSet.of(atomic, true), inline: inline.sort((a, b) => a.from - b.from), items, raw, writing };
 }
 
 const settings = StateField.define<FormattedHost | null>({ create: () => null, update: (now) => now });
@@ -676,7 +687,7 @@ const drawn = StateField.define<Drawn>({
       raw = null;
     }
     const same = !tr.docChanged && !opened && !!raw === !!now.raw && syntaxTree(tr.state) === syntaxTree(tr.startState);
-    if (same && (!tr.selection || (!pendingAt(tr.state) && !pendingAt(tr.startState)))) {
+    if (same && (!tr.selection || (!now.writing && !pendingAt(tr.state) && !pendingAt(tr.startState)))) {
       return now;
     }
     return draw(tr.state, tr.state.field(settings)!, raw);
@@ -798,24 +809,11 @@ function joinParagraph(view: EditorView): boolean {
   return true;
 }
 
-/** Enter starts a paragraph, which in Markdown takes an empty line. Bold goes on in the next one. */
-function newParagraph(view: EditorView): boolean {
-  if (!view.state.selection.main.empty || view.state.readOnly) {
-    return false;
-  }
-  const pending = pendingAt(view.state);
-  if (pending) {
-    view.dispatch({ selection: { anchor: pending.at + pending.mark.length } });
-  }
-  const { state } = view;
-  let at = state.selection.main.head;
-  const line = state.doc.lineAt(at);
-  if (!line.text.trim() || around(state, /^(ListItem|Blockquote|FencedCode|CodeBlock|Table|HTMLBlock)$/, at) || state.field(drawn).raw) {
-    return false;
-  }
-  let [close, open] = ['', ''];
+/** Where a line can be broken from here: behind a link, and with bold closed and opened again. */
+function breakAt(state: EditorState, head: number): { at: number; close: string; open: string } {
+  let [at, close, open] = [head, '', ''];
   for (let n: SyntaxNode | null = syntaxTree(state).resolveInner(at, -1); n; n = n.parent) {
-    if (n.name === 'Link' && n.from < at && n.to > at) {
+    if (n.name === 'Link' && isLink(n) && n.from < at && n.to > at) {
       at = n.to;
       [close, open] = ['', ''];
     } else if (PAIR.test(n.name) && n.firstChild) {
@@ -830,13 +828,52 @@ function newParagraph(view: EditorView): boolean {
       }
     }
   }
+  return { at, close, open };
+}
+const asWritten = (state: EditorState, at: number) => !!around(state, /^(FencedCode|CodeBlock|Table|HTMLBlock)$/, at) || !!state.field(drawn).raw;
+
+/** Enter starts a paragraph, which in Markdown takes an empty line. Bold goes on in the next one. */
+function newParagraph(view: EditorView): boolean {
+  if (!view.state.selection.main.empty || view.state.readOnly) {
+    return false;
+  }
+  const pending = pendingAt(view.state);
+  if (pending) {
+    view.dispatch({ selection: { anchor: pending.at + pending.mark.length } });
+  }
+  const { state } = view;
+  const { head } = state.selection.main;
+  if (!state.doc.lineAt(head).text.trim() || asWritten(state, head)) {
+    return false;
+  }
+  const { at, close, open } = breakAt(state, head);
+  if (around(state, /^(ListItem|Blockquote)$/, head)) {
+    // The next item or line of the quote is made after this, from where the cursor is then.
+    if (at !== head || close) {
+      view.dispatch({ changes: { from: at, insert: close + open }, selection: { anchor: at + close.length }, userEvent: 'input' });
+    }
+    return false;
+  }
   const insert = `${close}\n\n${open}`;
   view.dispatch({ changes: { from: at, insert }, selection: { anchor: at + insert.length }, scrollIntoView: true, userEvent: 'input' });
   return true;
 }
+/** Shift and Enter: a new line in the same paragraph. */
+function newLine(view: EditorView): boolean {
+  const { state } = view;
+  const { main } = state.selection;
+  if (state.readOnly || around(state, /Code|Table/, main.head)) {
+    return false;
+  }
+  if (main.empty && !asWritten(state, main.head)) {
+    view.dispatch({ selection: { anchor: breakAt(state, main.head).at } });
+  }
+  view.dispatch(view.state.replaceSelection('  \n'), { scrollIntoView: true, userEvent: 'input' });
+  return true;
+}
 
 const keys = keymap.of([
-  { key: 'Enter', run: newParagraph, shift: (view) => !view.state.readOnly && !around(view.state, /Code|Table/, view.state.selection.main.head) && (view.dispatch(view.state.replaceSelection('  \n'), { scrollIntoView: true, userEvent: 'input' }), true) },
+  { key: 'Enter', run: newParagraph, shift: newLine },
   { key: 'Backspace', run: (view) => stepOver(-1)(view) || joinParagraph(view) || deleteCharBackward(view) },
   { key: 'Delete', run: stepOver(1) },
   ...['Alt-Backspace', 'Mod-Backspace'].map((key) => ({ key, run: stepOver(-1) })),
@@ -898,8 +935,9 @@ const keepPairs = EditorState.transactionFilter.of((tr) => {
 });
 
 /** Under a link with the cursor in it: where it goes, and what can be done with it. */
-const linkBox = showTooltip.compute(['doc', 'selection'], (state): Tooltip | null => {
-  const link = state.selection.main.empty ? linkAt(state) : null;
+const linkBox = showTooltip.compute(['doc', 'selection', drawn], (state): Tooltip | null => {
+  // Not while its address is typed.
+  const link = state.selection.main.empty && !state.field(drawn).writing ? linkAt(state) : null;
   return link && {
     pos: link.from,
     create(view) {

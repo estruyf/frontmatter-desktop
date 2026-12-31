@@ -67,10 +67,20 @@ async function turn(id, sessionId, prompt) {
   say(sessionId, 'Hello');
   say(sessionId, ', ');
   say(sessionId, 'world.');
+  // For a field there is more than one to choose from.
+  if (prompt.startsWith('You help a blogger. Suggest')) {
+    say(sessionId, '\nSecond one\nThird one');
+  }
   // Asked to change a part of a page: water becomes cold water, and an empty part a sentence.
   const part = /<change>([\s\S]*?)<\/change>/.exec(prompt);
   if (part && !words.includes('nonsense')) {
     say(sessionId, `<new>\n${words.includes('marked') ? '- ' : ''}${part[1] ? part[1].replace('water', 'cold water').replace(', and', ' and') : 'Something new.'}\n</new>`);
+  }
+
+  // Asked to look at a page: one thing to change, one that is not in the page, and one in code.
+  const page = /<page>\n([\s\S]*)\n<\/page>/.exec(prompt);
+  if (page) {
+    say(sessionId, page[1].includes('nonsense') ? 'No idea.' : `<review>${JSON.stringify({ summary: `It reads ${/tone/.test(prompt) ? 'warm' : 'well'}.`, findings: [{ quote: 'most of which is waiting', better: 'and most of that is waiting', why: 'This is easier to read.' }, { quote: 'not in the page', better: 'x', why: 'y' }, { quote: '240', better: '250', why: 'In code.' }] })}</review>`);
   }
 
   // Asked to translate a page: every value and the text get the language in front of them.

@@ -10,5 +10,7 @@ export default defineConfig({
   publicDir: here('../public'),
   plugins: [react()],
   define: { __BUILD__: JSON.stringify(Date.now().toString(36)) },
+  // The corrections run next to the page: see `src/ui/proofWorker.ts`.
+  worker: { format: 'es' },
   build: { outDir: here('../dist-desktop/ui'), emptyOutDir: true, chunkSizeWarningLimit: 4000 },
 });

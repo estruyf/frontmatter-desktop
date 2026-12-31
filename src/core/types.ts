@@ -274,6 +274,8 @@ export interface SiteConfig {
   postScripts: Script[];
   /** Where the files are that a new page can start with. */
   templatesFolder: string;
+  /** What the one is called that a new page starts with, unless a writer chooses another. */
+  defaultTemplate?: string;
   /** Empty for a site where every file has the usual title, caption and description. */
   mediaTypes: MediaType[];
   /** What happens to an image that is added. Undefined: it stays as it is. */
@@ -414,6 +416,8 @@ export interface MediaFile {
   path: string;
   sha: string;
   meta?: MediaMeta;
+  /** When the file was changed last, in milliseconds. */
+  modified?: number;
 }
 
 /** A Git submodule the site keeps content or settings in: a folder from another repository. */
