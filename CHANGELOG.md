@@ -4,6 +4,8 @@ What changed for people who use the app. The part of a version becomes the notes
 
 ## [Unreleased]
 
+## [0.3.0-beta.1] - 2026-12-31
+
 - **Corrections while you write**, for pages in English: spelling, grammar, and what can be written better. A line under the words shows where. Point at it, click it or use the other mouse button to see what it can be instead. Click anywhere else to close it.
   - It works on your computer, also without internet. Your text is not sent anywhere.
   - For a typo in a short word, the word you most likely meant comes first: "of" for "fo".
