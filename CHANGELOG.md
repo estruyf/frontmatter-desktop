@@ -4,6 +4,8 @@ What changed for people who use the app. The part of a version becomes the notes
 
 ## [Unreleased]
 
+## [0.3.0-beta.5] - 2027-01-01
+
 - **Ask AI with a `/` in the text**: type `/ai` and what should happen on the line it is about, such as `/ai make this shorter`, and press Enter. On an empty line it writes something new, such as `/ai write a paragraph about sourdough`, and you see it while it is written. Then you keep or undo it. AI is in the menu of `/` too, which now also opens behind the words on a line.
 - **Find and replace in a page**: press ⌘F (Ctrl+F), or click the magnifying glass above the text. You see how many there are, go through them, and replace one or all. You can look for the exact capitals or for whole words only.
 - **Find and replace in all pages**: press ⇧⌘F (Ctrl+Shift+F), or look for it with ⌘P. You see every place first, with what it becomes, and choose which pages to change. **Undo** brings it all back. It changes the text and the written details of a page, and leaves addresses, tags and choices alone.
