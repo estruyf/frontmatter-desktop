@@ -224,7 +224,7 @@ export function NewPage({ site, paths, folder: wanted, language: spoken, workspa
                   </select>
                   {start && site.canPush && <button type="button" className="ghost" disabled={!!running} title="Delete this template" aria-label={`Delete the template ${templateName(from)}`} onClick={() => void removeTemplate()}><Trash2 size={16} /></button>}
                 </div>
-                {start && <p className="hint">A copy of this template{fixed ? `, of the type “${fixed.name}”` : ''}, with its own title, address and dates.</p>}
+                {start && <p className="hint">A copy of this template{fixed ? `, of the type “${fixed.name}”` : ''}, with its own title, address and dates. What it leaves empty starts as in any new page.</p>}
               </div>
             )}
             {(problem || error) ? <p className="hint bad" role="alert">{problem || error}</p> : <p className="hint">{path ? <>The file will be <code>{path}</code></> : 'You can change the title later.'}</p>}

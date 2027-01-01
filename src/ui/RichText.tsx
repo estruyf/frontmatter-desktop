@@ -8,6 +8,7 @@ import { Compartment, EditorState } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
 import { Bold, ChevronDown, Heading, Heading1, Heading2, Heading3, Italic, Link, List, ListOrdered, type LucideIcon, Quote, RemoveFormatting, Strikethrough, Type, Underline, Unlink } from 'lucide-react';
 import { type ReactNode, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { closesOnLeave } from './closing';
 import { formatted as withoutMarks, isFormatted, linkAt } from './formatted';
 import { insert, insertBlocks } from './formatting';
 import { fromView, pasted, survives, toView } from './htmlText';
@@ -42,7 +43,7 @@ function Tools({ disabled, headings, tools, children }: { disabled: boolean; hea
   const stay = (e: React.MouseEvent) => e.preventDefault();
   return (
     <div className="toolbar" role="toolbar" aria-label="Formatting">
-      <details className="menu tool-menu" onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && (e.currentTarget.open = false)}>
+      <details className="menu tool-menu" {...closesOnLeave}>
         <summary className="ghost" aria-label="Headings" title="Headings" onMouseDown={stay}><Heading size={16} aria-hidden /> <ChevronDown size={12} aria-hidden /></summary>
         <div>
           {headings.map(({ label, Icon, run }) => (

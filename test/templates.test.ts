@@ -26,6 +26,20 @@ describe('templates', () => {
     expect(made).toEqual({ title: 'My tale', slug: 'tale', date: today, kind: 'story', sign: 'By us', nested: { list: ['My tale', 3] }, card: '/a.svg', fmContentType: 'post' });
   });
 
+  it('fills in the dates that start with the current time', () => {
+    const now = { type: 'datetime' as const, default: '{{now}}' };
+    const type = { ...post, fields: [...post.fields, { name: 'made', ...now }, { name: 'old', ...now }, { name: 'later', ...now }, { name: 'event', type: 'datetime' as const }, { name: 'tale', ...now, when: { fieldRef: 'kind', operator: 'eq', value: 'tale' } }] };
+    expect(fieldsFromTemplate('My tale', { title: 'Old', made: null, old: '2019-01-01', event: '2019-01-01', kind: 'story' }, type, 'docs/my-tale.md', config))
+      .toEqual({ title: 'My tale', made: today, old: today, event: '2019-01-01', kind: 'story', later: today, fmContentType: 'post' });
+    expect(parseFile(asTemplate({ title: 'A', made: '2019-01-01', event: '2019-01-01' }, '', type, config)).data).toMatchObject({ made: '{{now}}', event: '2019-01-01' });
+  });
+
+  it('starts what is left empty as in any new page', () => {
+    const type = { ...post, fields: [...post.fields, { name: 'tags', type: 'tags' as const, default: ['a', 'b'] }, { name: 'comments', type: 'boolean' as const, default: true }, { name: 'shown', type: 'boolean' as const, default: true }, { name: 'cover', type: 'image' as const, default: '/{{slug}}.png' }, { name: 'card', type: 'string' as const, default: '{{card}}' }] };
+    expect(fieldsFromTemplate('My tale', { title: 'Old', tags: [], shown: false, cover: '' }, type, 'docs/my-tale.md', config))
+      .toEqual({ title: 'My tale', tags: ['a', 'b'], shown: false, cover: '/tale.png', comments: true, fmContentType: 'post' });
+  });
+
   it('reads those the extension makes', () => {
     const made = fieldsFromTemplate('My tale', { title: '{{name}}', slug: '/{{kebabCase name}}/', type: 'post', draft: true }, post, 'docs/my-tale.md', config);
     expect(made).toEqual({ title: 'My tale', slug: 'tale', type: 'post', draft: true });

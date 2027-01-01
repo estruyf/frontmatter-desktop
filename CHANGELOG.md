@@ -4,6 +4,11 @@ What changed for people who use the app. The part of a version becomes the notes
 
 ## [Unreleased]
 
+- A click on the path of a page, in the menu with the three dots, no longer crashes the window. The same could happen in other menus, when you clicked next to a button or on one that is off.
+
+- **Choose what a field starts with in a new page**, under **Starts with** in the settings of the field. It is there now for almost every type, also for tags, categories, lists, drafts, images, files, and choices with more than one answer. A date can start with the current date and time, and a yes or no with yes: those were switches at the bottom, which were easy to miss.
+- A new page from a template also uses what its fields start with, for what the template leaves empty or does not have. Dates that start with the current time get it there too, instead of the date in the template.
+
 ## [0.3.0-beta.1] - 2026-12-31
 
 - **Corrections while you write**, for pages in English: spelling, grammar, and what can be written better. A line under the words shows where. Point at it, click it or use the other mouse button to see what it can be instead. Click anywhere else to close it.

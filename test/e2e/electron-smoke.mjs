@@ -68,6 +68,14 @@ try {
   await page.evaluate(() => fetch('/api/local/preferences', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"theme":"system"}' }));
   assert.equal((await system())[0], 'system');
   console.log('✓ dark mode is for the whole app');
+  // Closing a menu during a press on something in it that is no button crashed the window.
+  const dots = page.locator('.page-more');
+  await dots.locator('summary').click();
+  await dots.locator('.page-path').click();
+  assert.equal(await dots.getAttribute('open'), '');
+  await page.locator('.cm-content').click();
+  assert.equal(await dots.getAttribute('open'), null);
+  console.log('✓ a click on words in a menu leaves it open, and one outside closes it');
   // A right-click: the menu itself belongs to the system, so what would be in it is kept here.
   await app.evaluate(({ Menu }) => {
     Menu.prototype.popup = function () {

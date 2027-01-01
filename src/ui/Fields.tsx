@@ -402,7 +402,7 @@ function DateField({ field, value, config, disabled, onChange, id, frame }: RowP
   );
 }
 
-function TagInput({ field, value, disabled, onChange, id, options, free, limit }: RowProps & { id: string; options: string[]; free: boolean; limit?: number }) {
+export function TagInput({ field, value, disabled, onChange, id, options, free, limit }: RowProps & { id: string; options: string[]; free: boolean; limit?: number }) {
   const [text, setText] = useState('');
   const [problem, setProblem] = useState('');
   const list = asList(value);

@@ -13,6 +13,7 @@ import { contentTypeFor, fieldsOfItem, isEmpty, isOwnList } from '../core/fields
 import { dataTypesOf, entryKey, keptOf, typeOfRecord } from '../core/records';
 import type { DataType, Field, FrontMatterData, Script, Site, SiteConfig } from '../core/types';
 import { getPage } from './api';
+import { closesOnLeave } from './closing';
 import { Combo, MANY, type Option } from './Combo';
 import { ItemButtons } from './Form';
 import { usePick } from './pick';
@@ -254,7 +255,7 @@ function BlockPicker({ groups, disabled, onAdd }: { groups: SiteConfig['fieldGro
         e.currentTarget.open = false;
         e.currentTarget.querySelector('summary')?.focus();
       }
-    }} onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && (e.currentTarget.open = false)}>
+    }} {...closesOnLeave}>
       <summary className="button"><Plus size={14} aria-hidden /> Add a block</summary>
       <div>
         {groups.length > MANY_KINDS && <input type="search" aria-label="Search the blocks" placeholder="Search" value={typed} onChange={(e) => setTyped(e.target.value)} />}

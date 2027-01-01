@@ -6,7 +6,7 @@ import { Document, visit } from 'yaml';
 import { formatInTimeZone } from 'date-fns-tz';
 import { formatDate, parseDate, tokens } from './dates';
 import { encodeEmoji } from './emoji';
-import { isOwnList, isVisible } from './fields';
+import { isEmpty, isOwnList, isVisible } from './fields';
 import { basename, dirname, extname, isInside, join } from './paths';
 import { CHARACTERS, STOP_WORDS } from './slug-tables';
 import type { ContentType, Field, FrontMatterData, PageFolder, Placeholder, SiteConfig } from './types';
@@ -244,6 +244,9 @@ export const scriptsInTemplate = (template: FrontMatterData, config: SiteConfig)
 
 const plainObject = (v: unknown): v is FrontMatterData => !!v && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Date);
 
+/** A date that starts as the moment the page is made. */
+const startsNow = (f?: Field): f is Field => f?.type === 'datetime' && typeof f.default === 'string' && f.default.includes('{{now}}');
+
 /** The fields of a new page that starts as a copy of a template. Its title, its address and
  *  its dates are its own; all the rest is as in the template. */
 export function fieldsFromTemplate(title: string, template: FrontMatterData, type: ContentType, path: string, config: SiteConfig, printed: Record<string, unknown> = {}): FrontMatterData {
@@ -265,12 +268,15 @@ export function fieldsFromTemplate(title: string, template: FrontMatterData, typ
     } else if (name === 'slug' || f?.type === 'slug') {
       // Two pages can't have one address.
       data[name] = asked && !String(filled).includes('{{') ? filled : `${slugPrefix}${createSlug(title, data, path, config, type.slugTemplate)}${slugSuffix}`;
-    } else if (!asked && (f?.isPublishDate || f?.isModifiedDate)) {
+    } else if (!asked && (f?.isPublishDate || f?.isModifiedDate || startsNow(f))) {
       data[name] = formatDate(new Date(), value, { format: f.dateFormat || config.dateFormat, timezone: config.timezone });
     } else {
       data[name] = filled;
     }
   }
+  // What the template leaves empty, or does not have, starts as in any new page of this type.
+  const left = type.fields.filter((f) => f.name !== titleField && !isEmpty(f.default) && isEmpty(data[f.name]) && isVisible({ ...f, hidden: false }, data, type.fields) && scriptsNeeded([f], config).every((p) => p.id in printed));
+  Object.assign(data, newFields(title, { ...type, name: 'default', fields: left, clearEmpty: true }, path, config, data, printed));
   if (!(titleField in data)) {
     return { [titleField]: title, ...data, ...(type.name !== 'default' && data.type !== type.name ? { fmContentType: type.name } : {}) };
   }
@@ -288,7 +294,7 @@ export function asTemplate(data: FrontMatterData, body: string, type: ContentTyp
     const f = type.fields.find((x) => x.name === name);
     return [name, name === titleField ? '{{title}}'
       : name === 'slug' || f?.type === 'slug' ? `${slugPrefix}{{slug}}${slugSuffix}`
-        : f?.isPublishDate || f?.isModifiedDate ? '{{now}}'
+        : f?.isPublishDate || f?.isModifiedDate || startsNow(f) ? '{{now}}'
           // A new page is not online at once.
           : name === config.draftField.name && config.draftField.type !== 'choice' ? !config.draftField.invert : value];
   }));

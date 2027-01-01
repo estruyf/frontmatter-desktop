@@ -343,10 +343,33 @@ export const fields = {
     await add('Baked', 'Date');
     await form.getByLabel('Written as').fill('yyyy');
     await form.getByText(/^Such as 20\d\d$/).waitFor();
+    await form.getByLabel('Starts with').selectOption({ label: 'The current date and time' });
+    await page.screenshot({ path: `${OUT}fields-settings-date.png` });
     await add('Grams', 'Number');
     await form.getByLabel('Steps of').fill('50');
     await add('Address', 'Slug');
     await form.getByRole('switch', { name: 'Can be typed too' }).uncheck();
+    await add('Comments', 'Yes or no');
+    await form.getByLabel('Starts with').selectOption({ label: 'Yes' });
+    await add('Sizes', 'Choice');
+    for (const [i, size] of ['small', 'large'].entries()) {
+      await form.getByRole('button', { name: 'Add a choice' }).click();
+      await form.getByLabel(`Choice ${i + 1}`, { exact: true }).fill(size);
+    }
+    await form.getByLabel('Starts with').selectOption('large');
+    // With more than one it is a list.
+    await form.getByRole('switch', { name: 'More than one' }).check();
+    const start = form.getByRole('group', { name: 'Starts with' });
+    assert.equal(await start.getByLabel('large').isChecked(), true);
+    await start.getByLabel('small').check();
+    await page.screenshot({ path: `${OUT}fields-settings-start.png` });
+    await add('Labels', 'Tags');
+    await form.getByLabel('Starts with').fill('bread');
+    await form.getByLabel('Starts with').press('Enter');
+    await form.getByText('bread', { exact: true }).waitFor();
+    await page.screenshot({ path: `${OUT}fields-settings-tags.png` });
+    await add('State', 'Draft');
+    await form.getByLabel('Starts with').selectOption({ label: 'Published' });
     await add('Mood', 'Text');
     await form.getByRole('switch', { name: 'Emoji as codes in the file' }).check();
     await form.getByLabel('Show only when').selectOption('title');
@@ -356,12 +379,16 @@ export const fields = {
     await page.getByRole('button', { name: 'Save…' }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click();
     await page.getByRole('status').filter({ hasText: /^Saved/ }).waitFor();
-    assert.deepEqual(settings(t)[TYPES][0].fields.slice(-6), [
+    assert.deepEqual(settings(t)[TYPES][0].fields.slice(-10), [
       { title: 'Reviews', name: 'reviews', type: 'json', dataType: ['review'] },
       { title: 'Hours', name: 'hours', type: 'dataFile', dataFileId: 'hours', dataFileKey: 'day', dataFileAdditionalFields: ['open'] },
-      { title: 'Baked', name: 'baked', type: 'datetime', dateFormat: 'yyyy' },
+      { title: 'Baked', name: 'baked', type: 'datetime', dateFormat: 'yyyy', default: '{{now}}' },
       { title: 'Grams', name: 'grams', type: 'number', numberOptions: { step: 50 } },
       { title: 'Address', name: 'address', type: 'slug', editable: false },
+      { title: 'Comments', name: 'comments', type: 'boolean', default: true },
+      { title: 'Sizes', name: 'sizes', type: 'choice', choices: ['small', 'large'], multiple: true, default: ['large', 'small'] },
+      { title: 'Labels', name: 'labels', type: 'tags', default: ['bread'] },
+      { title: 'State', name: 'state', type: 'draft', default: false },
       { title: 'Mood', name: 'mood', type: 'string', single: true, encodeEmoji: true, when: { fieldRef: 'title', operator: 'eq', value: 'bread', caseSensitive: false } },
     ]);
   },

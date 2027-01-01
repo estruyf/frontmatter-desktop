@@ -1294,6 +1294,7 @@ details > .result { margin-top: 10px; }
 .save-bar { position: sticky; bottom: 14px; margin-bottom: -46px; z-index: 6; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; width: 100%; padding: 10px 12px 10px 16px; background: var(--sheet); border: 1px solid var(--accent); border-radius: 10px; box-shadow: 0 8px 28px rgb(4 9 21 / .22); }
 .menu.up > div { top: auto; bottom: calc(100% + 6px); max-height: 50vh; overflow: auto; width: max-content; max-width: min(340px, 80vw); }
 .menu > div p { padding: 6px 10px; }
+.menu:focus { outline: none; }
 .button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
 .pick { width: 20px; height: 20px; flex: none; border: 2px solid var(--muted); border-radius: 5px; background: var(--sheet); }
 .cards li, .tile, .tile > button:first-child { position: relative; }

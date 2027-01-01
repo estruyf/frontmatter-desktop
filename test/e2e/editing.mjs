@@ -1316,6 +1316,8 @@ export const editing = {
     const { page, disk } = t;
     disk.push('content/journal/first.md', '---\ntitle: The first\ndate: 2023-12-31\ntags: [shop]\n---\n\nHi.');
     disk.push('content/journal/later.md', '---\ntitle: Later\ndate: 2999-01-01\n---\n\nNot yet.');
+    // The pages are from 2026, and it opens with the year it is.
+    await page.clock.setFixedTime(new Date('2026-12-15T12:00:00Z'));
     await page.reload();
     await checked(t);
     await tab(t, 'Insights');

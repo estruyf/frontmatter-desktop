@@ -11,6 +11,7 @@ import { forPage } from '../core/snippetFind';
 import { renderSnippet } from '../core/snippets';
 import type { Site } from '../core/types';
 import { snippetForVideo, videoEmbed, videoIn } from '../core/video';
+import { closesOnLeave } from './closing';
 import { type ChangeSnippet, openSnippet, snippetBox } from './snippetBox';
 import { codeBlock, endTasks, insert, insertBlocks, insertRule, insertTable, prefixLines, toList, wrap } from './formatting';
 import { type Picked, useImages } from './images';
@@ -415,7 +416,7 @@ export function MarkdownEditor({ site, path, steps, above, focus, onFocus, typin
   };
   /** Several tools behind one button, by their names. */
   const more = (name: string, labels: string[], face: ReactNode) => (
-    <details className="menu tool-menu" onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && (e.currentTarget.open = false)}>
+    <details className="menu tool-menu" {...closesOnLeave}>
       {/* The text keeps its selection, which is what the tool is for. */}
       <summary className="ghost" aria-label={name} title={name} onMouseDown={(e) => e.preventDefault()}>{face}</summary>
       <div>

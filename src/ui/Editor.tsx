@@ -15,6 +15,7 @@ import { rebase } from '../core/rebase';
 import { scriptsFor } from '../core/scripts';
 import { type FoundSnippet, forPage } from '../core/snippetFind';
 import { ChatPanel, useAi } from './ai';
+import { closesOnLeave } from './closing';
 import { Divider, PanelToggle, paneStyle, PREVIEW, sideOf, useLayout, type View, ViewSwitch, VIEWS } from './panes';
 import { PanelView } from './extensibility';
 import { FieldSiteContext } from './MoreFields';
@@ -664,7 +665,7 @@ export function Editor({ site, page, draft, localSaved, setDraft, onSaved, nonce
           </div>
           {others.length > 0 && <LanguageMenu now={folderFor(path, config)!.locale!} others={others} canTranslate={site.canPush} {...{ onOpen, onBeside }} onTranslate={(to) => onTranslate(path, to)} />}
           <ViewSwitch view={view} views={views} two={two} onView={setView} />
-          <details className="menu page-more" onClick={(e) => (e.target as HTMLElement).closest('button, a') && (e.currentTarget.open = false)} onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && (e.currentTarget.open = false)}>
+          <details className="menu page-more" onClick={(e) => (e.target as HTMLElement).closest('button, a') && (e.currentTarget.open = false)} {...closesOnLeave}>
             <summary className="ghost" aria-label="More for this page" title="More for this page"><MoreHorizontal size={18} /></summary>
             <div>
               <p className="page-path">{path}</p>
@@ -864,7 +865,7 @@ interface LanguageProps {
 function LanguageMenu({ now, others, canTranslate, onOpen, onBeside, onTranslate }: LanguageProps) {
   const [there, missing] = [others.filter((o) => o.there), canTranslate ? others.filter((o) => !o.there) : []];
   return (
-    <details className="menu page-language" onClick={(e) => (e.target as HTMLElement).closest('button') && (e.currentTarget.open = false)} onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && (e.currentTarget.open = false)}>
+    <details className="menu page-language" onClick={(e) => (e.target as HTMLElement).closest('button') && (e.currentTarget.open = false)} {...closesOnLeave}>
       <summary className="ghost" aria-label={`Language: ${now}`} title="This page in other languages"><Languages size={16} aria-hidden /> <span>{now}</span> <ChevronDown size={14} aria-hidden /></summary>
       <div>
         {there.map((o) => <button key={o.code} onClick={() => onOpen(o.path)}><Languages size={16} aria-hidden /> Open in {o.locale}</button>)}
