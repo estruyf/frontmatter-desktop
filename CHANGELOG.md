@@ -4,6 +4,8 @@ What changed for people who use the app. The part of a version becomes the notes
 
 ## [Unreleased]
 
+## [0.3.0-beta.6] - 2027-01-01
+
 - **Files**: a new screen in the sidebar with every file of your site, in its folders. Click one to read what is in it, such as a layout, a script or a settings file, or to see an image. You can't change files here; a page has a button to open it to write.
   - **Copy path** copies where a file is in your site, and **Copy full path** where it is on your computer. For a folder, and for more to do, use the other mouse button or the three dots.
   - **Find a file** looks for a part of a name or a folder.
