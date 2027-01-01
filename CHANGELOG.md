@@ -4,6 +4,8 @@ What changed for people who use the app. The part of a version becomes the notes
 
 ## [Unreleased]
 
+## [0.3.0-beta.3] - 2027-01-01
+
 - **Answers of the AI assistant are easier to read**: headings, bold, lists, tables, links and code look as they should. You saw the marks, such as `**`.
 - When you take a change that the AI assistant made, you stay in the conversation. It went to Details.
 - **Quote from the chat**: select words in an answer of the AI assistant and click **Quote**, or use the other mouse button. They come above the box to type in, to ask something about them.
