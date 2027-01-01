@@ -437,3 +437,32 @@ describe('paths and tools', () => {
     expect(byId.copilot).toEqual({ id: 'copilot', name: 'GitHub Copilot', command: 'copilot', args: ['--acp'], found: false, reason: 'GitHub Copilot is not installed on this computer.' });
   }, 20_000);
 });
+
+describe('going on with a chat from before', () => {
+  const earlier = '<earlier>\nMe: hi\n</earlier>\n\n';
+  const open = (tool: AiToolSpec, conversation?: string) => sessions.open({ tool, cwd: folder, readFile: async () => null, from: { conversation, earlier } });
+  const answer = async (id: string, prompt: string) => {
+    const from = sessions.events(id).next;
+    sessions.send(id, prompt);
+    await until(() => !sessions.events(id).busy);
+    return sessions.events(id, from).events.map((e) => (e.type === 'text' ? e.text : '')).join('');
+  };
+
+  it('loads it when the tool can, without saying again what was said', async () => {
+    sessions = make();
+    const { id } = await open(fake('--load'), 's7');
+    expect(sessions.events(id).events).toEqual([]);
+    expect(sessions.conversation(id)).toBe('s7');
+    expect(await answer(id, 'remembers earlier')).toBe('Hello, world. [earlier: nothing] [loaded: true]');
+  });
+
+  it('tells it what was said when it can not, or no longer has it, and only once', async () => {
+    sessions = make();
+    for (const [tool, conversation] of [[fake(), 's7'], [fake('--load'), 's404'], [fake('--load'), undefined]] as const) {
+      const { id } = await open(tool, conversation);
+      expect(await answer(id, 'remembers earlier')).toBe('Hello, world. [earlier: Me: hi] [loaded: false]');
+      expect(await answer(id, 'earlier')).toBe('Hello, world. [earlier: nothing]');
+      await sessions.close(id);
+    }
+  });
+});

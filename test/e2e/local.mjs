@@ -1416,6 +1416,75 @@ const scenarios = {
     assert.equal(await chat.locator('.chat-me blockquote').innerText(), 'Sections to finish');
   },
 
+  async 'ai: a chat from before is opened again, and goes on'(t) {
+    const { page } = t;
+    const assistant = async () => {
+      await page.getByRole('group', { name: 'Side' }).getByRole('button', { name: 'Assistant' }).click();
+      await chat.waitFor();
+    };
+    const chat = page.getByRole('group', { name: 'Chat', exact: true });
+    const list = page.getByRole('group', { name: 'Earlier chats' });
+    const say = async (words, answer) => {
+      await chat.getByLabel('Message').fill(words);
+      await chat.getByRole('button', { name: 'Send', exact: true }).click();
+      await chat.locator('.chat-tool-text').filter({ hasText: answer }).last().waitFor();
+      await chat.getByRole('button', { name: 'Send', exact: true }).waitFor();
+    };
+    const earlier = chat.getByRole('button', { name: 'Earlier chats' });
+    await openLoaf(t);
+    await assistant();
+    assert.equal(await chat.getByRole('button', { name: 'New chat' }).isDisabled(), true);
+    await earlier.click();
+    await list.getByText('No chats yet.').waitFor();
+    await list.getByRole('button', { name: 'Back' }).click();
+    // The ring around a button with the focus is not cut off at the side of the panel.
+    const room = await earlier.evaluate((e) => e.getBoundingClientRect().left - e.closest('.side-body').getBoundingClientRect().left);
+    assert.ok(room >= 4, `${room}`);
+    await earlier.focus();
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Tab');
+    await page.screenshot({ path: `${OUT}local-chat-head.png` });
+    await say(`Make the crust better write:${LOAF}`, 'written');
+    await chat.getByRole('button', { name: 'New chat' }).click();
+    assert.equal(await chat.locator('.chat-me').count(), 0);
+    await say('Another question', 'Hello');
+    // The app is started again: nothing is left in the window.
+    await page.reload();
+    await assistant();
+    assert.equal(await chat.locator('.chat-me').count(), 0);
+    await earlier.click();
+    const items = list.getByRole('region', { name: 'This page' }).getByRole('listitem');
+    await items.nth(1).waitFor();
+    assert.match(await items.nth(0).innerText(), /Another question\s+just now · Test tool/);
+    assert.match(await items.nth(1).innerText(), /Make the crust better/);
+    await page.screenshot({ path: `${OUT}local-chat-earlier.png` });
+    await items.nth(1).getByRole('button').first().click();
+    await chat.locator('.chat-me').getByText('Make the crust better').waitFor();
+    await page.screenshot({ path: `${OUT}local-chat-again.png` });
+    // The tool can not load a conversation, so it gets to read it, and the same chat grows.
+    const sent = page.waitForResponse((r) => r.url().endsWith('/api/ai/chat/open'));
+    await say('And now, as you said earlier', '[earlier: Me: Make the crust better');
+    assert.equal((await sent).status(), 200);
+    assert.equal(await chat.locator('.chat-me').count(), 2);
+    // A change it proposed before can still be used.
+    await chat.getByRole('button', { name: 'Use this' }).first().click();
+    await chat.getByText('In the page now. Save to keep it.').waitFor();
+    await earlier.click();
+    assert.match(await items.nth(0).innerText(), /Make the crust better[^]*Open now/);
+    assert.equal(await items.count(), 2);
+    // Delete the other one, and then the one that is open.
+    for (const title of ['Another question', 'Make the crust better']) {
+      await list.getByRole('button', { name: `Delete “${title}` }).click();
+      const ask = page.getByRole('dialog', { name: 'Delete this chat?' });
+      await ask.getByRole('button', { name: 'Delete' }).click();
+      await ask.waitFor({ state: 'detached' });
+      await list.getByText(title).waitFor({ state: 'detached' });
+    }
+    await list.getByText('No chats yet.').waitFor();
+    await list.getByRole('button', { name: 'Back' }).click();
+    assert.equal(await chat.locator('.chat-me').count(), 0);
+  },
+
   async 'ai: Claude Code, through its own command line'(t) {
     const { page } = t;
     await tab(t, 'Site settings');
@@ -1436,6 +1505,14 @@ const scenarios = {
     await page.getByRole('group', { name: 'Side' }).getByRole('button', { name: 'Details' }).click();
     assert.equal(await page.getByLabel('Title *').inputValue(), 'Better title');
     assert.equal(read(t, LOAF), before, 'nothing is written to disk');
+    // After the app was closed, Claude Code goes on with the same conversation.
+    await page.reload();
+    await page.getByRole('group', { name: 'Side' }).getByRole('button', { name: 'Assistant' }).click();
+    await chat.getByRole('button', { name: 'Earlier chats' }).click();
+    await page.getByRole('region', { name: 'This page' }).getByRole('button', { name: /^edit / }).click();
+    await chat.getByLabel('Message').fill('count');
+    await chat.getByRole('button', { name: 'Send', exact: true }).click();
+    await chat.getByText('message 2').waitFor();
   },
 
   async 'get latest: brings changes in, and leaves mine alone and unsent'(t) {
@@ -6000,6 +6077,7 @@ const options = {
   'ai: words selected in the chat are quoted in the next message': { ai: true },
   'ai: suggestions and a chat that proposes a change to the page': { ai: true },
   'ai: Claude Code, through its own command line': { ai: true },
+  'ai: a chat from before is opened again, and goes on': { ai: true },
   'fields: relationship, data file, blocks, JSON and file can be edited': {
     patch: (text) => text
       .replace('{', '{\n  "frontMatter.taxonomy.fieldGroups": [{ "id": "quote", "fields": [{ "name": "text", "title": "Text", "type": "string", "single": true }] }, { "id": "step", "fields": [{ "name": "minutes", "title": "Minutes", "type": "number" }] }],')

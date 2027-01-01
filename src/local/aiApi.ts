@@ -4,6 +4,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isBold } from '../core/ai';
+import { AiHistory, isKey, type KeptTurn, told } from './ai/history';
 import { AiError, type AiOffers, AiSessions } from './ai/sessions';
 import { type AiToolSpec, detectTools } from './ai/tools';
 import { BadRequest, type Project } from './project';
@@ -37,6 +38,9 @@ export const aiStatus = (e: AiError) => ({ busy: 409, gone: 404, timeout: 504, l
 
 export function createAi({ dataDir, tools: custom = [] }: AiOptions) {
   const sessions = new AiSessions();
+  const history = new AiHistory(join(dataDir, 'chats'));
+  /** Which tool answers in each chat. */
+  const answers = new Map<string, { toolId: string; tool: string }>();
   const file = join(dataDir, 'ai.json');
   let prefs: Prefs | null = null;
   /** For each chat, what the window has that is not on disk yet: the page being edited. */
@@ -112,8 +116,12 @@ export function createAi({ dataDir, tools: custom = [] }: AiOptions) {
     async open(project: Project, given: Record<string, unknown>) {
       const { tool, model, level, mode } = await chosen();
       const pages = new Map<string, string>();
-      const opened = await sessions.open({ tool, cwd: project.root, model, level, mode: text(given.mode, 200) || mode, readFile: async (path) => pages.get(path) ?? (await project.page(path))?.text ?? null });
+      const before = isKey(given.from) ? await history.read(project.id, given.from) : null;
+      // Another tool knows nothing of it, so that one is told what was said.
+      const from = before ? { conversation: before.toolId === tool.id ? before.conversation : undefined, earlier: told(before.turns) } : undefined;
+      const opened = await sessions.open({ tool, from, cwd: project.root, model, level, mode: text(given.mode, 200) || mode, readFile: async (path) => pages.get(path) ?? (await project.page(path))?.text ?? null });
       unsaved.set(opened.id, pages);
+      answers.set(opened.id, { toolId: tool.id, tool: tool.name });
       return { ...opened, tool: tool.name, toolId: tool.id };
     },
     send(given: Record<string, unknown>) {
@@ -148,7 +156,35 @@ export function createAi({ dataDir, tools: custom = [] }: AiOptions) {
     async close(given: Record<string, unknown>) {
       const id = text(given.id, 100);
       unsaved.delete(id);
+      answers.delete(id);
       await sessions.close(id).catch(() => {});
+      return { ok: true };
+    },
+    /** The chats there were about this site, without what was said in them. */
+    chats: (project: Project) => history.list(project.id),
+    async kept(project: Project, key: string) {
+      const found = isKey(key) ? await history.read(project.id, key) : null;
+      if (!found) {
+        throw new AiError('This chat is no longer on this computer.', 'gone');
+      }
+      return { key: found.key, turns: found.turns };
+    },
+    /** Keeps a chat as the window shows it now. `id`: the one that runs, if there is one. */
+    async keep(project: Project, given: Record<string, unknown>) {
+      const { key, turns } = given;
+      if (!isKey(key) || !Array.isArray(turns) || turns.length > 10_000 || !turns.every((t) => !!t && typeof t === 'object' && typeof t.kind === 'string')) {
+        throw new BadRequest('Invalid request.');
+      }
+      const id = text(given.id, 100);
+      const [tool, conversation] = [answers.get(id), sessions.conversation(id)];
+      await history.keep(project.id, { key, path: text(given.path, 1000), turns: turns as KeptTurn[] }, tool && conversation !== undefined ? { ...tool, conversation: conversation || undefined } : null);
+      return { ok: true };
+    },
+    async drop(project: Project, given: Record<string, unknown>) {
+      if (!isKey(given.key)) {
+        throw new BadRequest('Invalid request.');
+      }
+      await history.remove(project.id, given.key);
       return { ok: true };
     },
   };

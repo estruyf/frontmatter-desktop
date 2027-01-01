@@ -9,11 +9,13 @@
 //   plan           sends a plan
 //   think          sends a thought
 //   markdown       answers with every kind of Markdown, in small pieces
+//   earlier        says what it was told of an earlier conversation
+//   remembers      says whether it loaded this conversation
 //   hang           never ends the turn (until it is cancelled)
 //   deaf           never ends the turn, and ignores a cancel
 //   crash          prints an error and exits
 // And by its arguments: --auth (not signed in), --silent (never answers), --stubborn
-// (ignores being asked to stop), --models (offers models and modes), --child (starts a
+// (ignores being asked to stop), --load (goes on with a session from before, but not with s404), --models (offers models and modes), --child (starts a
 // process of its own and prints its pid on stderr).
 
 import { spawn } from 'node:child_process';
@@ -103,6 +105,12 @@ async function turn(id, sessionId, prompt) {
     ]));
   }
 
+  if (words.at(-1) === 'earlier') {
+    say(sessionId, ` [earlier: ${/<earlier>\n([\s\S]*)\n<\/earlier>/.exec(prompt)?.[1] ?? 'nothing'}]`);
+  }
+  if (words.includes('remembers')) {
+    say(sessionId, ` [loaded: ${!!session.loaded}]`);
+  }
   if (words.includes('markdown')) {
     const answer = '\n\n**Sections to finish**\n\n1. **The training canvas** (only just started)\n   What you asked for.\n2. **On my phone**: see the [December post](https://example.com/december) and [the page](content/a.md).\n\n## Before you publish\n\n- A description\n  - with `tags`\n- A <Picture> of it\n\n> Rough notes\n> are fine.\n\n```js\nconst aVeryLongLine = "that does not fit in the panel next to the text, so it scrolls in a box of its own";\n```\n\n| Part | How it is | What is next |\n| --- | --- | --- |\n| Phone | Missing | A-very-long-word-in-a-table |\n\n![Chart](https://example.com/chart.png)\n\nFirst line\nSecond line';
     for (const piece of answer.match(/[\s\S]{1,7}/g)) {
@@ -166,7 +174,7 @@ function onRequest({ id, method, params }) {
     return;
   }
   if (method === 'initialize') {
-    send({ id, result: { protocolVersion: 1, agentInfo: { name: 'fake', version: '1.0.0' }, agentCapabilities: {}, authMethods: [] } });
+    send({ id, result: { protocolVersion: 1, agentInfo: { name: 'fake', version: '1.0.0' }, agentCapabilities: { loadSession: flags.has('--load') }, authMethods: [] } });
     process.stderr.write(`fs ${JSON.stringify(params.clientCapabilities?.fs)}\n`);
   } else if (method === 'session/new') {
     if (flags.has('--auth')) {
@@ -188,6 +196,15 @@ function onRequest({ id, method, params }) {
           : {}),
       },
     });
+  } else if (method === 'session/load') {
+    if (params.sessionId === 's404') {
+      send({ id, error: { code: -32002, message: 'Resource not found' } });
+      return;
+    }
+    sessions.set(params.sessionId, { cwd: params.cwd, model: 'small', loaded: true });
+    // As the protocol says: first all that was said before.
+    say(params.sessionId, 'Said before.');
+    send({ id, result: null });
   } else if (method === 'session/set_config_option') {
     const session = sessions.get(params.sessionId);
     session.level = params.value;

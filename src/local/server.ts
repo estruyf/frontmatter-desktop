@@ -621,6 +621,18 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
         return ai.pick(await body(req));
       case 'POST ai/chat/close':
         return ai.close(await body(req));
+      case 'GET ai/chats':
+        return ai.chats(await project(query.get('repo')));
+      case 'GET ai/chats/one':
+        return ai.kept(await project(query.get('repo')), query.get('key') ?? '');
+      case 'POST ai/chats/keep': {
+        const given = await body(req);
+        return ai.keep(await project(given.repo), given);
+      }
+      case 'POST ai/chats/delete': {
+        const given = await body(req);
+        return ai.drop(await project(given.repo), given);
+      }
       case 'GET git':
         {
           const { root } = await project(query.get('repo'));

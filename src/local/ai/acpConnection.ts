@@ -136,7 +136,7 @@ export function signalProcess(child: ChildProcessWithoutNullStreams, signal: 'SI
 }
 
 /** What the app asks of a tool, whichever way the tool is spoken to. */
-export type AiConnection = Pick<AcpConnection, 'start' | 'newSession' | 'setModel' | 'setMode' | 'setLevel' | 'prompt' | 'cancel' | 'close' | 'onExit'>;
+export type AiConnection = Pick<AcpConnection, 'start' | 'newSession' | 'loadSession' | 'conversation' | 'setModel' | 'setMode' | 'setLevel' | 'prompt' | 'cancel' | 'close' | 'onExit'>;
 
 export class AcpConnection {
   /** What the tool answered `initialize` with. */
@@ -223,6 +223,28 @@ export class AcpConnection {
       throw new AcpError(`${this.options.name} started no session.`, 'rpc');
     }
     return { ...response, sessionId: response.sessionId };
+  }
+
+  /** Goes on with a conversation from before. Null when the tool can't, or no longer has it.
+   *  `earlier` is for a tool that only finds that out with the next message. */
+  async loadSession(cwd: string, conversation: string, _earlier: string): Promise<(AcpSessionResponse & { sessionId: string }) | null> {
+    if (!this.init?.agentCapabilities?.loadSession) {
+      return null;
+    }
+    try {
+      const response = await this.request<AcpSessionResponse | null>('session/load', { sessionId: conversation, cwd, mcpServers: [] });
+      return { ...response, sessionId: conversation };
+    } catch (error) {
+      if (error instanceof AcpError && error.code === 'rpc' && error.rpcCode !== AUTH_REQUIRED) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  /** What to go on with this conversation by another time. Empty when the tool can't. */
+  conversation(sessionId: string): string {
+    return this.init?.agentCapabilities?.loadSession ? sessionId : '';
   }
 
   /** One turn: resolves when the tool is done with it, however long that takes. */

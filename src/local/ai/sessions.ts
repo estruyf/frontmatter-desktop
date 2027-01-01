@@ -94,6 +94,9 @@ export interface OpenOptions {
   model?: string;
   mode?: string;
   level?: string;
+  /** Goes on with a chat from before. `conversation` is what the tool calls it; without that, or
+   *  when the tool no longer has it, the first message brings along what was said (`earlier`). */
+  from?: { conversation?: string; earlier: string };
 }
 
 /** What a tool lets someone choose. */
@@ -131,6 +134,8 @@ interface Chat {
   connection: AiConnection;
   session: AcpSessionResponse & { sessionId: string };
   readFile: OpenOptions['readFile'];
+  /** What was said before, which the tool is still to be told. */
+  earlier: string;
   events: AiEvent[];
   count: number;
   busy: boolean;
@@ -398,7 +403,9 @@ export class AiSessions {
       });
       connection = made;
       await made.start();
-      const session = await made.newSession(opts.cwd);
+      const { conversation, earlier = '' } = opts.from ?? {};
+      const loaded = conversation ? await made.loadSession(opts.cwd, conversation, earlier) : null;
+      const session = loaded ?? (await made.newSession(opts.cwd));
       starting = session;
       if (opts.model) {
         await made.setModel(session, opts.model).catch(() => false);
@@ -417,6 +424,7 @@ export class AiSessions {
         connection: made,
         session,
         readFile: opts.readFile,
+        earlier: loaded ? '' : earlier,
         events: [],
         count: 0,
         busy: false,
@@ -463,7 +471,9 @@ export class AiSessions {
     // What was proposed last turn is saved or dropped by now: the files say which.
     chat.proposed.clear();
     chat.calls.clear();
-    chat.connection.prompt(chat.session.sessionId, prompt).then(
+    const { earlier } = chat;
+    chat.earlier = '';
+    chat.connection.prompt(chat.session.sessionId, earlier + prompt).then(
       (response) => this.enqueue(chat, () => this.finish(chat, { type: 'done', stopReason: response.stopReason || 'end_turn' })),
       (error: unknown) => this.enqueue(chat, () => this.finish(chat, { type: 'error', message: explain(error, chat.tool).message })),
     );
@@ -578,6 +588,13 @@ export class AiSessions {
   choices(id: string): AiOffers {
     const chat = this.known(id);
     return chat.closed ? {} : offersOf(chat.session);
+  }
+
+  /** What the tool calls this conversation, to go on with it another time. Empty when it has no
+   *  name for it, undefined when the chat is gone. */
+  conversation(id: string): string | undefined {
+    const chat = this.chats.get(id);
+    return chat && chat.connection.conversation(chat.session.sessionId);
   }
 
   /** How many chats have a tool running. */

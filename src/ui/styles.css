@@ -1242,7 +1242,17 @@ details > .result { margin-top: 10px; }
 .suggestions > .wrap { gap: 6px; padding-right: 4px; }
 .suggestion { text-align: left; padding: 5px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--accent-soft); max-width: 100%; }
 .suggestion:hover:not(:disabled) { border-color: var(--accent); }
-.chat { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; gap: 10px; min-height: 320px; }
+.chat { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; gap: 10px; min-height: 320px; }
+.chat-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px; }
+.chat-head .ghost { padding: 4px 8px; font-size: .87rem; color: var(--muted); }
+.chat-log section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.chat-log h3:has(+ .chat-earlier) { margin: 6px 0 0; font-size: .87rem; color: var(--muted); }
+.chat-earlier { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; margin: 0; padding: 0; list-style: none; }
+.chat-earlier li { display: flex; align-items: center; gap: 2px; }
+.chat-earlier .ghost { flex: none; }
+.chat-earlier .ghost.grow { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; text-align: left; }
+.chat-earlier .ghost.grow[aria-current] { background: var(--accent-soft); }
+.chat-earlier .grow > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-log { display: grid; gap: 8px; align-content: start; overflow-wrap: anywhere; }
 .chat-log p { margin: 0; white-space: pre-wrap; }
 .chat-me { justify-self: end; background: var(--accent-soft); padding: 6px 10px; border-radius: 10px; max-width: 90%; }

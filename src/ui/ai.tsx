@@ -1,12 +1,14 @@
 // AI help: suggestions for a field, and a chat next to the page. It uses a command-line tool the person has installed and signed in to.
 
-import { Check, Send, Sparkles, Square, X } from 'lucide-react';
+import { ArrowLeft, Check, History, Send, Sparkles, Square, SquarePen, Trash2, X } from 'lucide-react';
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { ago } from '../core/ago';
 import { isBold, readSuggestions, type SuggestInput, suggestPrompt } from '../core/ai';
 import { changedLines } from '../core/settings';
 import type { Site } from '../core/types';
 import { AiPicker, AiSelect, listOf, useOffers } from './AiPicker';
-import { type AiDiff, type AiEvent, type AiKind, type AiOffers, type AiState, type ApiError, askAi, chat, chooseAi, getAi, getOffers } from './api';
+import { type AiDiff, type AiEvent, type AiKind, type AiOffers, type AiState, type ApiError, askAi, chat, chats, chooseAi, getAi, getOffers, type KeptChat } from './api';
+import { Confirm } from './Confirm';
 import { Diff } from './Form';
 import { QuoteButton, selectedIn } from './Quote';
 import { Said } from './Said';
@@ -137,6 +139,12 @@ type Turn =
   | { kind: 'permission'; requestId: string; title: string; options: Array<{ id: string; name: string; kind: string }>; diffs?: AiDiff[]; answered?: string }
   | ({ kind: 'write'; applied: boolean; taken?: boolean } & AiDiff);
 
+/** A chat as it was left: the tool no longer waits for an answer, and its steps are over. */
+const settled = (turns: Turn[]): Turn[] =>
+  turns.map((t) => (t.kind === 'permission' && !t.answered ? { ...t, answered: 'Not answered.' } : t.kind === 'tool' ? { ...t, callId: '', status: t.status === 'completed' ? t.status : 'failed' } : t));
+/** How often a chat is kept while the tool is answering. */
+const KEEP_MS = 2000;
+
 interface ChatProps {
   site: Site;
   path: string;
@@ -175,20 +183,84 @@ export function ChatPanel({ site, path, text, quotes, onQuotes, onApply, onChang
   /** Pieces of this conversation that the next message is about. */
   const [replies, setReplies] = useState<string[]>([]);
   const quoted = quotes.length + replies.length;
+  /** The chats from before, while they are looked at. */
+  const [earlier, setEarlier] = useState<KeptChat[] | null>(null);
   useEffect(() => {
     if (quoted > had.current) {
+      if (earlier) {
+        // To ask about these words, the box to type in has to be there. This runs again then.
+        setEarlier(null);
+        return;
+      }
       // On a small screen the chat is below the text.
       input.current?.scrollIntoView({ block: 'nearest' });
       input.current?.focus();
     }
     had.current = quoted;
-  }, [quoted]);
+  }, [quoted, earlier]);
 
-  useEffect(() => () => {
-    if (session.current) {
-      void chat.close(session.current).catch(() => {});
+  /** What this chat is kept as, on this computer. */
+  const key = useRef('');
+  const kept = useRef<Turn[]>(turns);
+  const latest = useRef(turns);
+  latest.current = turns;
+  /** One after the other, so that an older one is never kept over a newer one. */
+  const keeping = useRef<Promise<unknown>>(Promise.resolve());
+  const timer = useRef(0);
+  const keepChat = () => {
+    window.clearTimeout(timer.current);
+    timer.current = 0;
+    const now = latest.current;
+    if (now === kept.current || !now.some((t) => t.kind === 'me')) {
+      return;
     }
-  }, []);
+    kept.current = now;
+    key.current ||= crypto.randomUUID();
+    const [as, running] = [key.current, session.current];
+    keeping.current = keeping.current.then(() => chats.keep(site, as, running, path, now)).catch((e: ApiError) => setProblem(`This chat could not be kept. ${e.message}`));
+  };
+  useEffect(() => {
+    if (!busy) {
+      keepChat();
+    } else if (session.current && !timer.current) {
+      timer.current = window.setTimeout(keepChat, KEEP_MS);
+    }
+  }, [turns, busy]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** Ends the chat that runs, once it is kept. */
+  const end = () => {
+    keepChat();
+    const running = session.current;
+    session.current = '';
+    if (running) {
+      void keeping.current.then(() => chat.close(running)).catch(() => {});
+    }
+  };
+  useEffect(() => end, []); // eslint-disable-line react-hooks/exhaustive-deps
+  /** Starts with nothing, or with what was said in a chat from before. */
+  const begin = (as = '', said: Turn[] = []) => {
+    end();
+    key.current = as;
+    kept.current = said;
+    setTurns(said);
+    setId('');
+    setLive(null);
+    setBold('');
+    setReplies([]);
+    setProblem('');
+  };
+  const [removing, setRemoving] = useState<KeptChat | null>(null);
+  const showEarlier = () => {
+    setProblem('');
+    void keeping.current.then(() => chats.list(site)).then(setEarlier, (e: ApiError) => setProblem(e.message));
+  };
+  const goOn = (one: KeptChat) => {
+    if (one.key === key.current) {
+      setEarlier(null);
+      return;
+    }
+    setProblem('');
+    chats.read<Turn>(site, one.key).then((found) => (begin(found.key, settled(found.turns)), setEarlier(null)), (e: ApiError) => setProblem(e.message));
+  };
   useEffect(() => {
     // Follow what is said, but only the conversation moves, not the page next to it.
     const el = log.current;
@@ -196,7 +268,7 @@ export function ChatPanel({ site, path, text, quotes, onQuotes, onApply, onChang
     if (el && !selectedIn(el)) {
       el.scrollTop = el.scrollHeight;
     }
-  }, [turns]);
+  }, [turns, earlier]);
 
   const take = (events: AiEvent[]) =>
     setTurns((all) => {
@@ -288,7 +360,13 @@ export function ChatPanel({ site, path, text, quotes, onQuotes, onApply, onChang
     const ask = async () => {
       let chatId = session.current;
       if (!chatId) {
-        const opened = await chat.open(site, bold || undefined);
+        // What was said before goes along, also when the chat was closed after a while.
+        const goesOn = turns.length > 0 && !!key.current;
+        if (goesOn) {
+          await keeping.current;
+          setTurns(settled);
+        }
+        const opened = await chat.open(site, bold || undefined, goesOn ? key.current : undefined);
         chatId = session.current = opened.id;
         cursor.current = 0;
         after.current = 0;
@@ -311,7 +389,6 @@ export function ChatPanel({ site, path, text, quotes, onQuotes, onApply, onChang
         }
         // It was closed after a while without a message.
         session.current = '';
-        setTurns((all) => [...all.slice(0, -1), { kind: 'note', text: 'The chat had ended, so this is a new one. The tool does not know what was said before.' }, ...all.slice(-1)]);
         await ask();
       }
     } catch (e) {
@@ -349,8 +426,54 @@ export function ChatPanel({ site, path, text, quotes, onQuotes, onApply, onChang
     void chat.answer(session.current, requestId, optionId).catch((e: ApiError) => setProblem(e.message));
   };
 
+  if (earlier) {
+    const parts = [{ name: 'This page', list: earlier.filter((c) => c.path === path) }, { name: 'Other pages', list: earlier.filter((c) => c.path !== path) }];
+    return (
+      <div className="chat" role="group" aria-label="Earlier chats">
+        <div className="chat-head"><button type="button" className="ghost" onClick={() => setEarlier(null)}><ArrowLeft size={15} aria-hidden /> Back</button></div>
+        <div className="chat-log">
+          {problem && <p className="notice bad" role="alert">{problem}</p>}
+          {earlier.length === 0 && <p className="hint">No chats yet. What you ask the assistant is kept here, on this computer.</p>}
+          {parts.map(({ name, list }) => list.length > 0 && (
+            <section key={name} aria-label={name}>
+              <h3>{name}</h3>
+              <ul className="chat-earlier">
+                {list.map((c) => (
+                  <li key={c.key}>
+                    <button type="button" className="ghost grow" aria-current={c.key === key.current || undefined} onClick={() => goOn(c)}>
+                      <span title={c.title}>{c.title}</span>
+                      <span className="hint" title={new Date(c.at).toLocaleString()}>{[c.key === key.current ? 'Open now' : ago(c.at), c.tool, c.path !== path && c.path].filter(Boolean).join(' · ')}</span>
+                    </button>
+                    <button type="button" className="ghost" aria-label={`Delete “${c.title}”`} title="Delete" onClick={() => setRemoving(c)}><Trash2 size={15} aria-hidden /></button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))}
+        </div>
+        {removing && (
+          <Confirm title="Delete this chat?" action="Delete" onClose={() => setRemoving(null)} onConfirm={async () => {
+            await keeping.current;
+            await chats.remove(site, removing.key);
+            if (removing.key === key.current) {
+              // Nothing of it is to be kept again.
+              kept.current = latest.current;
+              begin();
+            }
+            setEarlier(await chats.list(site));
+          }}>
+            <p>“{removing.title}” goes from this app. Your pages stay as they are, and so does what the AI tool keeps of it itself.</p>
+          </Confirm>
+        )}
+      </div>
+    );
+  }
   return (
     <div className="chat" role="group" aria-label="Chat">
+      <div className="chat-head">
+        <button type="button" className="ghost" disabled={busy} title={busy ? 'Wait for the answer, or stop it first' : 'Look at a chat from before, or go on with it'} onClick={showEarlier}><History size={15} aria-hidden /> Earlier chats</button>
+        <button type="button" className="ghost" disabled={busy || turns.length === 0} title={busy ? 'Wait for the answer, or stop it first' : 'Start again with nothing. This chat stays under Earlier chats.'} onClick={() => begin()}><SquarePen size={15} aria-hidden /> New chat</button>
+      </div>
       <div ref={log} className="chat-log" role="log" tabIndex={0} aria-live="polite">
         {turns.length === 0 && <p className="hint">Ask for a change to this page, or a question about it. Changes come back as a proposal you can take or leave.</p>}
         {turns.map((t, i) => {

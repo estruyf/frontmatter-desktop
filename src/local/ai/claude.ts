@@ -62,7 +62,9 @@ export class ClaudeConnection implements AiConnection {
   private ended: Promise<void> = Promise.resolve();
   private sessionId = '';
   /** The conversation as Claude Code knows it; empty until it has said something. */
-  private conversation = '';
+  private known = '';
+  /** What was said before, should Claude Code no longer have that conversation. */
+  private earlier = '';
   private model = '';
   private effort = '';
   private plan = false;
@@ -88,6 +90,18 @@ export class ClaudeConnection implements AiConnection {
       await this.serve();
     }
     return { sessionId: this.sessionId, models: { availableModels: [...MODELS], currentModelId: 'default' }, modes: { availableModes: MODES, currentModeId: 'edit' }, configOptions: [{ id: 'effort', category: 'thought_level', type: 'select', currentValue: 'default', options: EFFORTS }] };
+  }
+
+  /** Whether it still has that conversation shows with the next message. */
+  async loadSession(_cwd: string, conversation: string, earlier: string): Promise<AcpSessionResponse & { sessionId: string }> {
+    const session = await this.newSession();
+    this.known = conversation;
+    this.earlier = earlier;
+    return session;
+  }
+
+  conversation(): string {
+    return this.known;
   }
 
   /** From the next message on. A name that isn't in the list is passed on as it is. */
@@ -132,7 +146,7 @@ export class ClaudeConnection implements AiConnection {
       ...(this.model ? [`--model=${this.model}`] : []),
       ...(this.effort ? [`--effort=${this.effort}`] : []),
       ...(chat
-        ? ['--tools=Glob,Grep', `--allowedTools=mcp__${SERVER}${this.plan ? '__read_file' : ''}`, `--mcp-config=${join(this.folder, 'mcp.json')}`, `--append-system-prompt=${INSTRUCTIONS}${this.plan ? ` ${PLAN}` : ''}`, this.conversation ? `--resume=${this.conversation}` : `--session-id=${next}`]
+        ? ['--tools=Glob,Grep', `--allowedTools=mcp__${SERVER}${this.plan ? '__read_file' : ''}`, `--mcp-config=${join(this.folder, 'mcp.json')}`, `--append-system-prompt=${INSTRUCTIONS}${this.plan ? ` ${PLAN}` : ''}`, this.known ? `--resume=${this.known}` : `--session-id=${next}`]
         : ['--tools=', '--no-session-persistence']),
     ];
   }
@@ -169,8 +183,8 @@ export class ClaudeConnection implements AiConnection {
       }
       if (message.type === 'result') {
         result = message;
-      } else if (message.type === 'assistant' && !this.conversation) {
-        this.conversation = next;
+      } else if (message.type === 'assistant' && !this.known) {
+        this.known = next;
       }
       this.report(message);
     });
@@ -202,10 +216,16 @@ export class ClaudeConnection implements AiConnection {
     }
     if (said.is_error) {
       // Should the conversation be gone, the next message starts a new one.
-      this.conversation = '';
+      this.known = '';
       const errors = Array.isArray(said.errors) ? said.errors.filter((e) => typeof e === 'string').join(' ') : '';
+      const { earlier } = this;
+      this.earlier = '';
+      if (earlier && /no conversation found/i.test(errors || str(said.result))) {
+        return this.prompt(_sessionId, earlier + text);
+      }
       throw new AcpError(str(said.result) || errors || 'it gave no answer', 'rpc', undefined, tail);
     }
+    this.earlier = '';
     return { stopReason: 'end_turn' };
   }
 

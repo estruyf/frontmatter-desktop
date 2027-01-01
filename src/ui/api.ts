@@ -251,13 +251,30 @@ export const chooseAi = (choice: Partial<Record<AiKind | 'tool', string>>) => po
 /** `long`: a question that takes a tool more time than a title does. */
 export const askAi = (ref: Ref, prompt: string, long = false, signal?: AbortSignal) => post<{ text: string }>('/api/ai/ask', { ...place(ref), prompt, long }, signal);
 export const chat = {
-  open: (ref: Ref, mode?: string) => post<{ id: string; tool: string; toolId: string } & AiOffers>('/api/ai/chat/open', { ...place(ref), mode }),
+  /** `from`: the kept chat that it goes on with. */
+  open: (ref: Ref, mode?: string, from?: string) => post<{ id: string; tool: string; toolId: string } & AiOffers>('/api/ai/chat/open', { ...place(ref), mode, from }),
   send: (id: string, prompt: string, path: string, text: string) => post('/api/ai/chat/send', { id, prompt, path, text }),
   events: (id: string, after: number) => call<{ events: AiEvent[]; next: number; busy: boolean; closed: boolean } & AiOffers>(`/api/ai/chat/events?${new URLSearchParams({ id, after: String(after) })}`),
   answer: (id: string, requestId: string, optionId: string | null) => post('/api/ai/chat/answer', { id, requestId, optionId }),
   cancel: (id: string) => post('/api/ai/chat/cancel', { id }),
   choose: (id: string, kind: AiKind, value: string) => post<AiOffers>('/api/ai/chat/choose', { id, kind, value }),
   close: (id: string) => post('/api/ai/chat/close', { id }),
+};
+/** A chat from before: what it started with, and the page it was about. */
+export interface KeptChat {
+  key: string;
+  title: string;
+  path: string;
+  at: string;
+  tool?: string;
+}
+/** The chats of a site that are kept on this computer. */
+export const chats = {
+  list: (ref: Ref) => call<KeptChat[]>(`/api/ai/chats?${new URLSearchParams({ repo: ref.repo })}`),
+  read: <T>(ref: Ref, key: string) => call<{ key: string; turns: T[] }>(`/api/ai/chats/one?${new URLSearchParams({ repo: ref.repo, key })}`),
+  /** `id`: the chat that runs, if there is one. */
+  keep: (ref: Ref, key: string, id: string, path: string, turns: unknown[]) => post('/api/ai/chats/keep', { ...place(ref), key, id, path, turns }),
+  remove: (ref: Ref, key: string) => post('/api/ai/chats/delete', { ...place(ref), key }),
 };
 
 /** A request holds 60 MB, of which some is for the text around the files. */
