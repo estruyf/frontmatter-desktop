@@ -198,6 +198,11 @@ export interface Remark {
   /** About one line of a file. `line` is null when that line is gone. */
   path?: string;
   line?: number | null;
+  /** `before`: about a line that goes away. */
+  side?: 'before' | 'after';
+  /** What GitHub knows it by, and the first one of the conversation it is in. */
+  id?: number;
+  answers?: number;
 }
 export interface ReviewDetail extends ReviewItem {
   text: string;
@@ -229,7 +234,7 @@ export function readReview(raw: Raw, me: string, part = ''): ReviewItem {
 export function readRemarks(raw: Raw, inline: unknown): Remark[] {
   const whole = list(raw.comments).map((c): Remark => ({ by: login(c.author), at: String(c.createdAt ?? ''), text: String(c.body ?? '') }));
   const answers = list(raw.reviews).map((r): Remark => ({ by: login(r.author), at: String(r.submittedAt ?? ''), text: String(r.body ?? ''), ...(r.state === 'APPROVED' ? { answer: 'approved' as const } : r.state === 'CHANGES_REQUESTED' ? { answer: 'changes' as const } : {}) }));
-  const lines = list(inline).map((c): Remark => ({ by: login(c.user), at: String(c.created_at ?? ''), text: String(c.body ?? ''), path: String(c.path ?? ''), line: typeof c.line === 'number' ? c.line : null }));
+  const lines = list(inline).map((c): Remark => ({ by: login(c.user), at: String(c.created_at ?? ''), text: String(c.body ?? ''), path: String(c.path ?? ''), line: typeof c.line === 'number' ? c.line : null, side: c.side === 'LEFT' ? 'before' : 'after', ...(typeof c.id === 'number' && { id: c.id }), ...(typeof c.in_reply_to_id === 'number' && { answers: c.in_reply_to_id }) }));
   return [...whole, ...answers, ...lines].filter((r) => r.text.trim() || r.answer).sort((a, b) => a.at.localeCompare(b.at));
 }
 

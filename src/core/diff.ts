@@ -6,6 +6,8 @@ export interface DiffLine {
   sign: Sign;
   /** The text in pieces; `hot` is what is different from the other version of this line. */
   parts: Array<{ text: string; hot: boolean }>;
+  /** Its number: in the old version for a line that went, in the new one for the others. */
+  line: number;
 }
 /** Lines to show, or how many that are the same were left out. */
 export type DiffBlock = DiffLine[] | number;
@@ -48,16 +50,17 @@ export function align(a: string[], b: string[], limit = 2_000_000): Array<{ sign
 }
 
 const tokens = (line: string) => line.match(/[\p{L}\p{N}\p{M}_]+|\s+|[^\p{L}\p{N}\p{M}_\s]/gu) ?? [];
-const whole = (sign: Sign, text: string): DiffLine => ({ sign, parts: [{ text, hot: false }] });
+type Unnumbered = Omit<DiffLine, 'line'>;
+const whole = (sign: Sign, text: string): Unnumbered => ({ sign, parts: [{ text, hot: false }] });
 
 /** The words that differ in a line that was rewritten. Null when the two have too little in common. */
-function words(before: string, after: string): [DiffLine, DiffLine] | null {
+function words(before: string, after: string): [Unnumbered, Unnumbered] | null {
   const steps = align(tokens(before), tokens(after), 1_000_000);
   const shared = steps?.reduce((n, s) => n + (s.sign === ' ' ? s.text.trim().length : 0), 0) ?? 0;
   if (!steps || shared < Math.min(before.trim().length, after.trim().length) * 0.4) {
     return null;
   }
-  const side = (sign: Sign): DiffLine => {
+  const side = (sign: Sign): Unnumbered => {
     const parts: DiffLine['parts'] = [];
     for (const s of steps) {
       if (s.sign !== ' ' && s.sign !== sign) {
@@ -104,10 +107,10 @@ export function compareTexts(before: string, after: string, around = 2): DiffBlo
   if (steps.every((s) => s.sign === ' ')) {
     return [];
   }
-  const lines: DiffLine[] = [];
+  const found: Unnumbered[] = [];
   for (let i = 0; i < steps.length; ) {
     if (steps[i].sign === ' ') {
-      lines.push(whole(' ', steps[i++].text));
+      found.push(whole(' ', steps[i++].text));
       continue;
     }
     const [gone, added]: [string[], string[]] = [[], []];
@@ -115,8 +118,14 @@ export function compareTexts(before: string, after: string, around = 2): DiffBlo
       (steps[i].sign === '-' ? gone : added).push(steps[i].text);
     }
     const pairs = gone.map((text, n) => (n < added.length ? words(text, added[n]) : null));
-    lines.push(...gone.map((text, n) => pairs[n]?.[0] ?? whole('-', text)), ...added.map((text, n) => pairs[n]?.[1] ?? whole('+', text)));
+    found.push(...gone.map((text, n) => pairs[n]?.[0] ?? whole('-', text)), ...added.map((text, n) => pairs[n]?.[1] ?? whole('+', text)));
   }
+  let [old, now] = [0, 0];
+  const lines = found.map((l): DiffLine => {
+    old += l.sign === '+' ? 0 : 1;
+    now += l.sign === '-' ? 0 : 1;
+    return { ...l, line: l.sign === '-' ? old : now };
+  });
   const near = new Uint8Array(lines.length);
   lines.forEach((l, i) => l.sign !== ' ' && near.fill(1, Math.max(0, i - around), i + around + 1));
   const blocks: DiffBlock[] = [];

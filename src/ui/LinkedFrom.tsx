@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import type { Site } from '../core/types';
 import { getLinksTo } from './api';
+import { couldLinkTo, type Could } from './LinkIdeas';
 import { summarise } from './ContentList';
 
 export type Linking = Array<{ path: string; count: number }>;
@@ -34,6 +35,9 @@ export const pageCount = (n: number) => (n === 1 ? '1 page' : `${n} pages`);
 /** The list, with a way to open each. */
 export function LinkedFrom({ site, path, onOpen }: { site: Site; path: string; onOpen: (path: string) => void }) {
   const found = useLinksTo(site, [path]);
+  const [could, setCould] = useState<Could[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState('');
   const titleOf = (p: string) => {
     const page = site.pages.find((x) => x.path === p);
     return page ? summarise(page, site).title : p;
@@ -51,6 +55,19 @@ export function LinkedFrom({ site, path, onOpen }: { site: Site; path: string; o
           ))}
         </ul>
       )}
+      {found && (could ? (
+        <>
+          <h3>Pages that could link here</h3>
+          {could.length === 0 ? <p className="hint">No other page has words of this title.</p> : (
+            <ul className="linked">{could.map((c) => <li key={c.path}><button className="link" title={c.path} onClick={() => onOpen(c.path)}>{titleOf(c.path)}</button> <span className="muted">has “{c.words}”</span></li>)}</ul>
+          )}
+        </>
+      ) : <div><button className="button" disabled={busy} onClick={() => {
+        setBusy(true);
+        setProblem('');
+        couldLinkTo(site, path, found.map((f) => f.path)).then(setCould, (e: Error) => setProblem(e.message)).finally(() => setBusy(false));
+      }}>{busy ? 'Looking…' : 'Find pages that could link here'}</button></div>)}
+      {problem && <p className="notice bad" role="alert">{problem}</p>}
     </section>
   );
 }

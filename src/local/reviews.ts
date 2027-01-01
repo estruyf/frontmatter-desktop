@@ -150,6 +150,17 @@ export async function reviewAsset(root: string, commit: string, path: string, pa
   return SHA.test(commit) && inner ? blob(part ? (await find(root, part, tools)).cwd : root, commit, inner) : null;
 }
 
+/** It is open, and nothing was added since it was looked at. */
+async function stillThat(tools: Tools, cwd: string, repo: string, number: string, head: string): Promise<void> {
+  const now = read<Raw>(await gh(tools, cwd, ['pr', 'view', number, '--repo', repo, '--json', 'headRefOid,state']));
+  if (now.state !== 'OPEN') {
+    throw new GitError('This review is closed already.');
+  }
+  if (now.headRefOid !== head) {
+    throw new GitError('Something was added to it since you opened it. Look at that first.');
+  }
+}
+
 /** Say yes, ask for something else, or only say something. It is about the version that was looked at. */
 export async function answerReview(root: string, { number: given, part = '', head, answer, text }: { number: number; part?: string; head: string; answer: string; text: string }, tools: Tools = {}): Promise<void> {
   const number = numbered(given);
@@ -161,16 +172,36 @@ export async function answerReview(root: string, { number: given, part = '', hea
     throw new GitError(event === 'COMMENT' ? 'Write something first.' : 'Say what has to change first.');
   }
   const { repo, cwd } = await find(root, part, tools);
-  const now = read<Raw>(await gh(tools, cwd, ['pr', 'view', number, '--repo', repo, '--json', 'headRefOid,state']));
-  if (now.state !== 'OPEN') {
-    throw new GitError('This review is closed already.');
-  }
-  if (now.headRefOid !== head) {
-    throw new GitError('Something was added to it since you opened it. Look at that first.');
-  }
+  await stillThat(tools, cwd, repo, number, head);
   const done = await gh(tools, cwd, ['api', '--method', 'POST', `repos/${repo}/pulls/${number}/reviews`, '-f', `commit_id=${head}`, '-f', `event=${event}`, '-f', `body=${text.trim()}`]);
   if (!done.ok) {
     throw new GitError(`GitHub did not take the answer: ${reason(done)}`);
+  }
+}
+
+/** Say something about one line of a file, or answer what was said there. */
+export async function commentReview(root: string, { number: given, part = '', head, path, line, side, answers, text }: { number: number; part?: string; head: string; path: string; line: number; side: string; answers?: number; text: string }, tools: Tools = {}): Promise<void> {
+  const number = numbered(given);
+  if (!text.trim()) {
+    throw new GitError('Write something first.');
+  }
+  const { repo, cwd } = await find(root, part, tools);
+  const to = `repos/${repo}/pulls/${number}/comments`;
+  if (answers !== undefined) {
+    const done = await gh(tools, cwd, ['api', '--method', 'POST', `${to}/${numbered(answers)}/replies`, '-f', `body=${text.trim()}`]);
+    if (!done.ok) {
+      throw new GitError(`GitHub did not take the answer: ${reason(done)}`);
+    }
+    return;
+  }
+  const inner = inPart(part, path);
+  if (!inner || !Number.isInteger(line) || line < 1) {
+    throw new GitError('This line could not be found.');
+  }
+  await stillThat(tools, cwd, repo, number, head);
+  const done = await gh(tools, cwd, ['api', '--method', 'POST', to, '-f', `commit_id=${head}`, '-f', `path=${inner}`, '-F', `line=${line}`, '-f', `side=${side === 'before' ? 'LEFT' : 'RIGHT'}`, '-f', `body=${text.trim()}`]);
+  if (!done.ok) {
+    throw new GitError(/\b422\b/.test(done.err) ? 'GitHub only takes comments on lines that changed, and it sees no change here. Use “What do you think?” instead.' : `GitHub did not take the comment: ${reason(done)}`);
   }
 }
 

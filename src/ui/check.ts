@@ -5,17 +5,17 @@ import { folderFor } from '../core/config';
 import { previewPath } from '../core/create';
 import { type Fit, fitOf } from '../core/fits';
 import { parseDate } from '../core/dates';
-import { asList, contentTypeFor, isEmpty, missingRequired } from '../core/fields';
+import { asList, contentTypeFor, fieldsOfItem, isEmpty, missingRequired } from '../core/fields';
 import { resolveImage } from '../core/media';
 import { dirname, extname, isAudio, isMedia, isPdf, join } from '../core/paths';
 import { readability, type Readability, sentencesIn, wordsIn } from '../core/readability';
-import type { FrontMatterData, PageFile, Site } from '../core/types';
+import type { Field, FrontMatterData, PageFile, Site } from '../core/types';
 import { summarise } from './ContentList';
 import { mediaIndex } from './site';
 import { writingStats } from './writing';
 
 /** What it is about, to look at one thing for the whole site. */
-export type FindingKind = 'link' | 'image' | 'alt' | 'field' | 'text';
+export type FindingKind = 'link' | 'image' | 'alt' | 'field' | 'text' | 'alone';
 export interface Finding {
   kind?: FindingKind;
   /** `bad`: visitors run into it. `warn`: worth a look. `info`: could not be decided here. */
@@ -34,6 +34,8 @@ export interface PageCheck {
   keywords: Array<{ word: string; missing: string[] }>;
   /** Links to other sites, each with its place. Whether they work has to be asked. */
   external: Array<{ url: string; at: { from: number; to: number } }>;
+  /** The pages of the site it links to, by their path. */
+  linked: string[];
 }
 
 interface Pointer {
@@ -88,18 +90,18 @@ const decoded = (url: string) => {
 };
 const plain = (address: string) => decoded(address).split(/[?#]/)[0].toLowerCase().replace(/(\/index)?(\.html?)?\/*$/, '') || '/';
 
-const known = new WeakMap<PageFile[], { site: Site; addresses: Set<string>; folders: Set<string>; paths: Set<string> }>();
+const known = new WeakMap<PageFile[], { site: Site; addresses: Map<string, string>; folders: Set<string>; paths: Set<string> }>();
 /** The addresses of all pages, and the parts of the site they are in. */
 function addressesOf(site: Site) {
   let found = known.get(site.pages);
   if (!found || found.site.config !== site.config) {
-    const addresses = new Set<string>(['/']);
+    const addresses = new Map<string, string>([['/', '']]);
     const folders = new Set<string>();
     for (const page of site.pages) {
       const { data } = summarise(page, site);
       try {
         const address = plain(previewPath(page.path, data, contentTypeFor(data, page.path, site.config), folderFor(page.path, site.config), site.config));
-        addresses.add(address);
+        addresses.set(address, page.path);
         folders.add(address.slice(0, address.lastIndexOf('/')));
       } catch {
         // A page with fields that make no address.
@@ -110,6 +112,25 @@ function addressesOf(site: Site) {
     known.set(site.pages, found);
   }
   return found;
+}
+
+/** The pages that are chosen in fields. */
+function relatedPages(site: Site, fields: Field[], data: FrontMatterData): string[] {
+  return fields.flatMap((f) => {
+    const values = [data[f.name]].flat();
+    if (f.type === 'fields' || f.type === 'block') {
+      return values.flatMap((v) => (v && typeof v === 'object' ? relatedPages(site, fieldsOfItem(f, v as FrontMatterData, site.config) ?? f.fields ?? [], v as FrontMatterData) : []));
+    }
+    if (f.type !== 'contentRelationship') {
+      return [];
+    }
+    const { paths, addresses } = addressesOf(site);
+    return values.flatMap((v) => {
+      const value = typeof v === 'string' ? v.replace(/^\//, '') : '';
+      const path = [value, join(site.config.root, value) ?? ''].find((p) => paths.has(p));
+      return path ? [path] : value ? [...addresses].filter(([a]) => a.endsWith(`/${value.toLowerCase()}`)).map(([, p]) => p) : [];
+    });
+  });
 }
 
 const short = (s: string, n = 60) => (s.length > n ? `${s.slice(0, n).trimEnd()}…` : s);
@@ -160,6 +181,7 @@ export function checkPage(site: Site, path: string, data: FrontMatterData, body:
   const site_ = config.websiteHost?.replace(/\/$/, '').toLowerCase();
   const external = new Map<string, { url: string; at: Pointer['at'] }>();
   let index: ReturnType<typeof addressesOf> | undefined;
+  const linked = new Set<string>();
   for (const { url: given, text, image, at } of pointersIn(body)) {
     let url = given.trim();
     if (image && !text.trim()) {
@@ -205,6 +227,8 @@ export function checkPage(site: Site, path: string, data: FrontMatterData, body:
       const target = file.startsWith('/') ? join(config.root, file) : join(dirname(path), file);
       if (!target || !index.paths.has(target)) {
         say('bad', `The page this links to is not there: ${short(file)}`, at, undefined, 'link');
+      } else {
+        linked.add(target);
       }
       continue;
     }
@@ -218,7 +242,11 @@ export function checkPage(site: Site, path: string, data: FrontMatterData, body:
       address = `/${join(own.endsWith('/') ? own.slice(1, -1) : dirname(own.slice(1)), file) ?? ''}`;
     }
     address = plain(address);
-    if (!index.addresses.has(address)) {
+    const target = index.addresses.get(address);
+    if (target) {
+      linked.add(target);
+    }
+    if (target === undefined) {
       const near = index.folders.has(address.slice(0, address.lastIndexOf('/')));
       say(near ? 'bad' : 'info', near ? `You have no page at this address: ${short(file)}` : `Not one of your pages, so check it yourself: ${short(file)}`, at, undefined, 'link');
     }
@@ -259,5 +287,5 @@ export function checkPage(site: Site, path: string, data: FrontMatterData, body:
     say('info', 'There is no text yet.');
   }
   const order = { bad: 0, warn: 1, info: 2 };
-  return { fit, findings: findings.sort((a, b) => order[a.level] - order[b.level]), reading, keywords, external: [...external.values()] };
+  return { fit, findings: findings.sort((a, b) => order[a.level] - order[b.level]), reading, keywords, external: [...external.values()], linked: [...linked, ...relatedPages(site, type.fields, data)] };
 }

@@ -92,6 +92,13 @@ export function readChange(answer: string): string | null {
   return found === undefined ? null : found.replace(/<\/?change>/g, '').replace(/\r\n/g, '\n').trim();
 }
 
+/** The same of an answer that is still being written: what there is of it. */
+export function changeSoFar(answer: string): string {
+  const at = answer.indexOf('<new>');
+  // The end can be half a tag.
+  return at < 0 ? '' : answer.slice(at + 5).replace(/<\/new>[\s\S]*$/, '').replace(/<\/?[a-z]*$/, '').replace(/<\/?change>/g, '').replace(/\r\n/g, '\n').trim();
+}
+
 /** What a whole page can be looked at for. */
 export type ReviewKind = 'proof' | 'tone' | 'human';
 export interface ReviewFinding {

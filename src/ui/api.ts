@@ -173,6 +173,9 @@ export const getReviewSite = <T>(ref: Ref, after: number) => call<{ site: T | nu
 export const openReviewSite = (ref: Ref, run: Which & { head: string; together: Together[]; root: string; start: string; prepare: string; variables?: string }) => post('/api/git/review-site', { ...place(ref), ...run });
 export const stopReviewSite = (ref: Ref) => post('/api/git/review-site-stop', place(ref));
 export const answerReview = (ref: Ref, answer: Which & { head: string; answer: 'approved' | 'changes' | 'comment'; text: string }) => post('/api/git/review-answer', { ...place(ref), ...answer });
+/** About one line, or an answer to what was said there. */
+export type LineComment = { text: string } & ({ answers: number } | { path: string; line: number; side: 'before' | 'after' });
+export const commentReview = (ref: Ref, comment: Which & { head: string } & LineComment) => post('/api/git/review-comment', { ...place(ref), ...comment });
 /** `merged` is false when GitHub does it a bit later. */
 export const mergeReview = (ref: Ref, which: Which, head: string) => post<Merged>('/api/git/review-merge', { ...place(ref), ...which, head });
 /** Make the site use the content that is online now. */
@@ -250,6 +253,24 @@ export const getOffers = () => call<AiOffers & { tool: string }>('/api/ai/offers
 export const chooseAi = (choice: Partial<Record<AiKind | 'tool', string>>) => post('/api/ai/prefs', choice);
 /** `long`: a question that takes a tool more time than a title does. */
 export const askAi = (ref: Ref, prompt: string, long = false, signal?: AbortSignal) => post<{ text: string }>('/api/ai/ask', { ...place(ref), prompt, long }, signal);
+/** The same, and while it is being written `onText` gets what there is of the answer. */
+export async function followAi(ref: Ref, prompt: string, onText: (text: string) => void): Promise<{ text: string }> {
+  const as = crypto.randomUUID();
+  let done = false;
+  let timer = 0;
+  const look = () => {
+    timer = window.setTimeout(() => {
+      void call<{ text: string }>(`/api/ai/ask/so-far?${new URLSearchParams({ as })}`).then(({ text }) => void (!done && text && onText(text)), () => {}).then(() => void (!done && look()));
+    }, 250);
+  };
+  look();
+  try {
+    return await post<{ text: string }>('/api/ai/ask', { ...place(ref), prompt, as });
+  } finally {
+    done = true;
+    clearTimeout(timer);
+  }
+}
 export const chat = {
   /** `from`: the kept chat that it goes on with. */
   open: (ref: Ref, mode?: string, from?: string) => post<{ id: string; tool: string; toolId: string } & AiOffers>('/api/ai/chat/open', { ...place(ref), mode, from }),

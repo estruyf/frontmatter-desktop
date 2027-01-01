@@ -1,11 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { folderFor } from '../core/config';
-import { previewPath } from '../core/create';
-import { contentTypeFor } from '../core/fields';
 import { parseFile } from '../core/frontmatter';
 import type { PageFile, Site } from '../core/types';
 import { getPage } from './api';
 import { summarise } from './ContentList';
+import { addressTo, inLink } from './LinkIdeas';
 import { type Heading, writingStats } from './writing';
 
 interface Props {
@@ -51,13 +49,12 @@ export function LinkDialog({ site, path, headings, selection, address, onClose }
   }, [site, target]);
 
   const choose = (page: PageFile) => {
-    const { data, title } = summarise(page, site);
-    const { config } = site;
+    const { title } = summarise(page, site);
     setTarget(page);
     setSections([]);
     setError('');
     setAnchor('');
-    setUrl(previewPath(page.path, data, contentTypeFor(data, page.path, config), folderFor(page.path, config), config));
+    setUrl(addressTo(page, site));
     if (!selection) setLabel(title);
   };
   const href = url.trim() + anchor;
@@ -67,7 +64,7 @@ export function LinkDialog({ site, path, headings, selection, address, onClose }
         e.preventDefault();
         if (!href) return;
         const text = label.trim() || href;
-        const destination = href.replace(/[\s()<>]/g, (c) => encodeURIComponent(c).replace('(', '%28').replace(')', '%29'));
+        const destination = inLink(href);
         onClose(`[${text}](${destination})`, { text, url: destination });
       }}>
         <h2>{name}</h2>

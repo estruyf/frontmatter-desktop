@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { changePrompt, isBold, readChange, readSuggestions, suggestPrompt } from '../../src/core/ai';
+import { changePrompt, isBold, changeSoFar, readChange, readSuggestions, suggestPrompt } from '../../src/core/ai';
 
 it('knows the modes in which a tool does not ask', () => {
   const copilot = (id: string, name: string) => ({ id: `https://agentclientprotocol.com/protocol/session-modes#${id}`, name });
@@ -48,4 +48,11 @@ describe('a change in the text', () => {
     expect(readChange('<new></new>')).toBe('');
     expect(readChange('I can not do that.')).toBeNull();
   });
+});
+
+it('reads a change while it is being written', () => {
+  expect(changeSoFar('Here it is <ne')).toBe('');
+  expect(changeSoFar('<new>\nOne **two')).toBe('One **two');
+  expect(changeSoFar('<new>One\n</ne')).toBe('One');
+  expect(changeSoFar('<new>One 1 < 2</new> bye')).toBe('One 1 < 2');
 });

@@ -34,6 +34,7 @@ import { CombineDialog, planFor } from './CombineView';
 import { Confirm } from './Confirm';
 import { summarise } from './ContentList';
 import { Fields } from './Fields';
+import { LinkIdeas } from './LinkIdeas';
 import { LinkedFrom } from './LinkedFrom';
 import { filesIn } from './FolderMenu';
 import { HistoryDialog } from './HistoryDialog';
@@ -111,9 +112,11 @@ interface Props {
   onSettings: (path: string, text: string) => Promise<void>;
   /** There are changes in them that are not saved. */
   settingsWait: boolean;
+  /** Find something in all pages. */
+  onFindAll?: (find: string) => void;
 }
 
-export function Editor({ site, page, draft, localSaved, setDraft, onSaved, nonce, workspace, onRun, onGone, onReload, beside, onSnippet, onChooseBeside, onCloseBeside, pages, onMoved, unsavedPages, onOpen, onBeside, onTranslate, onBack, back, online, neverOnline, onPublish, onSettings, settingsWait }: Props) {
+export function Editor({ site, page, draft, localSaved, setDraft, onSaved, nonce, workspace, onRun, onGone, onReload, beside, onSnippet, onChooseBeside, onCloseBeside, pages, onMoved, unsavedPages, onOpen, onBeside, onTranslate, onBack, back, online, neverOnline, onPublish, onSettings, settingsWait, onFindAll }: Props) {
   const { config } = site;
   const { path } = page;
   const [error, setError] = useState<ApiError | null>(null);
@@ -728,7 +731,7 @@ export function Editor({ site, page, draft, localSaved, setDraft, onSaved, nonce
               if (!replace(wrapped ?? text)) {
                 setError(new ApiError('The text changed in the meantime, so the snippet is left as it is.', 0));
               }
-            } })} onAsk={ai.ready ? askAbout : undefined} title={share.title} onProof={setProof} onError={(m) => setError({ message: m, status: 0 } as ApiError)} />
+            } })} onAsk={ai.ready ? askAbout : undefined} title={share.title} onProof={setProof} onFindAll={onFindAll} onError={(m) => setError({ message: m, status: 0 } as ApiError)} />
           </section>
 
           <Divider key={width} panes={panes} side={layout[width]} onChange={(side) => setLayout({ [width]: side })} />
@@ -760,6 +763,13 @@ export function Editor({ site, page, draft, localSaved, setDraft, onSaved, nonce
               }
             }} review={ai.ready && !locked && <TextReview review={textReview} />} onJump={jump} onField={toField} onFix={locked || !parsed.editable ? undefined : setField}>
               <TypeHints site={site} fit={fit} disabled={locked || !parsed.editable} usual={usualValues(fit, title, data, path, config)} onField={toField} onFill={(values) => Object.entries(values).forEach(([n, v]) => setField(n, v))} onType={(name) => setField('fmContentType', name)} onAdd={site.canPush ? () => setWidening(true) : undefined} />
+              <LinkIdeas site={site} path={path} body={draft.body} linked={check?.linked ?? []} onJump={jump} onOpen={onOpen} onLink={locked ? undefined : ({ from, to, words }, address) => {
+                const text = textView();
+                // The list can be a moment behind what is typed.
+                if (text?.state.sliceDoc(from, to) === words) {
+                  text.dispatch({ changes: { from, to, insert: `[${words}](${address})` }, userEvent: 'input' });
+                }
+              }} />
               {page.sha && <LinkedFrom site={site} path={path} onOpen={onOpen} />}
             </CheckPanel></div>}
             {panel === 'site' && <SiteFrame workspace={workspace} path={livePath} unsaved={dirty} onPick={pick} />}

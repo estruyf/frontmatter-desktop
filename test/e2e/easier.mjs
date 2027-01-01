@@ -263,6 +263,36 @@ export const easier = {
     await page.getByLabel('Title *').waitFor();
   },
 
+  async 'links: pages with the same words are offered, and the ones nothing links to'(t) {
+    const { page } = t;
+    await page.getByRole('button', { name: /Baking in winter/ }).first().click();
+    const editor = page.locator('.tab-page:not([hidden]) .cm-content');
+    await editor.waitFor();
+    await page.getByRole('group', { name: 'Side' }).getByRole('button', { name: /^Check/ }).click();
+    const could = page.getByRole('region', { name: 'Links you could add' });
+    await could.getByRole('button', { name: 'Slow rye bread at home', exact: true }).waitFor();
+    assert.equal(await could.getByRole('listitem').count(), 1);
+    await page.screenshot({ path: `${OUT}link-ideas.png` });
+    const linked = () => /I bake \[slow rye bread\]\(\S*slow-rye\S*\) today/.test(readFileSync(join(t.folder, 'content/pages/winter.md'), 'utf8'));
+    await could.getByRole('button', { name: 'Link “slow rye bread”' }).click();
+    await could.waitFor({ state: 'detached' });
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    for (let i = 0; i < 60 && !linked(); i++) {
+      await page.waitForTimeout(100);
+    }
+    assert.ok(linked(), 'the link is in the text, and saved');
+    // The other way around: which pages have words of this title.
+    await page.getByRole('button', { name: 'Find pages that could link here' }).click();
+    await page.getByText('has “baking in winter”').waitFor();
+    await page.screenshot({ path: `${OUT}link-ideas-here.png` });
+    await tab(t, 'Site check');
+    await page.getByRole('group', { name: 'What to show' }).getByRole('button', { name: /^No page links to it/ }).click();
+    const list = page.getByRole('list', { name: 'Pages to look at' });
+    await list.getByText('Baking in winter').waitFor();
+    assert.equal(await list.getByText('Slow rye bread at home').count(), 0);
+    await page.screenshot({ path: `${OUT}site-check-alone.png` });
+  },
+
   async 'tables: rows and columns are added, moved, sorted and removed'(t) {
     const { page } = t;
     await page.getByRole('button', { name: /Price list/ }).first().click();
@@ -312,5 +342,9 @@ export const easierOptions = {
   'links: follow when a page gets another name, and the page says who links to it': { more: linking },
   'links: without changing them, and who is told when a page is deleted': { more: linking },
   'site check: every page at once, by what it is about': { more: { 'content/journal/broken.md': '---\ntitle: Broken\n---\n\n[x](./gone.md) ![](/images/loaf.svg)\n' } },
+  'links: pages with the same words are offered, and the ones nothing links to': { more: {
+    'content/pages/winter.md': page_('Baking in winter', 'I bake slow rye bread today.\n\n## Slow rye bread\n\nIt takes long.'),
+    'content/pages/slow-rye.md': page_('Slow rye bread at home', 'More on baking in winter later.'),
+  } },
   'tables: rows and columns are added, moved, sorted and removed': { usual: true, more: { 'content/pages/prices.md': page_('Price list', 'What it costs.\n\n| Bread | Price |\n| --- | --- |\n| Rye | € 4 |\n| Baguette | € 12 |\n| Bun | € 1 |') } },
 };

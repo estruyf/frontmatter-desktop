@@ -10,9 +10,10 @@ import { parseFile } from '../core/frontmatter';
 import { basename, isImage, isMedia } from '../core/paths';
 import { type ContentUse, type Remark, type ReviewDetail, reviewId, type ReviewItem, type ReviewList } from '../core/review';
 import type { FileComparison, Site } from '../core/types';
-import { answerReview, getReviewDetail, getReviewFile, getReviews, mergeReview, reviewAssetUrl, pointToContent, type Which } from './api';
+import { answerReview, commentReview, getReviewDetail, getReviewFile, getReviews, mergeReview, reviewAssetUrl, pointToContent, type Which } from './api';
 import { Confirm } from './Confirm';
 import { summarise } from './ContentList';
+import type { Talk } from './LineTalk';
 import { answerOf } from './review';
 import { useReviewSite } from './reviewSite';
 import { imageUrl } from './site';
@@ -162,13 +163,16 @@ function AllReviews({ site, reviews: { list, error, look }, onWhich, onSetUp, on
   );
 }
 
+const Spoken = ({ of: r }: { of: Remark }) => (
+  <>
+    <p className="row wrap"><strong>{r.by || 'Someone'}</strong>{r.answer && <span className={`pill ${r.answer === 'changes' ? 'warn' : 'info'}`}>{r.answer === 'changes' ? 'Asked for changes' : 'Approved'}</span>}<span className="hint">{day(r.at)}{r.path !== undefined && r.answers === undefined && (r.line ? `, line ${r.line}` : ', about an earlier version')}</span></p>
+    {r.text.trim() && <Said text={r.text} />}
+  </>
+);
 const Remarks = ({ of, label }: { of: Remark[]; label: string }) => (
   <ul className="remarks" aria-label={label}>
     {of.map((r, i) => (
-      <li key={i}>
-        <p className="row wrap"><strong>{r.by || 'Someone'}</strong>{r.answer && <span className={`pill ${r.answer === 'changes' ? 'warn' : 'info'}`}>{r.answer === 'changes' ? 'Asked for changes' : 'Approved'}</span>}<span className="hint">{day(r.at)}{r.path !== undefined && (r.line ? `, line ${r.line}` : ', about an earlier version')}</span></p>
-        {r.text.trim() && <Said text={r.text} />}
-      </li>
+      <li key={i}><Spoken of={r} /></li>
     ))}
   </ul>
 );
@@ -237,8 +241,8 @@ function OneReview({ site, which: { part, number }, reviews, onWhich, onMerged, 
   const shown = files.slice(0, LISTED);
   const current = shown.find((f) => f.path === wanted) ?? shown[0];
   const about = found.remarks.filter((r) => r.path !== undefined);
-  const whole = found.remarks.filter((r) => r.path === undefined || !files.some((f) => f.path === r.path));
   const here = about.filter((r) => r.path === current?.path);
+  const whole = found.remarks.filter((r) => r.path === undefined || !files.some((f) => f.path === r.path));
   /** The title of a page that is on the site already. A new one has it once it is read. */
   const titleOf = (path: string) => {
     const now = page?.path === path ? page.file.after ?? page.file.before : null;
@@ -279,6 +283,19 @@ function OneReview({ site, which: { part, number }, reviews, onWhich, onMerged, 
       setBusy('');
       reviews.look();
     }
+  };
+  const talk: Talk = {
+    remarks: here, show: (r) => <Spoken of={r} />,
+    ...(open && { onSay: async (given) => {
+      setSaid('');
+      try {
+        await commentReview(site, { part, number, head: found.head, ...('answers' in given ? given : { ...given, path: current!.path }) });
+        setSaid('Your comment is on GitHub.');
+      } finally {
+        // Also after a refusal: something can have been added.
+        await load(true);
+      }
+    } }),
   };
   const answer = (kind: 'approved' | 'changes' | 'comment') => act(kind, async () => {
     await answerReview(site, { part, number, head: found.head, answer: kind, text });
@@ -353,7 +370,7 @@ function OneReview({ site, which: { part, number }, reviews, onWhich, onMerged, 
                 )}
               </header>
               {/* It stays there, so that going back to it does not read it again. */}
-              <div hidden={reads || show === 'site'} className="stack"><FileChanges site={site} path={current.path} readable={isPage(current.path) ? nameOf(current.path) : undefined} other={other} /></div>
+              <div hidden={reads || show === 'site'} className="stack"><FileChanges site={site} path={current.path} readable={isPage(current.path) ? nameOf(current.path) : undefined} other={other} talk={talk} /></div>
               {show === 'site' && (found.outside ? <p className="notice" role="note">This review comes from a copy of the repository, which anyone can make. The app does not run code from there. You can still read what changed.</p> : (
                 <div className="stack review-site">
                   {running.head && running.head !== found.head && <div className="notice" role="note">This is an earlier version. Something was added to the review since.<div className="row"><button type="button" className="button" onClick={() => setStarting(true)}>Run the new version…</button></div></div>}
@@ -376,7 +393,7 @@ function OneReview({ site, which: { part, number }, reviews, onWhich, onMerged, 
                   return own ? other.picture(own.path, 'after') : imageUrl(site, value, current.path);
                 } }} />
               )}
-              {here.length > 0 && <Remarks of={here} label="Said about this file" />}
+              {(reads || show === 'site') && here.length > 0 && <Remarks of={here} label="Said about this file" />}
             </section>
           )}
           {whole.length > 0 && <section className="sheet review-text" aria-label="What people said"><h2>What people said</h2><Remarks of={whole} label="Comments" /></section>}

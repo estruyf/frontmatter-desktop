@@ -30,6 +30,7 @@ import { type MediaTools, MediaToolsContext } from './MediaDialog';
 import { MediaView } from './MediaView';
 import { PageTabs, TabPage } from './PageTabs';
 import { NewPage } from './NewPage';
+import { ReplaceDialog } from './ReplaceDialog';
 import { type Command, Palette, isMac, isSettingsKey, ONLY_COMMANDS } from './Palette';
 import { changePages, dataOf, type SavedPages } from './publish';
 import { offerSettings, prefer, usePreferences } from './preferences';
@@ -123,6 +124,8 @@ export function App({ nonce, user, extended }: { nonce: string; user: string; ex
   const [creating, setCreating] = useState(false);
   /** What is typed in the search of the title bar when it opens. */
   const [finding, setFinding] = useState<string | null>(null);
+  /** Find and replace in all pages is open, and with this to start with. */
+  const [replacing, setReplacing] = useState<string | null>(null);
   const [kept, setKept] = useState<Tabs>(NO_TABS);
   /** The page to read next to the one that is shown. */
   const [beside, setBeside] = useState<string | null>(null);
@@ -312,6 +315,9 @@ export function App({ nonce, user, extended }: { nonce: string; user: string; ex
         e.preventDefault();
         const typed = e.shiftKey ? ONLY_COMMANDS : '';
         setFinding((on) => on ?? (document.querySelector('dialog[open]') ? null : typed));
+      } else if ((isMac() ? e.metaKey && !e.ctrlKey : e.ctrlKey) && !e.altKey && e.shiftKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        setReplacing((on) => on ?? (document.querySelector('dialog[open]') ? null : ''));
       }
     };
     addEventListener('keydown', onKey);
@@ -752,6 +758,7 @@ export function App({ nonce, user, extended }: { nonce: string; user: string; ex
     return [
       ...summaries.filter((p) => recent.includes(p.path) && p.path !== file).map((p) => page(p.path, p.title)),
       ...(from.canPush ? [{ id: 'new', label: 'New page', kind: 'Action', first: true, run: newPage }] : []),
+      ...(from.canPush ? [{ id: 'replace', label: 'Find and replace in all pages', kind: 'Action', first: true, run: () => setReplacing('') }] : []),
       ...(git?.git ? [{ id: 'publish', label: review.state?.on ? 'Send for review' : 'Publish', kind: 'Action', hint: 'Look at your changes and send them', first: true, run: () => void showChanges() }] : []),
       ...(git?.repos.some((r) => r.remote) ? [{ id: 'latest', label: 'Get latest', kind: 'Action', hint: 'Bring in what others published', first: true, run: () => void getLatest(from) }] : []),
       ...(git?.git ? [{ id: 'branch', label: 'Switch branch', kind: 'Action', hint: 'Or make a new one', first: true, run: toBranches }] : []),
@@ -932,6 +939,7 @@ export function App({ nonce, user, extended }: { nonce: string; user: string; ex
               onSettings={() => (setSettings(null), onSettings())}
               settingsWait={unsavedSettings}
               neverOnline={!!git && changesOf(git).find((c) => c.path === path)?.state === 'new'}
+              onFindAll={site.canPush ? setReplacing : undefined}
               onPublish={() => void publishPage(site, path).catch((e: ApiError) => setPullError(e))}
             />
           )}
@@ -1078,6 +1086,7 @@ export function App({ nonce, user, extended }: { nonce: string; user: string; ex
           onClose={() => setFinding(null)}
         />
       )}
+      {replacing !== null && site && <ReplaceDialog site={site} start={replacing} unsaved={unsavedPages} onSaved={onSaved} onOpen={openFile} onClose={() => setReplacing(null)} />}
       {creating && site && <NewPage site={site} paths={pages.map((f) => f.path)} folder={route.folder ?? ''} language={route.lang?.startsWith('!') ? '' : route.lang ?? ''} workspace={workspace} onClose={() => setCreating(false)} onTemplates={() => received(site)} onCreate={(...made) => void create(...made)} />}
       {translating && site && (
         <Translate

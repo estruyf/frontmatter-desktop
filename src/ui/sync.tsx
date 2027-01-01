@@ -1,9 +1,11 @@
 // Publishing from a folder on this computer: what it does, and the parts of its screen.
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { contentTypeFor, missingRequired } from '../core/fields';
 import { isImage } from '../core/paths';
+import { compareTexts, type DiffLine } from '../core/diff';
 import { type Passage, readChanges } from '../core/readable';
+import { type Conversation, conversations, isAt, LineTalk, type Spot, type Talk, Thread } from './LineTalk';
 import type { FileComparison, GitChange, GitState, Site } from '../core/types';
 import { type ApiError, assetUrl, getChange, getGit, syncGit, type SyncStep, undoChange } from './api';
 import { Changes } from './Changes';
@@ -159,7 +161,7 @@ export function useSync({ site, choice, onChoice, onDone, onUndone, onCombine, o
 export type Sync = ReturnType<typeof useSync>;
 
 /** What changed in a page, in the words of the page itself. */
-function Readable({ passages }: { passages: Passage[] }) {
+function Readable({ passages, talk }: { passages: Passage[]; talk?: (passage: Passage) => ReactNode }) {
   if (passages.length === 0) {
     return <p className="hint">Nothing changed in the text or the details. Only how the file is written is different.</p>;
   }
@@ -171,6 +173,7 @@ function Readable({ passages }: { passages: Passage[] }) {
         <div key={i}>
           {(p.detail || passages[i - 1]?.detail !== false || passages[i - 1].where !== p.where) && <h3>{p.where || 'Start of the text'}</h3>}
           <p>{p.parts.map((x, n) => (x.sign === '+' ? <ins key={n}>{x.text}</ins> : x.sign === '-' ? <del key={n}>{x.text}</del> : <span key={n}>{x.text}</span>))}</p>
+          {talk?.(p)}
         </div>
       ))}
     </div>
@@ -179,12 +182,14 @@ function Readable({ passages }: { passages: Passage[] }) {
 
 /** What is different in one file, read when it is shown. `moment`: another one reads it again.
  *  `readable`: it is a page, with this to name its details.
+ *  `talk`: what people said about its lines, and a way to say something.
  *  `other`: versions that are not in the folder, and where a picture is in each of them. */
 export interface OtherVersions {
   read: (path: string) => Promise<FileComparison>;
   picture: (path: string, which: 'before' | 'after') => string;
 }
-export function FileChanges({ site, path, moment, readable, other }: { site: Site; path: string; moment?: string; readable?: (field: string) => string; other?: OtherVersions }) {
+const spotOf = (l: DiffLine): Spot => ({ [l.sign === '-' ? 'before' : 'after']: [l.line, l.line] });
+export function FileChanges({ site, path, moment, readable, other, talk }: { site: Site; path: string; moment?: string; readable?: (field: string) => string; other?: OtherVersions; talk?: Talk }) {
   const [found, setFound] = useState<FileComparison | null>(null);
   const [error, setError] = useState('');
   const [lines, setLines] = useState(false);
@@ -198,6 +203,14 @@ export function FileChanges({ site, path, moment, readable, other }: { site: Sit
     };
   }, [site, path, moment, other]);
   const passages = useMemo(() => (found && readable && !found.unreadable ? readChanges(found.before ?? '', found.after ?? '', readable) : null), [found]); // eslint-disable-line react-hooks/exhaustive-deps
+  const said = useMemo(() => conversations(talk?.remarks ?? []), [talk?.remarks]);
+  // The lines that GitHub takes a comment on: what changed, and a little around it.
+  const near = useMemo(() => (talk && found && !found.unreadable ? compareTexts(found.before ?? '', found.after ?? '', 3).flatMap((b) => (typeof b === 'number' ? [] : b)) : []), [found, !talk]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** Those that have no place in what is shown. */
+  const others = (left: Conversation[]) => talk && left.length > 0 && (
+    <section className="stack tight" aria-label="Said about this file">{left.map((c, i) => <Thread key={c.first.id ?? i} of={c} talk={talk} />)}</section>
+  );
+  const alone = (what: ReactNode) => <>{what}{others(said)}</>;
   if (error) {
     return <div className="notice bad" role="alert">{error}</div>;
   }
@@ -206,18 +219,35 @@ export function FileChanges({ site, path, moment, readable, other }: { site: Sit
   }
   if (isImage(path) && other) {
     const sides = ([['before', 'It was'], ['after', 'It becomes']] as const).filter(([side]) => found.state !== (side === 'before' ? 'new' : 'deleted'));
-    return <div className="review-pictures">{sides.map(([side, label]) => <figure key={side}>{sides.length > 1 && <figcaption className="hint">{label}</figcaption>}<img className="review-image" src={other.picture(path, side)} alt={`${path}, ${label.toLowerCase()}`} /></figure>)}</div>;
+    return alone(<div className="review-pictures">{sides.map(([side, label]) => <figure key={side}>{sides.length > 1 && <figcaption className="hint">{label}</figcaption>}<img className="review-image" src={other.picture(path, side)} alt={`${path}, ${label.toLowerCase()}`} /></figure>)}</div>);
   }
   if (isImage(path) && found.state !== 'deleted') {
     return <img className="review-image" src={assetUrl(site, path, moment ?? opened)} alt={path} />;
   }
   if (found.unreadable) {
-    return <p className="hint">{found.unreadable === 'large' ? 'This file is too large to compare here.' : 'This file is not text, so there is nothing to compare.'}</p>;
+    return alone(<p className="hint">{found.unreadable === 'large' ? 'This file is too large to compare here.' : 'This file is not text, so there is nothing to compare.'}</p>);
   }
+  const spots: Spot[] = passages && !lines ? passages : compareTexts(found.before ?? '', found.after ?? '').flatMap((b) => (typeof b === 'number' ? [] : b.map(spotOf)));
+  /** A conversation is shown once, at the first place it is about. */
+  const at = (spot: Spot) => said.filter((c) => spots.find((s) => isAt(c, s)) === spot);
+  const passageTalk = (p: Passage) => {
+    const side = p.after ? 'after' : 'before';
+    const own = p[side];
+    if (!talk || !own) {
+      return null;
+    }
+    const inside = near.filter((l) => (l.sign === '-') === (side === 'before') && l.line >= own[0] && l.line <= own[1]);
+    return <LineTalk talk={talk} found={at(p)} side={side} line={(inside.findLast((l) => l.sign !== ' ') ?? inside.at(-1))?.line ?? own[1]} />;
+  };
+  const lineTalk = (l: DiffLine) => {
+    const own = spotOf(l);
+    return talk && <LineTalk talk={talk} found={said.filter((c) => isAt(c, own))} side={l.sign === '-' ? 'before' : 'after'} line={l.line} name={`Comment on line ${l.line}${l.sign === '-' ? ', which was removed' : ''}`} />;
+  };
   return (
     <>
-      {passages && !lines ? <Readable passages={passages} /> : <Changes before={found.before ?? ''} after={found.after ?? ''} />}
+      {passages && !lines ? <Readable passages={passages} talk={talk && passageTalk} /> : <Changes before={found.before ?? ''} after={found.after ?? ''} talk={talk && lineTalk} />}
       {passages && <div><button type="button" className="link" onClick={() => setLines(!lines)}>{lines ? 'Show what changed in the text' : 'Show the changed lines in the file'}</button></div>}
+      {others(said.filter((c) => !spots.some((s) => isAt(c, s))))}
     </>
   );
 }

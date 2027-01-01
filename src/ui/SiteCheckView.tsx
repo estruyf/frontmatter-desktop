@@ -20,11 +20,14 @@ interface Result {
   draft: boolean;
   findings: Finding[];
   external: string[];
+  linked: string[];
 }
 
 const ICONS = { bad: CircleX, warn: AlertTriangle, info: Info };
 const NAMES = { bad: 'Problem', warn: 'Worth a look', info: 'Good to know' };
-const KINDS: Array<[FindingKind, string]> = [['link', 'Links'], ['image', 'Images that are not there'], ['alt', 'Images without a description'], ['field', 'Fields'], ['text', 'Text']];
+const KINDS: Array<[FindingKind, string]> = [['link', 'Links'], ['image', 'Images that are not there'], ['alt', 'Images without a description'], ['field', 'Fields'], ['text', 'Text'], ['alone', 'No page links to it']];
+/** That nothing links to a page is no mistake, and true for most: it is only there to look for. */
+const fits = (f: Finding, kind: FindingKind | '') => (kind ? f.kind === kind : f.kind !== 'alone');
 /** At once on the screen, or a large site takes long to draw. */
 const PART = 50;
 /** As many addresses go in one question. */
@@ -63,10 +66,10 @@ export function SiteCheckView({ site, unsaved, onOpen }: Props) {
             const { title, draft: state } = summarise(page, site);
             const draft = !!state;
             try {
-              const { findings, external } = checkPage(site, page.path, data, body);
-              out.push({ path: page.path, title, draft, findings: findings.filter((f) => f.kind && f.level !== 'info'), external: external.map((e) => e.url) });
+              const { findings, external, linked } = checkPage(site, page.path, data, body);
+              out.push({ path: page.path, title, draft, findings: findings.filter((f) => f.kind && f.level !== 'info'), external: external.map((e) => e.url), linked: linked.filter((p) => p !== page.path) });
             } catch {
-              out.push({ path: page.path, title, draft, findings: [{ level: 'info', text: 'This page could not be checked.', kind: 'text' }], external: [] });
+              out.push({ path: page.path, title, draft, findings: [{ level: 'info', text: 'This page could not be checked.', kind: 'text' }], external: [], linked: [] });
             }
           }
           if (Date.now() - since > 40) {
@@ -78,7 +81,8 @@ export function SiteCheckView({ site, unsaved, onOpen }: Props) {
             return;
           }
         }
-        setResults(out);
+        const linked = new Set(out.flatMap((r) => r.linked));
+        setResults(out.map((r) => (linked.has(r.path) ? r : { ...r, findings: [...r.findings, { level: 'info', kind: 'alone', text: 'No other page links to this one.' }] })));
       } catch (e) {
         if (current) {
           setError((e as Error).message);
@@ -94,8 +98,8 @@ export function SiteCheckView({ site, unsaved, onOpen }: Props) {
     const no = new Set(gone);
     return (results ?? []).filter((r) => drafts || !r.draft).map((r) => ({ ...r, findings: [...r.external.filter((u) => no.has(u)).map((u): Finding => ({ level: 'bad', kind: 'link', text: `This link no longer works: ${u}` })), ...r.findings] }));
   }, [results, gone, drafts]);
-  const count = (k: FindingKind | '') => all.reduce((n, r) => n + r.findings.filter((f) => !k || f.kind === k).length, 0);
-  const shown = all.map((r) => ({ ...r, findings: r.findings.filter((f) => !kind || f.kind === kind) })).filter((r) => r.findings.length > 0)
+  const count = (k: FindingKind | '') => all.reduce((n, r) => n + r.findings.filter((f) => fits(f, k)).length, 0);
+  const shown = all.map((r) => ({ ...r, findings: r.findings.filter((f) => fits(f, kind)) })).filter((r) => r.findings.length > 0)
     .sort((a, b) => b.findings.filter((f) => f.level === 'bad').length - a.findings.filter((f) => f.level === 'bad').length || a.title.localeCompare(b.title));
   const urls = [...new Set(all.flatMap((r) => r.external))];
   const hidden = (results ?? []).filter((r) => r.draft).length;
@@ -147,6 +151,7 @@ export function SiteCheckView({ site, unsaved, onOpen }: Props) {
               <button className="button" disabled={busy} onClick={() => void ask()}>{asked && !busy ? 'Ask again' : 'Check those too'}</button>
             </div>
           )}
+          {kind === 'alone' && <p className="hint">Only links in the text and the fields of your pages count, not the menus and lists of your site. Open a page and look under Check for pages that could link to it.</p>}
           {shown.length === 0 && <p className="row"><CircleCheck size={17} className="saved" aria-hidden /> {kind ? 'Nothing of this kind was found.' : 'Nothing to improve was found.'}</p>}
           <ul className="site-findings" aria-label="Pages to look at">
             {shown.slice(0, most).map((r) => (

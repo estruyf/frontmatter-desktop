@@ -6,11 +6,12 @@ import { Decoration, EditorView, WidgetType } from '@codemirror/view';
 import { Check, RotateCcw, Sparkles, Undo2, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { changePrompt, readChange } from '../core/ai';
+import { changePrompt, changeSoFar, readChange } from '../core/ai';
 import { compareWords } from '../core/diff';
 import type { Site } from '../core/types';
-import { askAi } from './api';
+import { followAi } from './api';
 import { LINE_MARK } from './formatting';
+import { Said } from './Said';
 
 let count = 0;
 interface Work {
@@ -22,6 +23,8 @@ interface Work {
   original: string;
   /** With an answer in the text: what is different, for the marks. */
   steps: ReturnType<typeof compareWords> | null;
+  /** What was asked for already: it starts with that. */
+  wish?: string;
   /** Where the box is drawn. */
   dom: HTMLElement;
 }
@@ -96,7 +99,7 @@ export const inlineAi = StateField.define<Work | null>({
 });
 
 /** Open the box for a passage, without the empty space around it. */
-export function changeWithAi(view: EditorView, range: { from: number; to: number }) {
+export function changeWithAi(view: EditorView, range: { from: number; to: number }, wish = '') {
   if (view.state.readOnly) {
     return;
   }
@@ -109,7 +112,7 @@ export function changeWithAi(view: EditorView, range: { from: number; to: number
   const text = doc.sliceString(start, range.to);
   const original = text.trim();
   const from = original ? start + text.length - text.trimStart().length : range.to;
-  view.dispatch({ effects: put.of({ id: ++count, from, to: from + original.length, original, steps: null, dom: Object.assign(document.createElement('div'), { className: 'ai-inline' }) }) });
+  view.dispatch({ effects: put.of({ id: ++count, from, to: from + original.length, original, steps: null, wish, dom: Object.assign(document.createElement('div'), { className: 'ai-inline' }) }) });
 }
 
 const QUICK = [
@@ -122,10 +125,12 @@ const QUICK = [
 const TONES = ['Friendly', 'Professional', 'Confident', 'Casual', 'Direct', 'Enthusiastic', 'Diplomatic'];
 
 export function InlineAi({ view, work, site, title }: { view: EditorView; work: Work; site: Site; title: string }) {
-  const [typed, setTyped] = useState('');
+  const [typed, setTyped] = useState(work.wish ?? '');
   const [asked, setAsked] = useState('');
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
+  /** Something new, as far as it is written. It goes in the text when it is whole. */
+  const [soFar, setSoFar] = useState('');
   const input = useRef<HTMLInputElement>(null);
   const keep = useRef<HTMLButtonElement>(null);
   const run = useRef(0);
@@ -140,6 +145,25 @@ export function InlineAi({ view, work, site, title }: { view: EditorView; work: 
     return () => cancelAnimationFrame(frame);
   }, [done, work.dom]);
   useLayoutEffect(() => view.requestMeasure());
+  /** Below what is being written. It stays in sight, until the person scrolls. */
+  const end = useRef<HTMLParagraphElement>(null);
+  const follow = useRef(true);
+  useEffect(() => {
+    if (!busy) {
+      return;
+    }
+    follow.current = true;
+    const stop = () => void (follow.current = false);
+    window.addEventListener('wheel', stop, { passive: true });
+    return () => window.removeEventListener('wheel', stop);
+  }, [busy]);
+  useEffect(() => {
+    if (!soFar || !follow.current) {
+      return;
+    }
+    const frame = requestAnimationFrame(() => end.current?.scrollIntoView({ block: 'nearest' }));
+    return () => cancelAnimationFrame(frame);
+  }, [soFar]);
 
   const now = () => view.state.field(inlineAi);
   const close = () => {
@@ -168,9 +192,10 @@ export function InlineAi({ view, work, site, title }: { view: EditorView; work: 
     setAsked(instruction);
     setBusy(true);
     setProblem('');
+    setSoFar('');
     try {
       const { doc } = view.state;
-      const { text } = await askAi(site, changePrompt({ title, before: doc.sliceString(0, start.from), part: start.original, after: doc.sliceString(start.to), instruction }));
+      const { text } = await followAi(site, changePrompt({ title, before: doc.sliceString(0, start.from), part: start.original, after: doc.sliceString(start.to), instruction }), (said) => run.current === mine && !start.original && setSoFar(changeSoFar(said)));
       const at = now();
       if (run.current !== mine || !at) {
         return;
@@ -202,6 +227,12 @@ export function InlineAi({ view, work, site, title }: { view: EditorView; work: 
     }
   };
 
+  useEffect(() => {
+    if (work.wish) {
+      void ask(work.wish);
+    }
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
   return createPortal(
     <div role="group" aria-label="Change with AI" onKeyDown={(e) => {
       if (e.key === 'Escape' && !done) {
@@ -224,7 +255,8 @@ export function InlineAi({ view, work, site, title }: { view: EditorView; work: 
             {!busy && <button className="button primary" disabled={!typed.trim()}>{work.original ? 'Change' : 'Write'}</button>}
             <button type="button" className={busy ? 'button' : 'ghost'} aria-label={busy ? undefined : 'Close'} onClick={close}>{busy ? 'Stop' : <X size={16} />}</button>
           </form>
-          {busy ? <p className="hint" role="status">Working…</p> : work.original && (
+          {busy && soFar && <Said className="ai-writing" text={soFar} />}
+          {busy ? <p ref={end} className="hint" role="status">{soFar ? 'Writing…' : 'Working…'}</p> : work.original && (
             <div className="row wrap">{QUICK.map(([name, wish]) => <button key={name} type="button" className="button" onClick={() => void ask(wish)}>{name}</button>)}
               <select aria-label="Tone" value="" onChange={(e) => void ask(`Make the tone more ${e.target.value.toLowerCase()}. Keep what it says.`)}>
                 <option value="" disabled hidden>Change the tone…</option>

@@ -10,7 +10,11 @@ export interface Passage {
   where: string;
   detail: boolean;
   parts: Array<{ sign: Sign; text: string }>;
+  /** The lines of the file it is on, the first and the last, in each version that has it. */
+  before?: Lines;
+  after?: Lines;
 }
+export type Lines = [number, number];
 
 /** A value as text to read. */
 export function said(value: unknown): string {
@@ -37,19 +41,52 @@ function compareValues(before: string, after: string): Passage['parts'] {
   return ([['-', before], ['+', after]] as const).filter(([, text]) => text).map(([sign, text]) => ({ sign, text }));
 }
 
+const newlines = (text: string) => text.split('\n').length - 1;
+/** Where the text of a page starts in its file: how many lines are above it. */
+const above = (file: string, body: string) => {
+  const text = file.replace(/\r\n/g, '\n');
+  return text.endsWith(body) ? newlines(text.slice(0, text.length - body.length)) : 0;
+};
+/** The lines of one detail, above the text. */
+function linesOf(file: string, name: string, top: number): Lines | undefined {
+  const lines = file.split('\n').slice(0, top);
+  const from = lines.findIndex((l) => [name, `"${name}"`, `'${name}'`].some((n) => l.startsWith(n) && /^\s*[:=]/.test(l.slice(n.length))));
+  if (from < 0) {
+    return undefined;
+  }
+  const next = lines.findIndex((l, i) => i > from && /^[^\s-]|^(---|\+\+\+)/.test(l));
+  return [from + 1, next < 0 ? from + 1 : next];
+}
+
 /** Paragraphs, with a block of code as one of them. */
-function blocks(text: string): string[] {
-  const out: string[] = [];
+function blocks(text: string): Array<{ text: string; lines: Lines }> {
+  const out: Array<{ text: string; lines: Lines }> = [];
   let open = '';
-  for (const part of text.replace(/\r\n/g, '\n').split(/\n[ \t]*\n+/)) {
+  let [line, start] = [1, 1];
+  const close = () => {
+    const first = start + (/^\n*/.exec(open)![0].length);
+    const text = open.replace(/^\n+|\s+$/g, '');
+    if (text) {
+      out.push({ text, lines: [first, line - newlines(/\s*$/.exec(open)![0])] });
+    }
+    open = '';
+  };
+  // Every second one is the empty lines between two parts.
+  for (const [i, part] of text.replace(/\r\n/g, '\n').split(/(\n[ \t]*\n+)/).entries()) {
+    if (i % 2) {
+      line += newlines(part);
+      continue;
+    }
+    start = open ? start : line;
+    line += newlines(part);
     const fences = part.match(/^\s*(```|~~~)/gm)?.length ?? 0;
     open = open ? `${open}\n\n${part}` : part;
     if (fences % 2 === (open === part ? 0 : 1) || out.length > 5000) {
-      out.push(open);
-      open = '';
+      close();
     }
   }
-  return [...out, open].map((b) => b.replace(/^\n+|\s+$/g, '')).filter(Boolean);
+  close();
+  return out;
 }
 
 const headingOf = (block: string) => /^#{1,6}\s+(.+?)\s*#*$/m.exec(block.split('\n')[0])?.[1];
@@ -61,26 +98,37 @@ export function readChanges(before: string, after: string, nameOf: (field: strin
     return null;
   }
   const names = [...new Set([...Object.keys(b.data), ...Object.keys(a.data)])].filter((n) => !sameValue(a.data[n], b.data[n]));
-  const details = names.map((n): Passage => ({ where: nameOf(n), detail: true, parts: compareValues(said(a.data[n]), said(b.data[n])) })).filter((p) => p.parts.length > 0);
-  const steps = align(blocks(a.body), blocks(b.body));
+  const tops = [above(before, a.body), above(after, b.body)];
+  const details = names.map((n): Passage => ({ where: nameOf(n), detail: true, parts: compareValues(said(a.data[n]), said(b.data[n])), before: linesOf(before, n, tops[0]), after: linesOf(after, n, tops[1]) })).filter((p) => p.parts.length > 0);
+  const [old, now] = [blocks(a.body), blocks(b.body)];
+  const steps = align(old.map((x) => x.text), now.map((x) => x.text));
   if (!steps) {
     return null;
   }
   const text: Passage[] = [];
   let where = '';
+  let [o, n] = [0, 0];
+  const moved = (lines: Lines, by: number): Lines => [lines[0] + by, lines[1] + by];
   for (let i = 0; i < steps.length; ) {
     if (steps[i].sign === ' ') {
       where = headingOf(steps[i++].text) ?? where;
+      o++;
+      n++;
       continue;
     }
     const [gone, came]: [string[], string[]] = [[], []];
     for (; i < steps.length && steps[i].sign !== ' '; i++) {
       (steps[i].sign === '-' ? gone : came).push(steps[i].text);
     }
-    for (let n = 0; n < Math.max(gone.length, came.length); n++) {
-      text.push({ where, detail: false, parts: compareWords(gone[n] ?? '', came[n] ?? '') });
-      where = (came[n] !== undefined && headingOf(came[n])) || where;
+    for (let k = 0; k < Math.max(gone.length, came.length); k++) {
+      text.push({
+        where, detail: false, parts: compareWords(gone[k] ?? '', came[k] ?? ''),
+        ...(k < gone.length && { before: moved(old[o + k].lines, tops[0]) }), ...(k < came.length && { after: moved(now[n + k].lines, tops[1]) }),
+      });
+      where = (came[k] !== undefined && headingOf(came[k])) || where;
     }
+    o += gone.length;
+    n += came.length;
   }
   return [...details, ...text];
 }

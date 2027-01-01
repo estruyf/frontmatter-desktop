@@ -40,11 +40,25 @@ const [what, to] = args;
 if (what === 'api' && to === 'user') { console.log('ann'); process.exit(0); }
 if (what === 'api') {
   const at = args.find((a) => a.startsWith('repos/')) || '';
-  const [, number, part] = /^repos\\/[^/]+\\/[^/]+\\/pulls\\/(\\d+)\\/(comments|reviews)/.exec(at.startsWith('repos/${repo}/') ? at : '') || [];
+  const [, number, part, first] = /^repos\\/[^/]+\\/[^/]+\\/pulls\\/(\\d+)\\/(comments|reviews)(?:\\/(\\d+)\\/replies)?/.exec(at.startsWith('repos/${repo}/') ? at : '') || [];
   const pull = pulls.find((p) => p.number === Number(number));
   if (!pull) { console.error('gh: Not Found (HTTP 404)'); process.exit(1); }
-  if (part === 'comments') { console.log(JSON.stringify(pull.inline || [])); process.exit(0); }
-  const given = Object.fromEntries(args.filter((a, i) => args[i - 1] === '-f').map((a) => [a.slice(0, a.indexOf('=')), a.slice(a.indexOf('=') + 1)]));
+  const given = Object.fromEntries(args.filter((a, i) => /^-[fF]$/.test(args[i - 1])).map((a) => [a.slice(0, a.indexOf('=')), a.slice(a.indexOf('=') + 1)]));
+  if (part === 'comments' && !args.includes('POST')) { console.log(JSON.stringify(pull.inline || [])); process.exit(0); }
+  if (part === 'comments') {
+    const inline = pull.inline || [];
+    const about = first && inline.find((c) => c.id === Number(first));
+    if (!about) {
+      // Only what changed, and three lines around it.
+      const left = given.side === 'LEFT';
+      const hunks = [...git('diff', '-U3', pull.base + '...' + given.commit_id, '--', given.path).matchAll(/^@@ -(\\d+)(?:,(\\d+))? \\+(\\d+)(?:,(\\d+))? @@/gm)].map((m) => (left ? [m[1], m[2]] : [m[3], m[4]])).map(([at, n]) => [Number(at), Number(at) + Number(n ?? 1) - 1]);
+      if (!args.includes('line=' + given.line) || args[args.indexOf('line=' + given.line) - 1] !== '-F' || !hunks.some(([a, b]) => given.line >= a && given.line <= b)) { console.error('gh: Validation Failed (HTTP 422)'); process.exit(1); }
+    }
+    const made = { id: 500 + inline.length, user: { login: 'ann' }, body: given.body, created_at: '2026-12-30T11:30:00Z', ...(about ? { path: about.path, line: about.line, side: about.side, in_reply_to_id: about.id } : { path: given.path, line: Number(given.line), side: given.side }) };
+    change(pull.number, { inline: [...inline, made] });
+    console.log('{}');
+    process.exit(0);
+  }
   if (pull.author.login === 'ann' && given.event !== 'COMMENT') { console.error('gh: Can not approve your own pull request (HTTP 422)'); process.exit(1); }
   const state = { APPROVE: 'APPROVED', REQUEST_CHANGES: 'CHANGES_REQUESTED', COMMENT: 'COMMENTED' }[given.event];
   const said = { author: { login: 'ann' }, state, body: given.body, submittedAt: '2026-12-30T11:00:00Z', commit: given.commit_id };

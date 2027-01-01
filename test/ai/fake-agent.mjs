@@ -11,6 +11,7 @@
 //   markdown       answers with every kind of Markdown, in small pieces
 //   earlier        says what it was told of an earlier conversation
 //   remembers      says whether it loaded this conversation
+//   slowly         takes a while in the middle of writing something new
 //   hang           never ends the turn (until it is cancelled)
 //   deaf           never ends the turn, and ignores a cancel
 //   crash          prints an error and exits
@@ -76,7 +77,11 @@ async function turn(id, sessionId, prompt) {
   }
   // Asked to change a part of a page: water becomes cold water, and an empty part a sentence.
   const part = /<change>([\s\S]*?)<\/change>/.exec(prompt);
-  if (part && !words.includes('nonsense')) {
+  if (part && words.includes('slowly')) {
+    say(sessionId, '<new>\nThe **first** half');
+    await new Promise((r) => setTimeout(r, 1500));
+    say(sessionId, ' and the second.\n</new>');
+  } else if (part && !words.includes('nonsense')) {
     say(sessionId, `<new>\n${words.includes('marked') ? '- ' : ''}${part[1] ? part[1].replace('water', 'cold water').replace(', and', ' and') : 'Something new.'}\n</new>`);
   }
 

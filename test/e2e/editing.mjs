@@ -480,7 +480,7 @@ export const editing = {
 
   async 'upload a cover and paste an image into the text'(t) {
     await openLoaf(t);
-    await t.page.getByRole('button', { name: 'Replace' }).click();
+    await t.page.getByRole('button', { name: 'Replace', exact: true }).click();
     const window = t.page.getByRole('dialog', { name: 'Choose an image' });
     await window.getByRole('list', { name: 'Folders' }).getByRole('button', { name: /^images/ }).click();
     await window.getByText('loaf.svg').waitFor();
@@ -965,7 +965,7 @@ export const editing = {
     await openFolder(t, /^Ete-2026 Empty$/);
     await tab(t, 'Pages');
     await openLoaf(t);
-    await page.getByRole('button', { name: 'Replace' }).click();
+    await page.getByRole('button', { name: 'Replace', exact: true }).click();
     const window = page.getByRole('dialog', { name: 'Choose an image' });
     await window.getByRole('list', { name: 'Folders' }).getByRole('button', { name: /^images/ }).click();
     await window.getByRole('button', { name: /^Ete-2026/ }).waitFor();
@@ -1078,7 +1078,7 @@ export const editing = {
     }
     assert.deepEqual(disk.changed(), [LOAF, 'public/images/second.png']);
     // The cover can only be an image.
-    await page.getByRole('button', { name: 'Replace' }).click();
+    await page.getByRole('button', { name: 'Replace', exact: true }).click();
     await dialog.getByRole('button', { name: /morning\.svg/ }).waitFor();
     await dialog.getByLabel('Search media').fill('oven');
     await dialog.getByText('Nothing matches.').waitFor();

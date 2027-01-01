@@ -2241,7 +2241,7 @@ const scenarios = {
     const cut = page.getByRole('dialog', { name: 'Choose the part to keep' });
     const takeIt = () => choose.getByRole('button', { name: 'Use this image' }).click();
     const add = async (given) => {
-      await page.getByRole('button', { name: 'Replace' }).click();
+      await page.getByRole('button', { name: 'Replace', exact: true }).click();
       await choose.getByText('This field asks for 1200 × 630.').waitFor();
       await choose.locator('input[type=file]').setInputFiles(given);
     };
@@ -3890,6 +3890,179 @@ const scenarios = {
     assert.ok((await text.innerText()).includes(original));
   },
 
+  async 'inline: a slash asks the AI for something on that line'(t) {
+    const { page } = t;
+    await openLoaf(t);
+    const box = page.getByRole('group', { name: 'Change with AI' });
+    const menu = page.locator('.cm-tooltip-autocomplete');
+    const options = menu.getByRole('option');
+    const line = page.locator('.cm-line', { hasText: 'Mix flour and' });
+    const original = '- Mix flour and water, and leave it alone';
+    const changed = '- Mix flour and cold water and leave it alone';
+    // At once, with the wish behind the words of the line.
+    await line.click();
+    await page.keyboard.press('End');
+    await page.keyboard.type(' /ai make it cold', { delay: 15 });
+    await options.filter({ hasText: 'make it cold' }).waitFor();
+    assert.equal(await options.count(), 1);
+    await page.screenshot({ path: `${OUT}local-slash-ai.png` });
+    await page.keyboard.press('Enter');
+    await box.getByRole('button', { name: 'Keep' }).waitFor();
+    await box.getByText('make it cold').waitFor();
+    await box.getByRole('button', { name: 'Undo' }).click();
+    assert.equal(await line.innerText(), original);
+    // Enter right behind it, before the menu is there, does the same.
+    await line.click();
+    await page.keyboard.press('End');
+    await page.keyboard.type(' /ai make it cold');
+    await page.keyboard.press('Enter');
+    await box.getByRole('button', { name: 'Keep' }).click();
+    await box.waitFor({ state: 'detached' });
+    assert.equal(await line.innerText(), changed);
+    // From the menu: behind words it is only about the line.
+    await line.click();
+    await page.keyboard.press('End');
+    await page.keyboard.type(' /');
+    await options.nth(1).waitFor();
+    assert.deepEqual(await menu.locator('.cm-completionLabel').allInnerTexts(), ['Change this line with AI', 'Ask AI about this line']);
+    await page.screenshot({ path: `${OUT}local-slash-line.png` });
+    await options.nth(1).click();
+    const chat = page.getByRole('group', { name: 'Chat', exact: true });
+    await chat.getByRole('list', { name: 'About' }).getByText('Mix flour and cold water').waitFor();
+    assert.equal(await line.innerText(), changed);
+    // A slash between words is only that.
+    await line.click();
+    await page.keyboard.press('End');
+    await page.keyboard.type(' and / or');
+    assert.equal(await menu.count(), 0);
+    assert.equal(await line.innerText(), `${changed} and / or`);
+    // On an empty line, with the blocks, and the box asks what to write.
+    await page.keyboard.press('ControlOrMeta+End');
+    await page.keyboard.type('\n\n/');
+    await options.nth(3).waitFor();
+    assert.equal(await menu.locator('.cm-completionLabel').first().innerText(), 'Write with AI');
+    await page.keyboard.type('ai');
+    await options.filter({ hasText: 'Write with AI' }).waitFor();
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'What should change?');
+    await page.keyboard.type('An ending');
+    await page.keyboard.press('Enter');
+    await box.getByRole('button', { name: 'Keep' }).click();
+    // Something new is seen while it is written, and is not in the text before it is whole.
+    await box.waitFor({ state: 'detached' });
+    await page.keyboard.press('ControlOrMeta+End');
+    await page.keyboard.type('\n\n/ai write a paragraph about ovens slowly');
+    await page.keyboard.press('Enter');
+    await box.locator('.ai-writing strong').getByText('first').waitFor();
+    await box.getByText('Writing…').waitFor();
+    // Also at the end of the page it is in sight, above the bar with the number of words.
+    await page.waitForFunction(() => {
+      const [status, foot] = ['.ai-inline [role=status]', '.writing-foot'].map((s) => document.querySelector(s)?.getBoundingClientRect());
+      return status && foot && status.bottom <= foot.top;
+    });
+    assert.equal(await page.locator('.cm-line', { hasText: 'half' }).count(), 0);
+    await page.screenshot({ path: `${OUT}local-slash-writing.png` });
+    await box.getByRole('button', { name: 'Keep' }).click();
+    await page.locator('.cm-line', { hasText: 'half and the second.' }).waitFor();
+    // In code it is text.
+    await page.keyboard.press('ControlOrMeta+End');
+    await page.keyboard.type('\n\n```\n/ai run');
+    await page.keyboard.press('Enter');
+    assert.equal(await box.count(), 0);
+    await save(t);
+    const saved = read(t, LOAF);
+    assert.match(saved, /Something new\.\n+The \*\*first\*\* half and the second\.\n+```\n\/ai run\n/);
+    assert.equal(saved.match(/\/ai/g).length, 1);
+  },
+
+  async 'find: words in the page, and something else in their place'(t) {
+    const { page } = t;
+    await openLoaf(t);
+    const bar = page.getByRole('search', { name: 'Find in this page' });
+    const count = bar.getByRole('status');
+    const say = (words) => count.filter({ hasText: words }).waitFor();
+    const text = page.locator('.cm-content');
+    await page.keyboard.press('ControlOrMeta+f');
+    await bar.getByLabel('Find', { exact: true }).fill('the');
+    await say(/^1 of \d+$/);
+    const all = Number((await count.innerText()).split(' ').at(-1));
+    assert.equal(await page.locator('.cm-match').count(), all);
+    assert.equal(await page.locator('.cm-match-now').count(), 1);
+    await page.screenshot({ path: `${OUT}local-find.png` });
+    // Around, in both directions, while the typing stays in the bar.
+    await page.keyboard.press('Shift+Enter');
+    await say(`${all} of ${all}`);
+    await page.keyboard.press('Enter');
+    await say(`1 of ${all}`);
+    await bar.getByRole('button', { name: 'Capitals count' }).click();
+    await bar.getByRole('button', { name: 'Whole words only' }).click();
+    await page.waitForFunction((n) => Number(document.querySelector('.find-count').textContent.split(' ').at(-1)) < n, all);
+    await bar.getByRole('button', { name: 'Capitals count' }).click();
+    // One, and then all of them. The undo of the page brings them back.
+    await bar.getByLabel('Find', { exact: true }).fill('salt');
+    await say('1 of 1');
+    await bar.getByLabel('Replace with').fill('sea salt');
+    await bar.getByRole('button', { name: 'Replace', exact: true }).click();
+    await text.getByText('Add the starter and sea salt before bed').waitFor();
+    await bar.getByLabel('Find', { exact: true }).fill('two');
+    await bar.getByLabel('Replace with').fill('3');
+    await bar.getByRole('button', { name: 'Replace all' }).click();
+    await say('Replaced 2');
+    assert.ok(!/two/.test(await text.innerText()));
+    await text.click();
+    await page.keyboard.press('ControlOrMeta+z');
+    await text.getByText('by two hours').waitFor();
+    await bar.getByLabel('Find', { exact: true }).fill('nowhere at all');
+    await say('Not found');
+    // What is selected is what it starts with.
+    await text.getByText('Shape it').dblclick({ position: { x: 5, y: 5 } });
+    await page.keyboard.press('ControlOrMeta+f');
+    await page.waitForFunction(() => document.querySelector('.find-bar input').value === 'Shape', null, { timeout: 3000 });
+    await page.keyboard.press('Escape');
+    await bar.waitFor({ state: 'detached' });
+    assert.equal(await page.locator('.cm-match').count(), 0);
+    assert.equal(await page.evaluate(() => document.activeElement.classList.contains('cm-content')), true);
+  },
+
+  async 'find: in all pages, shown before it changes, and taken back'(t) {
+    const { page } = t;
+    const starter = 'content/journal/keeping-a-starter.md';
+    writeFileSync(join(t.folder, starter), `${read(t, starter)}\nOur flour is [flour](/flour) from flour.example.\n`);
+    await page.reload();
+    await openLoaf(t);
+    const [loaf, other] = [read(t, LOAF), read(t, starter)];
+    await page.keyboard.press('ControlOrMeta+f');
+    const bar = page.getByRole('search', { name: 'Find in this page' });
+    await bar.getByLabel('Find', { exact: true }).fill('flour');
+    await bar.getByRole('button', { name: 'All pages…' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Find and replace in all pages' });
+    await dialog.getByLabel('Replace with').fill('spelt');
+    const row = dialog.locator('.replace-list > ul > li');
+    const loafRow = row.filter({ hasText: 'Our country loaf' });
+    await loafRow.locator('ins').first().waitFor();
+    assert.equal(await dialog.locator('.replace-hits del').filter({ hasText: /^flour$/i }).count() > 2, true);
+    await page.screenshot({ path: `${OUT}local-replace-all.png` });
+    // Another page is left out, and only that one.
+    await row.filter({ hasText: 'starter' }).filter({ hasNotText: 'Our country loaf' }).first().getByRole('checkbox').uncheck();
+    const go = dialog.getByRole('button', { name: /^Replace in/ });
+    await go.click();
+    await dialog.getByText(/^Replaced in/).waitFor();
+    // A name that is chosen from a list is not a text.
+    assert.equal(read(t, LOAF), loaf.replace('Mix flour', 'Mix spelt'));
+    assert.equal(read(t, starter), other);
+    await dialog.getByRole('button', { name: 'Undo' }).click();
+    await dialog.getByText(/as before/).waitFor();
+    assert.equal(read(t, LOAF), loaf);
+    // All of them now, and addresses stay as they are.
+    await row.filter({ hasText: 'starter' }).filter({ hasNotText: 'Our country loaf' }).first().getByRole('checkbox').check();
+    await go.click();
+    await dialog.getByText(/^Replaced in/).waitFor();
+    assert.ok(read(t, starter).includes('is [spelt](/flour) from'), read(t, starter));
+    await dialog.getByRole('button', { name: 'Close' }).click();
+    // The page that is open has it too.
+    await page.locator('.cm-content').getByText('Mix spelt and water').waitFor();
+  },
+
   async 'image: details of my own, and in a snippet'(t) {
     const { page } = t;
     await tab(t, 'Site settings');
@@ -4021,7 +4194,7 @@ const scenarios = {
     // The field for an image still offers only images.
     await tab(t, 'Pages');
     await openLoaf(t);
-    await page.getByRole('button', { name: 'Choose image' }).or(page.getByRole('button', { name: 'Replace' })).first().click();
+    await page.getByRole('button', { name: 'Choose image' }).or(page.getByRole('button', { name: 'Replace', exact: true })).first().click();
     await page.getByRole('dialog').getByRole('list', { name: 'Folders' }).waitFor();
     assert.equal(await page.getByRole('dialog').getByRole('button', { name: /prices\.pdf|talk\.mp3/ }).count(), 0);
   },
@@ -4305,6 +4478,69 @@ const scenarios = {
     await page.getByRole('button', { name: 'All reviews' }).click();
     await page.getByRole('region', { name: 'Others' }).waitFor();
     assert.equal(await page.getByRole('region', { name: 'Waiting for you' }).count(), 0);
+    t.expected = /422/;
+  },
+
+  async 'reviews: say something about one line, and answer what is there'(t) {
+    const { page, hub } = t;
+    const lines = readFileSync(join(t.folder, LOAF), 'utf8').split('\n');
+    const end = lines.length + 1;
+    const made = hub.open('bo/summer', 'Loaf for the summer', (copy) => {
+      writeFileSync(join(copy, LOAF), `${lines.join('\n').replace(/^title: .*$/m, 'title: A summer loaf')}\nLess water in the summer.\n\nBake it early.\n`);
+      writeFileSync(join(copy, 'scripts/serve.mjs'), `// Theirs\n${readFileSync(join(copy, 'scripts/serve.mjs'), 'utf8')}`);
+    }, { inline: [
+      { id: 7, user: { login: 'cy' }, body: 'How much less?', path: LOAF, line: end, side: 'RIGHT', created_at: '2026-12-29T11:00:00Z' },
+      { id: 8, user: { login: 'bo' }, body: 'About ten grams.', path: LOAF, line: end, side: 'RIGHT', in_reply_to_id: 7, created_at: '2026-12-29T12:00:00Z' },
+      { id: 9, user: { login: 'cy' }, body: 'From before.', path: LOAF, line: null, side: 'RIGHT', created_at: '2026-12-29T10:00:00Z' },
+    ] });
+    const inline = () => hub.read().find((p) => p.number === made.number).inline;
+    await tab(t, 'Reviews');
+    await page.getByRole('button', { name: /Loaf for the summer/ }).click();
+    const file = page.getByRole('region', { name: LOAF });
+    const passage = (words) => file.locator('.readable > div').filter({ hasText: words });
+    const thread = passage('Less water in the summer.').getByRole('group', { name: 'What cy said' });
+    await thread.getByText('About ten grams.').waitFor();
+    await file.getByRole('region', { name: 'Said about this file' }).getByText('From before.').waitFor();
+    await thread.getByRole('button', { name: 'Answer' }).click();
+    await page.keyboard.type('Clear, thanks.');
+    await page.keyboard.press('ControlOrMeta+Enter');
+    await thread.getByRole('textbox').waitFor({ state: 'detached' });
+    await thread.getByText('Clear, thanks.').waitFor();
+    assert.equal(inline().at(-1).in_reply_to_id, 7);
+    // A paragraph, and a detail of the page.
+    const say = async (where, text) => {
+      await where.getByRole('button', { name: 'Comment', exact: true }).click();
+      await page.keyboard.type(text);
+      await page.screenshot({ path: `${OUT}local-review-line.png`, fullPage: true });
+      await where.getByRole('button', { name: 'Comment', exact: true }).click();
+      await where.getByRole('textbox').waitFor({ state: 'detached' });
+      await where.getByText(text).waitFor();
+    };
+    await say(passage('Bake it early.'), 'How early?');
+    assert.deepEqual([inline().at(-1).path, inline().at(-1).line, inline().at(-1).side], [LOAF, end + 2, 'RIGHT']);
+    await say(passage('summer loaf'), 'A good title.');
+    assert.equal(inline().at(-1).line, lines.findIndex((l) => l.startsWith('title:')) + 1);
+    await file.getByRole('button', { name: 'Show the changed lines in the file' }).click();
+    await file.getByText('How early?').waitFor();
+    assert.equal(await file.getByText('A good title.').count(), 1);
+    await page.screenshot({ path: `${OUT}local-review-lines.png`, fullPage: true });
+    // A file that is no page, and a line in it.
+    await page.getByRole('button', { name: /serve\.mjs/ }).click();
+    const code = page.getByRole('region', { name: 'scripts/serve.mjs' });
+    await code.getByRole('button', { name: 'Comment on line 1', exact: true }).click();
+    await page.keyboard.type('What is this for?');
+    // Something was added since: it is not put at a line that can be another one now, and the words stay.
+    writeFileSync(join(made.copy, 'content/journal/more.md'), 'More\n');
+    made.again('More');
+    await code.getByRole('button', { name: 'Comment', exact: true }).click();
+    await code.getByRole('alert').filter({ hasText: 'Something was added to it' }).waitFor();
+    await page.getByRole('button', { name: /more\.md/ }).waitFor();
+    await code.getByRole('button', { name: 'Comment', exact: true }).click();
+    await page.getByText('Your comment is on GitHub.').waitFor();
+    assert.deepEqual([inline().at(-1).body, inline().at(-1).line], ['What is this for?', 1]);
+    await page.setViewportSize({ width: 390, height: 800 });
+    await page.waitForTimeout(300);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'fits a narrow window');
     t.expected = /422/;
   },
 
@@ -6051,6 +6287,7 @@ const options = {
   'undo: the text, the fields and what AI did, also after it was saved': { autosave: true, ai: true },
   'undo: while it is being saved': { autosave: true },
   'inline: the AI changes a line in the text, to keep or undo': { ai: true },
+  'inline: a slash asks the AI for something on that line': { ai: true },
   'ask: the line or the selection under a right-click goes to the chat': { ai: true },
   'look: sees what others published, unless that is turned off': { remote: true },
   'start: get a site from another place': { remote: true },
@@ -6130,6 +6367,7 @@ const options = {
   'pull request: without the tool of GitHub it is finished there': { github: true, patch: reviewed },
   'pull request: no is remembered here, and the setting turns it on': { github: true },
   'reviews: read one of someone else, ask for changes, approve and merge': { github: true, patch: reviewed },
+  'reviews: say something about one line, and answer what is there': { github: true, patch: reviewed },
   'reviews: the site runs with the changes, in a copy that goes away again': { github: true, patch: reviewed },
   'reviews: who may only read can answer, and signing in comes first': { github: true, patch: reviewed },
   'reviews: content in a repository of its own, from sending it to using it': { github: true, submodule: true, patch: reviewed },

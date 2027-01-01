@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { compareTexts } from '../src/core/diff';
 import { readChanges } from '../src/core/readable';
 
 const page = (fields: string, body: string) => `---\n${fields}\n---\n\n${body}\n`;
@@ -31,5 +32,20 @@ describe('changes a writer can read', () => {
   });
   it('leaves front matter it can not read to the lines of the file', () => {
     expect(readChanges('---\ntitle: "x\n---\n\na', '---\ntitle: "x\n---\n\nb')).toBeNull();
+  });
+});
+
+describe('where it is in the file', () => {
+  it('has the lines of each paragraph and detail, in both versions', () => {
+    const before = '---\ntitle: Rye\ntags:\n- a\n- b\ndraft: true\n---\n\nOne.\n\n\nTwo\nlines.\n\n```\na\n\nb\n```\n\nGone.\n';
+    const after = before.replace('Rye', 'Bread').replace('- b', '- b\n- c').replace('lines.', 'rows.').replace('\nb\n', '\nc\n').replace('\nGone.\n', '');
+    const [old, now] = [before.split('\n'), after.split('\n')];
+    const of = (lines: string[], at?: [number, number]) => at && lines.slice(at[0] - 1, at[1]).join('\n');
+    expect(readChanges(before, after)!.map((p) => [of(old, p.before), of(now, p.after)])).toEqual([
+      ['title: Rye', 'title: Bread'], ['tags:\n- a\n- b', 'tags:\n- a\n- b\n- c'], ['Two\nlines.', 'Two\nrows.'], ['```\na\n\nb\n```', '```\na\n\nc\n```'], ['Gone.', undefined],
+    ]);
+  });
+  it('numbers the lines as they are in their own version', () => {
+    expect(compareTexts('a\nb\nc', 'a\nx\ny\nc').flat().map((l) => (typeof l === 'number' ? l : `${l.sign}${l.line}`))).toEqual([' 1', '-2', '+2', '+3', ' 4']);
   });
 });

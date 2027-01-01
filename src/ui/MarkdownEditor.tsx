@@ -4,7 +4,7 @@ import { HighlightStyle, syntaxHighlighting, syntaxTree } from '@codemirror/lang
 import { Compartment, EditorState } from '@codemirror/state';
 import { EditorView, keymap, placeholder } from '@codemirror/view';
 import { tags as t } from '@lezer/highlight';
-import { Bold, Code, Heading1, Heading2, Heading3, Heading4, ChevronDown, Heading, Image, Italic, Link, List, ListChecks, ListOrdered, Minimize2, Redo2, Undo2, Minus, Plus, Quote, Sparkles, SquareCode, Strikethrough, Table, TextQuote, Type } from 'lucide-react';
+import { Bold, Code, Heading1, Heading2, Heading3, Heading4, ChevronDown, Heading, Image, Italic, Link, List, ListChecks, ListOrdered, Minimize2, Redo2, Search, Undo2, Minus, Plus, Quote, Sparkles, SquareCode, Strikethrough, Table, TextQuote, Type } from 'lucide-react';
 import { type ReactNode, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { folderFor } from '../core/config';
 import { forPage } from '../core/snippetFind';
@@ -20,10 +20,13 @@ import { linkTarget, markdownFrom } from './pasteHtml';
 import { type SlashItem, slashMenu } from './slash';
 import { centre, typewriter } from './typewriter';
 import { formatted as withoutMarks, isFormatted, linkAt, toggleMark } from './formatted';
+import { type Asked, FindBar, readFinding } from './FindBar';
+import { finding } from './matches';
 import { found, show } from './found';
 import { changeWithAi, InlineAi, inlineAi } from './InlineAi';
 import { listLevels } from './lists';
 import { offerInMenu } from './menu';
+import { isMac } from './Palette';
 import { usePreferences } from './preferences';
 import { nextIssue, type Proof, proofIn, proofMarks, proofread, useWords } from './proof';
 import { writingStats } from './writing';
@@ -121,16 +124,48 @@ interface Props {
   title: string;
   /** What there is to correct in the text. Null when it is not looked at. */
   onProof?: (proof: Proof | null) => void;
+  /** Find something in all pages. */
+  onFindAll?: (find: string) => void;
 }
 
 /** Give the component a new key to replace the text from outside. */
-export function MarkdownEditor({ site, path, steps, above, focus, onFocus, typing, onTyping, formatted, onFormatted, value, readOnly, nonce, onChange, onError, onMedia, onSnippet, onChangeSnippet, onMakeSnippet, onAsk, title, onProof }: Props) {
+export function MarkdownEditor({ site, path, steps, above, focus, onFocus, typing, onTyping, formatted, onFormatted, value, readOnly, nonce, onChange, onError, onMedia, onSnippet, onChangeSnippet, onMakeSnippet, onAsk, title, onProof, onFindAll }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const images = useImages();
   const [link, setLink] = useState<{ text: string; url?: string } | null>(null);
   /** The passage the AI tool works on, and the editor it is in. */
   const [work, setWork] = useState<{ view: EditorView; at: NonNullable<ReturnType<typeof readWork>> } | null>(null);
+  /** What is looked for in the text, and how many there are. Null while the bar is away. */
+  const [finder, setFinder] = useState<{ view: EditorView; asked: Asked } | null>(null);
+  const [hits, setHits] = useState({ at: -1, all: 0 });
+  const openFind = () => {
+    const editor = view.current;
+    if (editor) {
+      const { from, to } = editor.state.selection.main;
+      const chosen = editor.state.sliceDoc(from, to);
+      setFinder((now) => ({ view: editor, asked: { id: (now?.asked.id ?? 0) + 1, find: chosen.includes('\n') ? '' : chosen.slice(0, 200), from } }));
+    }
+  };
+  const bar = useRef<HTMLDivElement>(null);
+  const keys = useRef(openFind);
+  keys.current = openFind;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.altKey || e.shiftKey || !(isMac() ? e.metaKey && !e.ctrlKey : e.ctrlKey) || e.key.toLowerCase() !== 'f' || !bar.current?.checkVisibility() || document.querySelector('dialog[open]')) {
+        return;
+      }
+      // With two pages next to each other, it is about the one someone works in.
+      const own = bar.current.closest('.editor');
+      const other = document.activeElement?.closest('.editor');
+      if (!other || other === own || !other.querySelector('.find-here')) {
+        e.preventDefault();
+        keys.current();
+      }
+    };
+    addEventListener('keydown', onKey);
+    return () => removeEventListener('keydown', onKey);
+  }, []);
   const tools = useMemo(() => formatting((v) => {
     const { from, to } = v.state.selection.main;
     const there = isFormatted(v.state) ? linkAt(v.state) : null;
@@ -228,6 +263,10 @@ export function MarkdownEditor({ site, path, steps, above, focus, onFocus, typin
         ...(ask ? [{ label: 'Snippet', hint: 'one of your own blocks', run: (v: EditorView) => ask('', inserter(v)) }] : []),
       ];
     };
+    const askAbout = (v: EditorView, { from, to }: { from: number; to: number }) => {
+      v.dispatch({ effects: show.of({ from, to }) });
+      latest.current.onAsk?.(v.state.sliceDoc(from, to).trim());
+    };
     /** On a Mac a right-click selects the word under it, so what was selected is read before. */
     let before: { from: number; to: number } | null = null;
     /** The word a right-click selected by itself (or 'next' until it does): nobody chose that one. */
@@ -239,8 +278,9 @@ export function MarkdownEditor({ site, path, steps, above, focus, onFocus, typin
         doc: initial.current.value,
         extensions: [
           EditorView.cspNonce.of(initial.current.nonce),
-          slashMenu(blocks),
+          slashMenu(blocks, () => (latest.current.onAsk ? { change: changeWithAi, about: askAbout } : undefined)),
           found,
+          finding,
           inlineAi,
           snippetBox(snippetHost.current),
           keymap.of([
@@ -286,6 +326,9 @@ export function MarkdownEditor({ site, path, steps, above, focus, onFocus, typin
               setProof(found);
               latest.current.onProof?.(found);
             }
+            if (u.state.field(finding) !== u.startState.field(finding)) {
+              setHits(readFinding(u.view));
+            }
             const at = readWork(u.view);
             if (at !== u.startState.field(inlineAi)) {
               setWork(at && { view: u.view, at });
@@ -327,10 +370,7 @@ export function MarkdownEditor({ site, path, steps, above, focus, onFocus, typin
                 offerInMenu(selected ? 'Change the selection with AI…' : text ? 'Change this line with AI…' : 'Write here with AI…', () => changeWithAi(v, { from, to }));
               }
               if (ask && text) {
-                offerInMenu(selected ? 'Ask AI about the selection' : 'Ask AI about this line', () => {
-                  v.dispatch({ effects: show.of({ from, to }) });
-                  latest.current.onAsk?.(text);
-                });
+                offerInMenu(selected ? 'Ask AI about the selection' : 'Ask AI about this line', () => askAbout(v, { from, to }));
               }
               if (selected && text && make) {
                 offerInMenu('Make a snippet of this…', () => make(text));
@@ -358,6 +398,7 @@ export function MarkdownEditor({ site, path, steps, above, focus, onFocus, typin
     view.current = editor;
     return () => {
       setWork(null);
+      setFinder(null);
       editor.destroy();
     };
   }, [tools]);
@@ -434,7 +475,7 @@ export function MarkdownEditor({ site, path, steps, above, focus, onFocus, typin
   );
   return (
     <>
-      <div className="markdown-head">
+      <div ref={bar} className="markdown-head find-here">
         <div className="toolbar" role="toolbar" aria-label="Formatting">
           <Steps steps={steps} />
           <span className="tool-gap" aria-hidden />
@@ -446,10 +487,12 @@ export function MarkdownEditor({ site, path, steps, above, focus, onFocus, typin
           {onAsk && tool('Change with AI', Sparkles, (v) => changeWithAi(v, passage(v)), 'Mod-j')}
           {more('More formatting', ['Numbered list', 'Task list', 'Strikethrough', 'Code', 'Code block', 'Table', 'Divider'], <><Plus size={17} aria-hidden /> <ChevronDown size={13} aria-hidden /></>)}
           <span className="grow" />
+          <button className="ghost" aria-label="Find and replace" title="Find and replace (Ctrl/Cmd+F)" aria-pressed={!!finder} onMouseDown={(e) => e.preventDefault()} onClick={() => (finder ? (setFinder(null), view.current?.focus()) : openFind())}><Search size={17} /></button>
           <button className="ghost markdown-toggle" aria-pressed={!formatted} title={formatted ? 'Show the Markdown the text is written in' : 'Hide the Markdown, and see the text as it reads'} onMouseDown={(e) => e.preventDefault()} onClick={() => onFormatted(!formatted)}><Code size={16} aria-hidden /> Markdown</button>
           {focus && <button className="ghost focus-toggle" aria-label="Typewriter mode" title="Typewriter mode: the line you write stays in the middle, and the rest fades" aria-pressed={typing} onClick={() => onTyping(!typing)}><Type size={16} /></button>}
           {focus && <button className="ghost focus-toggle" aria-label="Leave focus" title="Leave focus (Esc)" onClick={onFocus}><Minimize2 size={16} /></button>}
         </div>
+        {finder && <FindBar view={finder.view} asked={finder.asked} now={hits} readOnly={readOnly} onAll={onFindAll} onClose={() => setFinder(null)} />}
       </div>
       <div className="writing">
         {above}

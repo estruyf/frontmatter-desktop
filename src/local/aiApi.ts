@@ -41,6 +41,8 @@ export function createAi({ dataDir, tools: custom = [] }: AiOptions) {
   const history = new AiHistory(join(dataDir, 'chats'));
   /** Which tool answers in each chat. */
   const answers = new Map<string, { toolId: string; tool: string }>();
+  /** What the questions that run have as an answer so far, by the name the window gave them. */
+  const writing = new Map<string, string>();
   const file = join(dataDir, 'ai.json');
   let prefs: Prefs | null = null;
   /** For each chat, what the window has that is not on disk yet: the page being edited. */
@@ -111,8 +113,15 @@ export function createAi({ dataDir, tools: custom = [] }: AiOptions) {
         throw new BadRequest('There is nothing to ask.');
       }
       const { tool, model, level } = await chosen();
-      return sessions.ask({ tool, cwd: project.root, prompt, model, level, ...(given.long === true ? { timeoutMs: LONG_MS } : {}) });
+      const as = text(given.as, 100);
+      try {
+        return await sessions.ask({ tool, cwd: project.root, prompt, model, level, ...(given.long === true ? { timeoutMs: LONG_MS } : {}), ...(as ? { onText: (said) => writing.set(as, said) } : {}) });
+      } finally {
+        writing.delete(as);
+      }
     },
+    /** What a question has as an answer so far. Empty when there is nothing yet, or it is done. */
+    soFar: (as: string) => ({ text: writing.get(as) ?? '' }),
     async open(project: Project, given: Record<string, unknown>) {
       const { tool, model, level, mode } = await chosen();
       const pages = new Map<string, string>();

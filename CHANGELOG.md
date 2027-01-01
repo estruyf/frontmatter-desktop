@@ -4,6 +4,13 @@ What changed for people who use the app. The part of a version becomes the notes
 
 ## [Unreleased]
 
+- **Ask AI with a `/` in the text**: type `/ai` and what should happen on the line it is about, such as `/ai make this shorter`, and press Enter. On an empty line it writes something new, such as `/ai write a paragraph about sourdough`, and you see it while it is written. Then you keep or undo it. AI is in the menu of `/` too, which now also opens behind the words on a line.
+- **Find and replace in a page**: press ⌘F (Ctrl+F), or click the magnifying glass above the text. You see how many there are, go through them, and replace one or all. You can look for the exact capitals or for whole words only.
+- **Find and replace in all pages**: press ⇧⌘F (Ctrl+Shift+F), or look for it with ⌘P. You see every place first, with what it becomes, and choose which pages to change. **Undo** brings it all back. It changes the text and the written details of a page, and leaves addresses, tags and choices alone.
+- **Links you could add**: the **Check** of a page shows words that are also in the title of another page, with a button to link to it. **Find pages that could link here** does the same the other way around. It compares words on your computer, without AI.
+- **Pages that nothing links to**: a new choice in the **Site check**.
+- **Comment on one part of a review**: under each paragraph or detail that changed is **Comment**, and you can answer what others said there. In the changed lines of a file, you can comment on one line. Comments are shown where they belong instead of all below the file, and they are on GitHub too.
+
 ## [0.3.0-beta.4] - 2027-01-01
 
 - **Earlier chats with the AI assistant**: your chats are kept on this computer. Click **Earlier chats** above the chat to open one and go on with it, also when it was about another page or you closed the app in between. **New chat** starts again with nothing. You can delete a chat there.

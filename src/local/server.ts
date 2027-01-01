@@ -24,7 +24,7 @@ import { changeOf, GitError, gitState, history, pull, sync, undoChange, versionA
 import { listBranches, switchBranch } from './branches';
 import { checkReview, leaveReview, reviewState, sendForReview, type Tools, pointToContent } from './review';
 import { ReviewSites } from './reviewSite';
-import { answerReview, listReviews, mergeReview, reviewAsset, reviewDetail, reviewFile } from './reviews';
+import { answerReview, commentReview, listReviews, mergeReview, reviewAsset, reviewDetail, reviewFile } from './reviews';
 import { applyCombine, lookCombine } from './combine';
 import { checkLinks } from './links';
 import { BadRequest, ConflictError, type Project } from './project';
@@ -605,6 +605,8 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
         const given = await body(req);
         return ai.ask(await project(given.repo), given);
       }
+      case 'GET ai/ask/so-far':
+        return ai.soFar(query.get('as') ?? '');
       case 'POST ai/chat/open': {
         const given = await body(req);
         return ai.open(await project(given.repo), given);
@@ -747,6 +749,15 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
         const given = await body(req);
         const p = await project(given.repo);
         await answerReview(p.root, { number: Number(given.number), part: text(given.part), head: text(given.head, 64), answer: text(given.answer, 20), text: text(given.text, 20_000) }, toolsFor((await p.load()).config));
+        return { ok: true };
+      }
+      case 'POST git/review-comment': {
+        const given = await body(req);
+        const p = await project(given.repo);
+        await commentReview(p.root, {
+          number: Number(given.number), part: text(given.part), head: text(given.head, 64), path: text(given.path), line: Number(given.line), side: text(given.side, 10),
+          ...(given.answers !== undefined && { answers: Number(given.answers) }), text: text(given.text, 20_000),
+        }, toolsFor((await p.load()).config));
         return { ok: true };
       }
       case 'POST git/review-merge': {

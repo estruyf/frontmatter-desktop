@@ -83,6 +83,8 @@ export interface AskOptions {
   level?: string;
   timeoutMs?: number;
   signal?: AbortSignal;
+  /** All it has said so far, each time there is more. */
+  onText?: (text: string) => void;
 }
 
 export interface OpenOptions {
@@ -298,6 +300,7 @@ export class AiSessions {
           update: (_session, update) => {
             if (update.sessionUpdate === 'agent_message_chunk') {
               answer += chunk(update);
+              opts.onText?.(answer);
             } else if (update.sessionUpdate === 'tool_call' && answer) {
               before += answer;
               answer = '';
