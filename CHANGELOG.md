@@ -4,6 +4,8 @@ What changed for people who use the app. The part of a version becomes the notes
 
 ## [Unreleased]
 
+## [0.3.0-beta.4] - 2027-01-01
+
 - **Earlier chats with the AI assistant**: your chats are kept on this computer. Click **Earlier chats** above the chat to open one and go on with it, also when it was about another page or you closed the app in between. **New chat** starts again with nothing. You can delete a chat there.
 - The AI assistant still knows what was said when you go on with a chat after a while. It had forgotten it.
 
