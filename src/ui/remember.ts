@@ -76,6 +76,8 @@ export const forget = (user: string, ref: Ref) => inSites('readwrite', (sites) =
 export const foldersKey = (site: Site) => `${FOLDERS}${site.owner}/${site.repo}`;
 /** The folder that was open last under Media. */
 export const mediaKey = (site: Site) => `${MEDIA}${site.owner}/${site.repo}`;
+/** The folders that are open under Files. */
+export const filesKey = (site: Site) => `files:${site.owner}/${site.repo}`;
 /** The folder where an image for a page was chosen last. */
 export const pickKey = (site: Site) => `${PICKED}${site.owner}/${site.repo}`;
 export const recentKey = (user: string, repo: string) => `${RECENT}${user} ${repo}`;

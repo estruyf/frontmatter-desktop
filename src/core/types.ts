@@ -449,6 +449,15 @@ export interface Site {
   pins?: string[];
 }
 
+/** A file of the site, for the list of all of them. */
+export interface SiteFile {
+  path: string;
+  size: number;
+  mtime: number;
+}
+/** What is in a file, or why that can't be shown. */
+export type FileContent = { kind: 'text'; text: string } | { kind: 'binary' | 'large' };
+
 /** The site as the server sends it: without the text of pages the browser still has. */
 export interface SiteAnswer extends Omit<Site, 'pages'> {
   pages: Array<Omit<PageFile, 'head'> & { head?: string }>;

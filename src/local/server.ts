@@ -12,7 +12,7 @@ import { extname as ext, join, normalize, sep } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { servePreview, Workspace } from '../../runner/server.mjs';
 import { ConfigError, NoConfigError } from '../core/config';
-import { isMedia, isPdf, isSafePath, isWritablePath, mediaMime } from '../core/paths';
+import { isMedia, isPdf, isReadablePath, isSafePath, isWritablePath, mediaMime } from '../core/paths';
 import { type Preferences, readPreferences } from '../core/preferences';
 import { changeWords, readWords, type Words } from '../core/proof';
 import type { FileChange, Settled, SiteConfig } from '../core/types';
@@ -425,7 +425,7 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
         const given = await body(req);
         const p = await project(given.repo);
         const path = text(given.path);
-        const file = path && isSafePath(path) ? await locate(p.root, path).catch(() => null) : null;
+        const file = path && isReadablePath(path) ? await locate(p.root, path).catch(() => null) : null;
         if (path && (!file || !existsSync(file))) {
           throw new NotFound('This file is no longer in the folder.');
         }
@@ -532,6 +532,15 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
         }
         return (await project(given.repo)).renameMedia(text(given.path), '', undefined, { kind, sha: text(given.sha, 64), bytes: Buffer.from(given.base64, 'base64') });
       }
+      case 'GET local/files':
+        return (await project(query.get('repo'))).files();
+      case 'GET local/file': {
+        const found = await (await project(query.get('repo'))).content(query.get('path') ?? '');
+        if (!found) {
+          throw new NotFound('This file is no longer in the folder.');
+        }
+        return found;
+      }
       case 'GET local/search':
         return (await project(query.get('repo'))).search(text(query.get('q'), 200));
       case 'POST local/terms': {
@@ -562,7 +571,7 @@ export async function startLocal({ dataDir, ui, key, port = 0, host = {}, versio
       }
       case 'GET asset': {
         const path = query.get('path') ?? '';
-        if (!isSafePath(path) || !isMedia(path)) {
+        if (!isReadablePath(path) || !isMedia(path)) {
           throw new BadRequest('This is not a media file.');
         }
         const p = await project(query.get('repo'));

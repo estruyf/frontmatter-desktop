@@ -10,7 +10,7 @@ import { useEffect, useRef } from 'react';
 import { placeOf, whatIsBroken } from '../core/settings';
 
 /** Only for the colours, so it needs to know no more than what a word is. */
-const json = StreamLanguage.define<{ comment: boolean }>({
+export const json = StreamLanguage.define<{ comment: boolean }>({
   name: 'json',
   startState: () => ({ comment: false }),
   token(stream, state) {

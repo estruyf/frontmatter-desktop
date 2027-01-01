@@ -7,14 +7,14 @@ import { frontMatterHead } from '../core/frontmatter';
 import { setAt } from '../core/jsonc';
 import { clean, copyMediaMeta, holdsMedia, mediaMeta, setMediaMeta } from '../core/media';
 import { afterMove, holdsPages } from '../core/move';
-import { basename, dirname, extname, isImage, isInside, isMedia, isSafePath, isScriptPath, isWritablePath, join } from '../core/paths';
+import { basename, dirname, extname, isImage, isInside, isMedia, isReadablePath, isSafePath, isScriptPath, isWritablePath, join } from '../core/paths';
 import { addressOfPage, linksTo, pageMove, rebase, repointPages } from '../core/pageLinks';
 import { mentions, repoint } from '../core/references';
 import { readSettings } from '../core/settings';
 import { gatherSettings } from '../core/settingsInfo';
 import { isSiteMedia, mediaDatabase, pagesOf, templatesOf } from '../core/site';
 import { swapTerms } from '../core/terms';
-import type { FileChange, MediaMeta, SettingsInfo, SiteAnswer, SiteConfig } from '../core/types';
+import type { FileChange, FileContent, MediaMeta, SettingsInfo, SiteAnswer, SiteConfig, SiteFile } from '../core/types';
 import { existsSync } from 'node:fs';
 import { lstat, mkdir, rename } from 'node:fs/promises';
 import { dirname as folderOf, join as at } from 'node:path';
@@ -28,6 +28,9 @@ export class ConflictError extends Error {
     super('This file changed on disk since you opened it.');
   }
 }
+
+/** A larger text is no longer something to read, and would hold up the window. */
+const MAX_SHOWN = 2_000_000;
 
 interface Known {
   size: number;
@@ -167,6 +170,33 @@ export class Project {
         return info?.isFile() ? { path, size: info.size, mtime: Math.round(info.mtimeMs) } : null;
       }),
     );
+  }
+
+  /** The files that were listed last. Only those can be looked at. */
+  private listed = new Set<string>();
+
+  /** Every file of the site, for the tree. What Git ignores is not in it, such as a file with keys. */
+  async files(): Promise<SiteFile[]> {
+    const entries = (await listFiles(this.root)).filter((e) => isReadablePath(e.path));
+    this.listed = new Set(entries.map((e) => e.path));
+    return entries;
+  }
+
+  /** What is in one of them, to read. Null when it is not there. */
+  async content(path: string): Promise<FileContent | null> {
+    if (!this.listed.has(path)) {
+      await this.files();
+    }
+    const [entry] = this.listed.has(path) ? await this.stat([path]) : [null];
+    if (!entry) {
+      return null;
+    }
+    if (entry.size > MAX_SHOWN) {
+      return { kind: 'large' };
+    }
+    const bytes = await readBytes(this.root, path);
+    // As Git tells them apart: text has no zeros in it.
+    return bytes && (bytes.subarray(0, 8000).includes(0) ? { kind: 'binary' } : { kind: 'text', text: decode(bytes) });
   }
 
   async page(path: string): Promise<{ sha: string; text: string } | null> {

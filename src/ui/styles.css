@@ -1610,3 +1610,44 @@ dialog.media.choose[open] { display: grid; grid-template-columns: minmax(0, 1fr)
 @media (max-width: 1000px) { .choose-none { display: none; } .choose-body .media-side { top: auto; max-height: calc(100vh - 110px); } }
 .choose-use { position: sticky; top: -2px; z-index: 1; justify-content: center; box-shadow: 0 0 0 8px var(--sheet); }
 .confirmed { flex: none; color: var(--accent); }
+/* All files of the site: the folders, and next to them what is in the file that is chosen. */
+.files-body { display: grid; grid-template-columns: minmax(230px, 320px) minmax(0, 1fr); gap: 20px; align-items: start; width: 100%; }
+.files-side { position: sticky; top: calc(var(--below-head) + 14px); display: flex; flex-direction: column; gap: 10px; max-height: calc(100vh - var(--below-head) - 34px); }
+.files-side > ul { min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.files-side > .hint { flex: none; }
+.files-side li { display: flex; align-items: center; gap: 6px; min-height: 29px; padding-right: 4px; border-radius: 6px; cursor: pointer; font-size: .93rem; content-visibility: auto; contain-intrinsic-height: auto 29px; }
+.files-side li:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.files-side li:focus-visible { outline-offset: -2px; }
+.files-side li[aria-selected="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.files-side li > svg { flex: none; color: var(--muted); }
+.files-side li > .grow { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.files-side li .page-path { margin-left: 8px; font-weight: 400; }
+.files-arrow { flex: none; width: 14px; transition: transform .12s; }
+[aria-expanded="true"] > .files-arrow { transform: rotate(90deg); }
+.files-more { flex: none; display: grid; place-items: center; width: 24px; height: 22px; border-radius: 5px; opacity: 0; }
+.files-more:hover { background: var(--accent-soft); }
+.files-side li:is(:hover, :focus-within) > .files-more, .files-more[aria-expanded="true"] { opacity: 1; }
+@media (hover: none) { .files-more { opacity: 1; } }
+.files-shown { overflow: hidden; }
+.files-shown > header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+.files-shown > header > .grow { flex: 1 1 240px; }
+.files-shown h2 { font-size: 1.05rem; overflow-wrap: anywhere; }
+.files-shown > header .hint { white-space: nowrap; }
+.files-shown > header > .row { flex-wrap: wrap; gap: 6px; }
+.files-shown > header .button { padding: 5px 10px; font-size: .9rem; }
+.files-shown > .notice { margin: 12px 14px; }
+.files-say { padding: 24px 14px; }
+.files-none { padding: 60px 14px; text-align: center; border: 1px dashed var(--line); border-radius: 8px; }
+.files-media { display: grid; place-items: center; padding: 24px 14px; background: var(--paper); }
+.files-media :is(img, video) { max-width: 100%; max-height: calc(100vh - var(--below-head) - 180px); }
+/* An icon has no size of its own, and would not be seen. */
+.files-media img { min-width: 48px; }
+.file-text .cm-editor { height: calc(100vh - var(--below-head) - 130px); min-height: 300px; outline: none; }
+.file-text .cm-scroller { font: 13.5px/1.6 var(--mono); overflow: auto; }
+.file-text .cm-gutters { background: var(--paper); color: var(--muted); border-right: 1px solid var(--line); }
+.file-text .cm-cursor { border-left-color: var(--ink); }
+.file-text .cm-editor .cm-selectionBackground, .file-text .cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground { background: color-mix(in srgb, var(--accent) 28%, transparent); }
+@media (max-width: 900px) {
+  .files-body { grid-template-columns: minmax(0, 1fr); }
+  .files-side { position: static; max-height: 40vh; }
+}

@@ -23,7 +23,8 @@ function coloursOf({ state }: EditorView): DecorationSet {
   }
   return Decoration.set(all, true);
 }
-const colours = ViewPlugin.fromClass(class {
+/** The names in YAML and TOML. */
+export const colours = ViewPlugin.fromClass(class {
   decorations: DecorationSet;
   constructor(view: EditorView) {
     this.decorations = coloursOf(view);

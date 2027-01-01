@@ -24,6 +24,7 @@ import { Editor } from './Editor';
 import { Extensions, ExtensionsNotice } from './extensibility';
 import { openFeedback } from './Feedback';
 import { waysOut } from './FolderMenu';
+import { FilesView } from './FilesView';
 import { Guide } from './Guide';
 import { HomeView } from './HomeView';
 import { type MediaTools, MediaToolsContext } from './MediaDialog';
@@ -74,6 +75,8 @@ interface Route extends ListQuery {
   /** The site's own filters of the content list, as `name=value` pairs. */
   by?: string;
   file?: string;
+  /** What is open under Files. */
+  path?: string;
   /** The number of the review that is open. */
   review?: string;
 }
@@ -1017,6 +1020,8 @@ export function App({ nonce, user, extended }: { nonce: string; user: string; ex
         <InsightsView site={site} pages={pages} year={route.year} onYear={(year) => go({ repo, branch, view: 'insights', year })} onOpen={openFile} />
       ) : view === 'check' ? (
         <SiteCheckView site={site} unsaved={unsavedPages} onOpen={openFile} />
+      ) : view === 'files' ? (
+        <FilesView site={site} nonce={nonce} path={route.path} onPath={(path) => go({ repo, branch, view: 'files', path })} isPage={exists} onOpenPage={openFile} />
       ) : view === 'settings' ? (
         <SettingsView site={site} open={settings} setOpen={setSettings} onSnippets={() => go({ repo, branch, view: 'snippets' })} panel={route.panel} onPanel={(panel) => go({ repo, branch, view: 'settings', panel })} onSaved={onSettings} nonce={nonce}
           app={<AppSettings looks={looks} onLooks={changeLooks} onStart={(id) => setSite((s) => s && ({ ...s, local: { ...s.local, first: s.repo === id } }))} />} />

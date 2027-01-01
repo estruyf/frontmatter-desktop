@@ -3,7 +3,7 @@ import type { Words, WordsChange } from '../core/proof';
 import type { ContentUse, Merged, ReviewDetail, ReviewList, ReviewState, Together } from '../core/review';
 import type { UpdateCommand, UpdateState } from '../core/updates';
 import { isInside } from '../core/paths';
-import type { BranchList, CombineState, FileChange, FileComparison, FileVersion, GitState, MediaMeta, Need, PageFile, Settled, SettingsInfo, Site, SiteAnswer } from '../core/types';
+import type { BranchList, CombineState, FileChange, FileComparison, FileContent, FileVersion, GitState, MediaMeta, Need, PageFile, Settled, SettingsInfo, Site, SiteAnswer, SiteFile } from '../core/types';
 
 export interface Repo {
   owner: string;
@@ -104,6 +104,9 @@ export const movePage = (ref: Ref, from: string, to: string, links = false) => p
 export const getLinksTo = (ref: Ref, path: string) => call<Array<{ path: string; count: number }>>(`/api/local/links-to?${query(ref, { path })}`);
 /** The whole text of every page. */
 export const getTexts = (ref: Ref) => call<Record<string, string>>(`/api/local/texts?${query(ref)}`);
+/** Every file of the site, and what is in one of them. */
+export const getFiles = (ref: Ref) => call<SiteFile[]>(`/api/local/files?${query(ref)}`);
+export const getFile = (ref: Ref, path: string) => call<FileContent>(`/api/local/file?${query(ref, { path })}`);
 /** Take the title, alt text and caption of an image over to another one. */
 export const copyMediaMeta = (ref: Ref, from: string, to: string) => post<{ ok: true }>('/api/local/media-meta', { ...place(ref), from, to });
 export const setMediaMeta = (ref: Ref, path: string, meta: MediaMeta) => post<{ ok: true }>('/api/local/media-meta', { ...place(ref), path, meta });

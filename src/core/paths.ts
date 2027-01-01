@@ -81,6 +81,11 @@ export function isSafePath(path: string): boolean {
   }
   return true;
 }
+/** Any file that may be looked at. Also the ones that steer Git or GitHub, which can not be
+ *  written from here; not what Git keeps for itself, or packages. */
+export const isReadablePath = (path: string): boolean =>
+  // eslint-disable-next-line no-control-regex
+  typeof path === 'string' && !!path && path.length <= 1000 && join(path) === path && !/[\\\x00-\x1f\x7f]/.test(path) && !path.split('/').some((s) => /^(\.git|node_modules)$/i.test(s));
 export const isUploadable = (name: string) => UPLOAD.test(name);
 
 /** `*` matches within a segment, `**` across segments. */

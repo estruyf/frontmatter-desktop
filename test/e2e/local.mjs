@@ -272,6 +272,61 @@ const scenarios = {
     assert.ok(!JSON.stringify(t.launched).includes('Calculator'));
   },
 
+  async 'files: look at any file, and copy its path'(t) {
+    const { page, context } = t;
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    const copied = () => page.evaluate(() => navigator.clipboard.readText());
+    await tab(t, 'Files');
+    const tree = page.getByRole('tree', { name: 'Files of this site' });
+    const row = (name) => tree.getByRole('treeitem', { name, exact: true });
+    await row('scripts').click();
+    await row('count.mjs').click();
+    const shown = page.getByRole('region', { name: 'count.mjs' });
+    await shown.locator('.cm-content').waitFor();
+    assert.ok(read(t, 'scripts/count.mjs').startsWith(await shown.locator('.cm-line').first().innerText()));
+    // To read only.
+    await shown.locator('.cm-content').click();
+    await page.keyboard.type('nothing');
+    assert.deepEqual(t.disk.changed(), []);
+    assert.ok(!(await shown.locator('.cm-content').innerText()).includes('nothing'));
+    await page.screenshot({ path: `${OUT}files.png` });
+    await shown.getByRole('button', { name: 'Copy path' }).click();
+    await page.getByText('Copied the path.').waitFor();
+    assert.equal(await copied(), 'scripts/count.mjs');
+    await shown.getByRole('button', { name: 'Copy full path' }).click();
+    await page.getByText('Copied the full path.').waitFor();
+    assert.equal(realpathSync(await copied()), realpathSync(join(t.folder, 'scripts/count.mjs')));
+    // A folder has a path too.
+    await row('content').click({ button: 'right' });
+    const menu = page.getByRole('group', { name: 'Actions for content' });
+    await page.screenshot({ path: `${OUT}files-menu.png` });
+    await menu.getByRole('button', { name: 'Copy path' }).click();
+    await menu.waitFor({ state: 'hidden' });
+    assert.equal(await copied(), 'content');
+    // With the keyboard: open the folder, and close it again.
+    await row('content').focus();
+    await page.keyboard.press('ArrowRight');
+    await row('journal').waitFor();
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await page.evaluate(() => document.activeElement.getAttribute('aria-label')), 'journal');
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('ArrowLeft');
+    await row('journal').waitFor({ state: 'detached' });
+    // A change by another program shows when someone comes back to the window.
+    writeFileSync(join(t.folder, 'scripts/count.mjs'), '// Changed elsewhere\n');
+    await page.evaluate(() => dispatchEvent(new Event('focus')));
+    await shown.getByText('// Changed elsewhere').waitFor();
+    // The address keeps the file, and the tree shows where it is.
+    await page.reload();
+    await shown.getByText('// Changed elsewhere').waitFor();
+    assert.equal(await row('count.mjs').getAttribute('aria-selected'), 'true');
+    await page.getByLabel('Find a file').fill('country loaf');
+    await row('country-loaf.md').click();
+    await page.screenshot({ path: `${OUT}files-page.png` });
+    await page.getByRole('button', { name: 'Open to write' }).first().click();
+    await page.getByLabel('Title *').waitFor();
+  },
+
   async "fields: the site's own scripts fill in a field"(t) {
     const { page } = t;
     await openLoaf(t);
