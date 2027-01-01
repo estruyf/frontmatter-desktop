@@ -541,7 +541,6 @@ export function Editor({ site, page, draft, localSaved, setDraft, onSaved, nonce
       }
     }
     setDraft(path, (d) => d && withText(d, next));
-    setSide('fields');
     return true;
   };
 

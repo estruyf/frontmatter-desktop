@@ -8,6 +8,8 @@ import type { Site } from '../core/types';
 import { AiPicker, AiSelect, listOf, useOffers } from './AiPicker';
 import { type AiDiff, type AiEvent, type AiKind, type AiOffers, type AiState, type ApiError, askAi, chat, chooseAi, getAi, getOffers } from './api';
 import { Diff } from './Form';
+import { QuoteButton, selectedIn } from './Quote';
+import { Said } from './Said';
 
 interface Ai {
   state: AiState | null;
@@ -170,14 +172,17 @@ export function ChatPanel({ site, path, text, quotes, onQuotes, onApply, onChang
   const log = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const had = useRef(0);
+  /** Pieces of this conversation that the next message is about. */
+  const [replies, setReplies] = useState<string[]>([]);
+  const quoted = quotes.length + replies.length;
   useEffect(() => {
-    if (quotes.length > had.current) {
+    if (quoted > had.current) {
       // On a small screen the chat is below the text.
       input.current?.scrollIntoView({ block: 'nearest' });
       input.current?.focus();
     }
-    had.current = quotes.length;
-  }, [quotes]);
+    had.current = quoted;
+  }, [quoted]);
 
   useEffect(() => () => {
     if (session.current) {
@@ -187,7 +192,8 @@ export function ChatPanel({ site, path, text, quotes, onQuotes, onApply, onChang
   useEffect(() => {
     // Follow what is said, but only the conversation moves, not the page next to it.
     const el = log.current;
-    if (el) {
+    // Nor while someone has words selected in it.
+    if (el && !selectedIn(el)) {
       el.scrollTop = el.scrollHeight;
     }
   }, [turns]);
@@ -273,10 +279,12 @@ export function ChatPanel({ site, path, text, quotes, onQuotes, onApply, onChang
     setBusy(true);
     setProblem('');
     setTyped('');
-    const about = quotes;
+    const [about, said] = [quotes, replies];
     onQuotes([]);
-    const message = about.length > 0 ? `My message is about ${about.length === 1 ? 'this part' : 'these parts'} of the page:\n\n${about.map((q) => `<part>\n${q}\n</part>`).join('\n\n')}\n\n${prompt}` : prompt;
-    setTurns((all) => [...all, { kind: 'me', text: prompt, quotes: about }]);
+    setReplies([]);
+    const parts = (list: string[], of: string) => (list.length > 0 ? `My message is about ${list.length === 1 ? 'this part' : 'these parts'} of ${of}:\n\n${list.map((q) => `<part>\n${q}\n</part>`).join('\n\n')}\n\n` : '');
+    const message = `${parts(about, 'the page')}${parts(said, 'our conversation')}${prompt}`;
+    setTurns((all) => [...all, { kind: 'me', text: prompt, quotes: [...about, ...said] }]);
     const ask = async () => {
       let chatId = session.current;
       if (!chatId) {
@@ -311,6 +319,7 @@ export function ChatPanel({ site, path, text, quotes, onQuotes, onApply, onChang
       setTurns((all) => all.slice(0, -1));
       setTyped(prompt);
       onQuotes(about);
+      setReplies(said);
       setBusy(false);
     }
   };
@@ -376,23 +385,29 @@ export function ChatPanel({ site, path, text, quotes, onQuotes, onApply, onChang
             );
           }
           if (t.kind === 'me') {
-            return <div key={i} className="chat-me">{t.quotes.map((q) => <blockquote key={q}>{q}</blockquote>)}<p>{t.text}</p></div>;
+            return <div key={i} className="chat-me">{t.quotes.map((q, n) => <blockquote key={n}>{q}</blockquote>)}<p>{t.text}</p></div>;
+          }
+          if (t.kind === 'tool-text' || t.kind === 'thought') {
+            return <Said key={i} html className={`chat-${t.kind}`} text={t.text} />;
           }
           return <p key={i} className={`chat-${t.kind}`}>{t.text}</p>;
         })}
         {busy && <p className="hint" role="status">Working…</p>}
         {problem && <p className="notice bad" role="alert">{problem}</p>}
       </div>
+      <QuoteButton within={log} onQuote={(text) => setReplies((all) => (all.includes(text) ? all : [...all, text]))} />
       <form className="chat-ask" onSubmit={(e) => (e.preventDefault(), void send())}>
-        {quotes.length > 0 && (
+        {quoted > 0 && (
           <ul className="chat-quotes" aria-label="About">
-            {quotes.map((q) => <li key={q}><span title={q}>{q}</span><button type="button" className="ghost" aria-label="Leave this out" onClick={() => onQuotes(quotes.filter((x) => x !== q))}><X size={14} /></button></li>)}
+            {[{ of: 'page', list: quotes, set: onQuotes }, { of: 'chat', list: replies, set: setReplies }].flatMap(({ of, list, set }) => list.map((q) => (
+              <li key={`${of} ${q}`}><span title={q}>{q}</span><button type="button" className="ghost" aria-label="Leave this out" onClick={() => set(list.filter((x) => x !== q))}><X size={14} /></button></li>
+            )))}
           </ul>
         )}
         {daring && <p className="notice" role="note">In “{modeNow.name}” the tool can change files and run commands without asking you first. This is only for this chat.</p>}
         {(notKept || (!id && offers?.problem)) && <p className="hint bad" role="alert">{notKept || offers?.problem}</p>}
         <div className="chat-box">
-          <textarea ref={input} aria-label="Message" rows={2} value={typed} placeholder={quotes.length > 0 ? 'What should happen with this?' : `Ask ${toolName} for a change…`} onChange={(e) => setTyped(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), void send())} />
+          <textarea ref={input} aria-label="Message" rows={2} value={typed} placeholder={quoted > 0 ? 'What should happen with this?' : `Ask ${toolName} for a change…`} onChange={(e) => setTyped(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), void send())} />
           <div className="chat-bar">
             {!has && !offers?.problem && <span className="hint">Looking for models…</span>}
             {(['model', 'level', 'mode'] as const).map((kind) => <AiSelect key={kind} plain kind={kind} choices={has?.[listOf(kind)]} value={valueOf(kind)} disabled={busy} onChoose={(v) => choose(kind, v)} />)}

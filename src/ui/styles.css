@@ -1041,6 +1041,20 @@ dialog.media.history { width: min(1040px, calc(100vw - 32px)); }
 .said p, .said pre { margin: 0; }
 .said pre { overflow: auto; padding: 10px; border-radius: 6px; background: var(--paper); font-size: .87rem; }
 .said ul { padding-left: 1.4em; list-style: disc; }
+.said ol { margin: 0; padding-left: 1.7em; }
+.said li + li, .said li > * + * { margin-top: 4px; }
+.said li:has(> input[type="checkbox"]) { list-style: none; margin-left: -1.4em; }
+.said :is(h1, h2, h3, h4, h5, h6) { margin: 6px 0 0; font-size: 1rem; font-weight: 700; line-height: 1.4; letter-spacing: normal; }
+.said :is(h1, h2) { font-size: 1.1rem; }
+.said > :first-child { margin-top: 0; }
+.said code { font: .9em var(--mono); }
+.said :not(pre) > code { padding: 1px 4px; border-radius: 4px; background: var(--side-paper); }
+.said pre code { font-size: 1em; }
+.said blockquote { margin: 0; padding-left: 10px; border-left: 3px solid var(--line); color: var(--muted); }
+.said hr { width: 100%; margin: 4px 0; border: 0; border-top: 1px solid var(--line); }
+.said-table { overflow-x: auto; }
+.said table { border-collapse: collapse; font-size: .93em; }
+.said :is(th, td) { padding: 4px 8px; border: 1px solid var(--line); text-align: left; overflow-wrap: normal; }
 .remarks { display: grid; gap: 16px; margin: 0; padding: 0; list-style: none; }
 .remarks > li { display: grid; gap: 4px; padding-left: 14px; border-left: 3px solid var(--line); }
 .remarks > li > p { margin: 0; }
@@ -1233,7 +1247,9 @@ details > .result { margin-top: 10px; }
 .chat-log p { margin: 0; white-space: pre-wrap; }
 .chat-me { justify-self: end; background: var(--accent-soft); padding: 6px 10px; border-radius: 10px; max-width: 90%; }
 .chat-thought { color: var(--muted); font-style: italic; font-size: .87rem; }
+.chat-tool-text pre { background: var(--sheet); border: 1px solid var(--line); }
 .chat-bad { color: var(--bad); }
+.quote-button { position: fixed; z-index: 15; min-height: 0; padding: 5px 10px; font-size: .87rem; box-shadow: 0 4px 14px rgb(4 9 21 / .18); }
 .chat-card { padding: 10px; display: grid; gap: 8px; }
 .chat-ask { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 /* The text, what is chosen and the button are one box. */

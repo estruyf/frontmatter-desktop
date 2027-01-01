@@ -8,6 +8,7 @@
 //   <fm-values>    translates the page in it
 //   plan           sends a plan
 //   think          sends a thought
+//   markdown       answers with every kind of Markdown, in small pieces
 //   hang           never ends the turn (until it is cancelled)
 //   deaf           never ends the turn, and ignores a cancel
 //   crash          prints an error and exits
@@ -102,6 +103,12 @@ async function turn(id, sessionId, prompt) {
     ]));
   }
 
+  if (words.includes('markdown')) {
+    const answer = '\n\n**Sections to finish**\n\n1. **The training canvas** (only just started)\n   What you asked for.\n2. **On my phone**: see the [December post](https://example.com/december) and [the page](content/a.md).\n\n## Before you publish\n\n- A description\n  - with `tags`\n- A <Picture> of it\n\n> Rough notes\n> are fine.\n\n```js\nconst aVeryLongLine = "that does not fit in the panel next to the text, so it scrolls in a box of its own";\n```\n\n| Part | How it is | What is next |\n| --- | --- | --- |\n| Phone | Missing | A-very-long-word-in-a-table |\n\n![Chart](https://example.com/chart.png)\n\nFirst line\nSecond line';
+    for (const piece of answer.match(/[\s\S]{1,7}/g)) {
+      say(sessionId, piece);
+    }
+  }
   const read = arg('read');
   if (read) {
     try {

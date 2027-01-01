@@ -3,8 +3,6 @@
 
 import { ArrowLeft, ExternalLink } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import Markdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
 import { previewPath } from '../core/create';
 import { folderFor } from '../core/config';
 import { contentTypeFor } from '../core/fields';
@@ -21,6 +19,7 @@ import { imageUrl } from './site';
 import { SiteFrame } from './SiteFrame';
 import { count, FileChanges, LISTED, type OtherVersions, StatePill } from './sync';
 import { WritingPreview } from './WritingPreview';
+import { Said } from './Said';
 
 /** While nobody looks at the list, it is only asked again now and then. */
 const SELDOM = 5 * 60_000;
@@ -163,17 +162,6 @@ function AllReviews({ site, reviews: { list, error, look }, onWhich, onSetUp, on
   );
 }
 
-/** What people write on GitHub. Pictures from elsewhere are not loaded: that would tell where it is read. */
-function Said({ text }: { text: string }) {
-  return (
-    <div className="said">
-      <Markdown remarkPlugins={[remarkGfm]} skipHtml components={{
-        a: ({ href, children }) => <a href={href} target="_blank" rel="noreferrer">{children}</a>,
-        img: ({ src, alt }) => <a href={String(src ?? '')} target="_blank" rel="noreferrer">{alt || 'Picture'}</a>,
-      }}>{text}</Markdown>
-    </div>
-  );
-}
 const Remarks = ({ of, label }: { of: Remark[]; label: string }) => (
   <ul className="remarks" aria-label={label}>
     {of.map((r, i) => (

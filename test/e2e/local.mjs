@@ -1289,8 +1289,9 @@ const scenarios = {
     await card.getByRole('button', { name: 'Use this' }).click();
     await page.locator('.cm-content').getByText('new text').waitFor();
     assert.equal(read(t, LOAF), before, 'still only in the editor');
+    // The conversation stays where it is, to go on with.
+    await card.getByText('In the page now.').waitFor();
     // The message box stays in view however long the conversation gets; the page stays put.
-    await page.getByRole('group', { name: 'Side' }).getByRole('button', { name: 'Assistant' }).click();
     const ask = await chat.getByLabel('Message').boundingBox();
     const tabs = await page.getByRole('group', { name: 'Side' }).boundingBox();
     assert.ok(ask.y + ask.height < 860 && tabs.y < 260, JSON.stringify({ ask, tabs }));
@@ -1310,6 +1311,109 @@ const scenarios = {
     await chat.getByRole('button', { name: 'Send' }).click();
     await chat.getByRole('group', { name: 'Permission' }).getByRole('button', { name: 'Reject' }).click();
     await chat.getByText('[permission: no]').waitFor();
+  },
+
+  async 'ai: an answer in the chat is shown without its Markdown'(t) {
+    const { page } = t;
+    await openLoaf(t);
+    await page.getByRole('group', { name: 'Side' }).getByRole('button', { name: 'Assistant' }).click();
+    const chat = page.getByRole('group', { name: 'Chat' });
+    const asked = [];
+    page.on('request', (r) => r.url().includes('example.com') && asked.push(r.url()));
+    await chat.getByLabel('Message').fill('Some **markdown** as I type it: markdown');
+    await chat.getByRole('button', { name: 'Send' }).click();
+    const answer = chat.locator('.chat-tool-text');
+    await answer.getByText('Second line').waitFor();
+    await chat.getByRole('button', { name: 'Send' }).waitFor();
+    assert.equal(await answer.count(), 1);
+    assert.deepEqual(await answer.locator('strong').allInnerTexts(), ['Sections to finish', 'The training canvas', 'On my phone']);
+    assert.equal(await answer.locator('ol > li').count(), 2);
+    assert.equal(await answer.locator('ul ul code').innerText(), 'tags');
+    await answer.getByRole('heading', { name: 'Before you publish' }).waitFor();
+    assert.equal(await answer.getByRole('cell').count(), 3);
+    const text = await answer.innerText();
+    assert.ok(!/\*\*|```|\]\(/.test(text), text);
+    // What looks like HTML is not lost, and a new line stays one.
+    assert.match(text, /A <Picture> of it/);
+    assert.match(text, /First line\nSecond line/);
+    // A link opens in the browser. One to a file of the site is only words, and a picture is not loaded.
+    assert.deepEqual(await answer.getByRole('link').evaluateAll((all) => all.map((a) => `${a.textContent} ${a.href} ${a.target}`)), ['December post https://example.com/december _blank', 'Chart https://example.com/chart.png _blank']);
+    assert.deepEqual(asked, []);
+    // What I typed is as I typed it.
+    assert.match(await chat.locator('.chat-me').innerText(), /Some \*\*markdown\*\*/);
+    // Nothing is wider than the panel: code and tables scroll by themselves.
+    assert.ok(await chat.getByRole('log').evaluate((e) => e.scrollWidth <= e.clientWidth), 'it fits');
+    await chat.getByRole('log').evaluate((e) => (e.scrollTop = 0));
+    await page.screenshot({ path: `${OUT}local-chat-markdown.png` });
+    await chat.getByRole('log').evaluate((e) => (e.scrollTop = e.scrollHeight));
+    await page.screenshot({ path: `${OUT}local-chat-markdown-end.png` });
+  },
+
+  async 'ai: words selected in the chat are quoted in the next message'(t) {
+    const { page } = t;
+    await openLoaf(t);
+    await page.getByRole('group', { name: 'Side' }).getByRole('button', { name: 'Assistant' }).click();
+    const chat = page.getByRole('group', { name: 'Chat' });
+    await chat.getByLabel('Message').fill('markdown');
+    await chat.getByRole('button', { name: 'Send' }).click();
+    const answer = chat.locator('.chat-tool-text');
+    await answer.getByText('Second line').waitFor();
+    await chat.getByRole('button', { name: 'Send' }).waitFor();
+    const quote = chat.getByRole('button', { name: 'Quote', exact: true });
+    const about = chat.getByRole('list', { name: 'About' });
+    assert.equal(await quote.count(), 0);
+    // With the mouse, over the whole line.
+    const drag = async (words) => {
+      await words.scrollIntoViewIfNeeded();
+      const box = await words.boundingBox();
+      await page.mouse.move(box.x + 1, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      assert.equal(await quote.count(), 0, 'not in the way of the selecting');
+      await page.mouse.move(box.x + box.width + 3, box.y + box.height / 2);
+      await page.mouse.up();
+      return box;
+    };
+    const heading = answer.locator('strong', { hasText: 'Sections to finish' });
+    const words = await drag(heading);
+    await quote.waitFor();
+    const at = await quote.boundingBox();
+    assert.ok(at.y + at.height <= words.y + 1 || at.y >= words.y + words.height - 1, JSON.stringify({ at, words }));
+    await page.screenshot({ path: `${OUT}local-chat-quote.png` });
+    await quote.click();
+    await about.getByText('Sections to finish').waitFor();
+    assert.equal(await quote.count(), 0);
+    assert.equal(await chat.getByLabel('Message').evaluate((e) => e === document.activeElement), true);
+    // A second one, from the menu of a right-click. The same one twice is once.
+    await drag(answer.getByRole('heading', { name: 'Before you publish' }));
+    await quote.waitFor();
+    const labels = await answer.getByRole('heading', { name: 'Before you publish' }).evaluate((e) => {
+      e.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }));
+      const found = window.frontMatterMenu.labels();
+      window.frontMatterMenu.run(found.indexOf('Quote in my message'));
+      return found;
+    });
+    assert.deepEqual(labels, ['Quote in my message']);
+    await about.getByRole('listitem').nth(1).waitFor();
+    await drag(heading);
+    await quote.click();
+    assert.equal(await about.getByRole('listitem').count(), 2);
+    await page.screenshot({ path: `${OUT}local-chat-quoted.png` });
+    await about.getByRole('button', { name: 'Leave this out' }).nth(1).click();
+    // A click somewhere else takes the button away, and words outside the chat have none.
+    await drag(heading);
+    await quote.waitFor();
+    await chat.getByLabel('Message').click();
+    await quote.waitFor({ state: 'detached' });
+    await page.locator('.cm-content').getByText('Mix flour').dblclick();
+    assert.equal(await quote.count(), 0);
+    const sent = page.waitForRequest((r) => r.method() === 'POST' && (r.postData() ?? '').includes('What about this'));
+    await chat.getByLabel('Message').fill('What about this?');
+    await chat.getByRole('button', { name: 'Send' }).click();
+    const text = (await sent).postData();
+    assert.ok(text.includes(JSON.stringify('My message is about this part of our conversation:\n\n<part>\nSections to finish\n</part>\n\nWhat about this?').slice(1, -1)), text.slice(0, 900));
+    assert.equal(await about.count(), 0);
+    assert.equal(await chat.locator('.chat-me blockquote').innerText(), 'Sections to finish');
   },
 
   async 'ai: Claude Code, through its own command line'(t) {
@@ -5892,6 +5996,8 @@ const options = {
   'get latest: brings changes in, and leaves mine alone and unsent': { remote: true },
   'get latest: content in a submodule': { submodule: true },
   'get latest: with a version of my own that was not sent yet': { remote: true },
+  'ai: an answer in the chat is shown without its Markdown': { ai: true },
+  'ai: words selected in the chat are quoted in the next message': { ai: true },
   'ai: suggestions and a chat that proposes a change to the page': { ai: true },
   'ai: Claude Code, through its own command line': { ai: true },
   'fields: relationship, data file, blocks, JSON and file can be edited': {
