@@ -4,6 +4,8 @@ What changed for people who use the app. The part of a version becomes the notes
 
 ## [Unreleased]
 
+## [0.3.0-beta.2] - 2027-01-01
+
 - A click on the path of a page, in the menu with the three dots, no longer crashes the window. The same could happen in other menus, when you clicked next to a button or on one that is off.
 
 - **Choose what a field starts with in a new page**, under **Starts with** in the settings of the field. It is there now for almost every type, also for tags, categories, lists, drafts, images, files, and choices with more than one answer. A date can start with the current date and time, and a yes or no with yes: those were switches at the bottom, which were easy to miss.
